@@ -1,3 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # tauri-build'in ürettiği şema dosyaları
 src-tauri/gen/
+# Cargo derleme çıktısı
+target/

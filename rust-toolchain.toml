@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# Oxipilot ile aynı derleyici (oxi-mavlink git bağımlılığı aynı sürümle derlensin).
+[toolchain]
+channel = "1.94.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

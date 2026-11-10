@@ -3,11 +3,11 @@
 #
 # GCS'yi x86_64-pc-windows-gnu üzerinde (MSVC olmadan) derleme sarmalayıcısı.
 #
-#   bash gcs/derle.sh build            # hata ayıklama derlemesi
-#   bash gcs/derle.sh build --release --features custom-protocol
-#   bash gcs/derle.sh test
-#   bash gcs/derle.sh clippy --all-targets -- -D warnings
-#   bash gcs/derle.sh run
+#   bash derle.sh build            # hata ayıklama derlemesi
+#   bash derle.sh build --release --features custom-protocol
+#   bash derle.sh test
+#   bash derle.sh clippy --all-targets -- -D warnings
+#   bash derle.sh run
 #
 # Ne yapar: raw-dylib kullanan crate'ler (Tauri'nin bağımlılıkları) için
 # GNU dlltool'un istediği `as` araç zincirinde yok. Bunun yerine llvm-ar'ın

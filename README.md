@@ -1,8 +1,15 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Oxipilot GCS — yer kontrol istasyonu prototipi
+# OxiDeck — yer kontrol istasyonu prototipi
 
 Tauri v2 masaüstü uygulaması; Autodesk Fusion 360 tarzı koyu bir çalışma
 alanında aracın yönelimini, konumunu, modunu ve olaylarını canlı gösterir.
+
+[Oxipilot](https://github.com/abcmakine/oxipilot) otopilotunun yer
+istasyonu. Ayrı depodadır: otopilotla sözleşme yalnızca **MAVLink 2**'dir
+(ağ protokolü), kod düzeyinde bağ yoktur; bu yüzden GPL çekirdek ile
+masaüstü bağımlılıklarının (Tauri, WebView2) lisans kuralları birbirine
+karışmaz. Geçmiş, Oxipilot deposundaki `gcs/` dizininden
+`git subtree split` ile taşındı.
 
 **Bu bir prototiptir.** Amaç neyin mümkün olduğunu öğrenmek; uçuşta
 kullanılmaz. Veriler varsayılan olarak **sahte** (demo üreticisi) gelir.
@@ -33,7 +40,7 @@ için `file://` ile de açılabilir; bazı tarayıcılar yerel dosyada WebGL'i
 kısıtlarsa küçük bir statik sunucu yeterli:
 
 ```
-python -m http.server 8765 --bind 127.0.0.1 --directory gcs/ui
+python -m http.server 8765 --bind 127.0.0.1 --directory ui
 # tarayıcıda: http://127.0.0.1:8765/
 ```
 
@@ -43,11 +50,11 @@ python -m http.server 8765 --bind 127.0.0.1 --directory gcs/ui
 ### B) Masaüstü uygulaması (Tauri, Windows `x86_64-pc-windows-gnu`)
 
 ```
-bash gcs/derle.sh build                 # hata ayıklama derlemesi
-gcs/src-tauri/target/debug/oxi-gcs.exe  # çalıştır (WebView2Loader.dll yanında olmalı; derleme koyar)
-bash gcs/derle.sh test                  # birim testleri
-bash gcs/derle.sh clippy --all-targets -- -D warnings
-bash gcs/derle.sh build --release --features custom-protocol   # dağıtım derlemesi
+bash derle.sh build                 # hata ayıklama derlemesi
+src-tauri/target/debug/oxideck.exe  # çalıştır (WebView2Loader.dll yanında olmalı; derleme koyar)
+bash derle.sh test                  # birim testleri
+bash derle.sh clippy --all-targets -- -D warnings
+bash derle.sh build --release --features custom-protocol   # dağıtım derlemesi
 ```
 
 Tauri CLI ve Node.js **gerekmez**; `cargo` + `tauri-build` yeterlidir. Linux /
@@ -78,7 +85,7 @@ getirdiği MinGW parçaları yalnızca *bağlayıcıdır*; iki araç eksik:
    (`build.rs`), yoksa test süreci `STATUS_ENTRYPOINT_NOT_FOUND` ile ölür;
    bu yüzden birim testleri `tests/birim.rs`'tedir.
 
-Her iki yardımcı da `gcs/src-tauri/target/llvm-tools/` altına derlenir;
+Her iki yardımcı da `src-tauri/target/llvm-tools/` altına derlenir;
 sistemde hiçbir şey kurulmaz/değiştirilmez. Gerçek MinGW binutils (`as`,
 `windres`) veya MSVC kurulursa sarmalayıcılara gerek kalmaz (`derle.sh`
 PATH'te `windres` bulursa onu kullanır).
@@ -86,7 +93,7 @@ PATH'te `windres` bulursa onu kullanır).
 ## Mimari
 
 ```
-gcs/
+oxideck/
 ├── ui/                      ön yüz (derlemesiz; Tauri'nin frontendDist'i)
 │   ├── index.html, style.css
 │   ├── js/bridge.js         Tauri olay/komut köprüsü  ⇄  tarayıcı yedeği
@@ -155,11 +162,11 @@ yüz aynı kalır.
 - **Uyarı — MPL-2.0:** Tauri'nin geçişli bağımlılıklarında MPL-2.0 crate'ler
   var: `option-ext` (çalışma anı; tauri → dirs → dirs-sys) ve yalnızca derleme
   anında `selectors`, `cssparser`, `cssparser-macros`, `dtoa-short`
-  (tauri-build/codegen). `docs/lisanslama.md` §3 MPL'yi reddeder; GCS ana
-  workspace'te olmadığı için `lisans` kapısı bunları görmez. Tauri ile devam
-  edilecekse bu bir ADR istisnası gerektirir (MPL dosya düzeyinde zayıf
-  copyleft; değiştirilmeden kullanım Apache dağıtımıyla uyumludur, ama karar
-  proje sahibinindir).
+  (tauri-build/codegen). Oxipilot'un lisans politikası (`docs/lisanslama.md`
+  §3) MPL'yi reddeder; OxiDeck'in ayrı depoda olmasının sebebi budur. MPL
+  dosya düzeyinde zayıf copyleft'tir; değiştirilmeden kullanılan bağımlılık
+  olarak Apache-2.0 dağıtımıyla uyumludur. Bu kabul **proje sahibinin
+  onayını bekliyor**; MPL crate'lerinin kaynağı değiştirilmez.
 - `WebView2Loader.dll` (Microsoft WebView2 SDK, webview2-com-sys'in getirdiği
   yeniden dağıtılabilir ikili) exe'nin yanına kopyalanır.
 

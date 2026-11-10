@@ -112,7 +112,7 @@ pub fn run() {
         .setup(move |app| {
             spawn_pump(app.handle().clone(), state.clone());
             if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title("Oxipilot GCS (prototip)");
+                let _ = w.set_title("OxiDeck (prototip)");
             }
             Ok(())
         })

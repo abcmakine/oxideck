@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Oxipilot GCS",
+  "productName": "OxiDeck",
   "version": "0.0.1",
   "identifier": "org.oxipilot.gcs",
   "build": {
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Oxipilot GCS (prototip)",
+        "title": "OxiDeck (prototip)",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,

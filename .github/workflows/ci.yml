@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# OxiDeck CI: biçim, lint, birim testleri. Windows (MSVC) üzerinde koşar;
+# WebView2 runner'da hazır, derle.sh MSVC'de yalnızca cargo'yu çağırır.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Biçim + lint + test
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Araç zinciri
+        run: rustup toolchain install && rustc --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Biçim
+        run: cd src-tauri && cargo fmt --check
+      - name: Lint
+        run: bash derle.sh clippy --all-targets -- -D warnings
+      - name: Birim testleri
+        run: bash derle.sh test

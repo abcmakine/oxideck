@@ -6,7 +6,7 @@
 //! (`rustc-link-arg-tests`) yalnızca `tests/` hedeflerine verebilir.
 
 mod telemetry {
-    use oxi_gcs::telemetry::*;
+    use oxideck::telemetry::*;
 
     #[test]
     fn mod_adlari_gidis_donus_tutarli() {
@@ -62,8 +62,8 @@ mod telemetry {
 }
 
 mod demo {
-    use oxi_gcs::demo::*;
-    use oxi_gcs::telemetry::*;
+    use oxideck::demo::*;
+    use oxideck::telemetry::*;
 
     const DT: f32 = 1.0 / 30.0;
 
@@ -188,8 +188,8 @@ mod mavlink_link {
         HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavState, MavType,
     };
     use mavlink::{MavHeader, MavlinkReader};
-    use oxi_gcs::mavlink_link::*;
-    use oxi_gcs::telemetry::*;
+    use oxideck::mavlink_link::*;
+    use oxideck::telemetry::*;
     use std::net::UdpSocket;
 
     fn vehicle_header() -> MavHeader {
@@ -347,8 +347,8 @@ mod mavlink_link {
 }
 
 mod hub {
-    use oxi_gcs::hub::*;
-    use oxi_gcs::telemetry::{Command, FlightMode};
+    use oxideck::hub::*;
+    use oxideck::telemetry::{Command, FlightMode};
 
     #[test]
     fn demo_ile_baslar_ve_olay_gecmisi_tutar() {

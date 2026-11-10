@@ -1,27 +1,27 @@
 # SPDX-License-Identifier: Apache-2.0
 [package]
-name = "oxi-gcs"
-description = "Oxipilot yer kontrol istasyonu prototipi (Tauri v2, demo telemetri)."
+name = "oxideck"
+description = "OxiDeck: Oxipilot yer kontrol istasyonu prototipi (Tauri v2, demo telemetri)."
 license = "Apache-2.0"
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.94"
-repository = "https://github.com/abcmakine/oxipilot"
+repository = "https://github.com/abcmakine/oxideck"
 publish = false
 
-# GCS ana workspace'in dışındadır (kök Cargo.toml `exclude`); masaüstü
-# bağımlılıkları (Tauri, WebView2) çekirdeğin CI kapılarına sızmasın.
+# Kendi workspace kökü: masaüstü bağımlılıkları (Tauri, WebView2) ayrı
+# derlenir (geçmişte Oxipilot deposunun dışlanan alt dizinindeydi).
 [workspace]
 
 [lib]
-name = "oxi_gcs"
+name = "oxideck"
 path = "src/lib.rs"
 # Birim testleri tests/birim.rs içinde (manifest gerekçesi orada).
 test = false
 doctest = false
 
 [[bin]]
-name = "oxi-gcs"
+name = "oxideck"
 path = "src/main.rs"
 
 [build-dependencies]
