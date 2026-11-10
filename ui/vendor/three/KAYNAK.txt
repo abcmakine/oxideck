@@ -1,0 +1,7 @@
+SPDX-License-Identifier: MIT (three.js); bu not Apache-2.0
+
+three.js r160 (0.160.0), değiştirilmeden.
+Kaynak: https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js
+        https://cdn.jsdelivr.net/npm/three@0.160.0/LICENSE
+Lisans: MIT (bkz. LICENSE). İndirme tarihi: 2026-11-10.
+UMD derlemesi seçildi: ES modülleri file:// ile yüklenemez (tarayıcı yedeği).

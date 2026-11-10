@@ -1,0 +1,204 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+# Oxipilot GCS — yer kontrol istasyonu prototipi
+
+Tauri v2 masaüstü uygulaması; Autodesk Fusion 360 tarzı koyu bir çalışma
+alanında aracın yönelimini, konumunu, modunu ve olaylarını canlı gösterir.
+
+**Bu bir prototiptir.** Amaç neyin mümkün olduğunu öğrenmek; uçuşta
+kullanılmaz. Veriler varsayılan olarak **sahte** (demo üreticisi) gelir.
+
+![Ekran görüntüsü](docs/ekran-goruntusu.png)
+
+## Ekran yerleşimi
+
+| Bölge | İçerik |
+|---|---|
+| Üst başlık | Sekmeler: **UÇUŞ**, **GÖREV** (henüz boş), **AYARLAR** (ızgara/iz/irtifa çizgisi, vurgu rengi turuncu/mavi) |
+| Şerit (UÇUŞ) | BAĞLANTI: kaynak (Demo / MAVLink UDP), adres, Bağlan · MOTORLAR: Arm, Disarm · MOD: Stabilize, İrtifa, Konum, İniş · GÖRÜNÜM: Takip, İzi sil, Sığdır |
+| Sol: TARAYICI | Araç → Sensörler (IMU, Baro, GNSS, Mag), Modlar (çift tık = mod komutu), Parametreler, Görev noktaları |
+| Orta: 3B görünüm | Zemin ızgarası (1 m / 5 m), dünya eksenleri (K = kuzey, D = doğu, Y = yukarı), ev halkası (H), X-quad modeli (ön kollar vurgu renginde, ×4 görsel ölçek), turuncu iz, kesikli irtifa çizgisi + zemin izdüşümü, sol üstte İRT/V-S/YÖN, sağ üstte **görünüm küpü** (yüze tıkla: ÖN/ARKA/ÜST/ALT/SAĞ/SOL, ⌂ = ana görünüm), altta gezinme çubuğu |
+| Sağ: ÖZELLİKLER | Seçili ağaç öğesinin değerleri: durum, yönelim, konum, hız, pil (çubuk), uyarılar |
+| Alt: zaman çizelgesi | Oynatma kaydırıcısı (son 10 dk tampon; geri sar = geçmişi göster, **CANLI** = geri dön) · **Olay günlüğü** (arm, mod, evre, RC kaybı, failsafe, pil, red; tıkla = o ana git) · **Grafik şeridi** (irtifa, dikey hız, roll/pitch, son 30 s) |
+| Durum çubuğu | Bağlantı + kaynak, mod, ARM/DISARM, evre, pil, RC, kaynak zamanı, gelen kare hızı (Hz) |
+
+Fare: sol sürükle = döndür, sağ/orta sürükle (veya Shift + sol) = kaydır,
+tekerlek = yakınlaştır. Kaydırma yapınca "Takip" kapanır.
+
+## Çalıştırma
+
+### A) Tarayıcıda (derleme yok)
+
+Ön yüz derleme adımı olmayan düz HTML/CSS/JS'dir. ES modülü kullanılmadığı
+için `file://` ile de açılabilir; bazı tarayıcılar yerel dosyada WebGL'i
+kısıtlarsa küçük bir statik sunucu yeterli:
+
+```
+python -m http.server 8765 --bind 127.0.0.1 --directory gcs/ui
+# tarayıcıda: http://127.0.0.1:8765/
+```
+
+`window.__TAURI__` yoksa ön yüz kendi JS demo üreticisine düşer
+(`ui/js/demo-source.js`, Rust'takiyle aynı profil). Bu modda MAVLink yoktur.
+
+### B) Masaüstü uygulaması (Tauri, Windows `x86_64-pc-windows-gnu`)
+
+```
+bash gcs/derle.sh build                 # hata ayıklama derlemesi
+gcs/src-tauri/target/debug/oxi-gcs.exe  # çalıştır (WebView2Loader.dll yanında olmalı; derleme koyar)
+bash gcs/derle.sh test                  # birim testleri
+bash gcs/derle.sh clippy --all-targets -- -D warnings
+bash gcs/derle.sh build --release --features custom-protocol   # dağıtım derlemesi
+```
+
+Tauri CLI ve Node.js **gerekmez**; `cargo` + `tauri-build` yeterlidir. Linux /
+macOS / MSVC hedeflerinde `derle.sh` yalnızca `cargo`'yu çağırır.
+
+#### Neden `derle.sh`? (MSVC'siz Windows derlemesinin iki engeli)
+
+Bu makinede MSVC Build Tools yok; araç zinciri `windows-gnu`. Rustup'ın
+getirdiği MinGW parçaları yalnızca *bağlayıcıdır*; iki araç eksik:
+
+1. **`dlltool` → `as` yok.** Tauri'nin bağımlılıkları (windows-link →
+   windows-sys, parking_lot) `raw-dylib` kullanır; rustc bunun için GNU
+   `dlltool` çağırır, o da GNU assembler'ı (`as`) ister. Çözüm:
+   araç zincirindeki `llvm-ar.exe`'nin `llvm-dlltool` kişiliği.
+   Ancak llvm-dlltool aynı DLL için her crate'te aynı
+   `__IMPORT_DESCRIPTOR_<dll>` sembolünü üretir ve GNU `ld` yalnızca birini
+   bağlar; diğer crate'in içe aktarmaları tanımlayıcısız kalır ve program
+   `main`'den önce `STATUS_ACCESS_VIOLATION` ile çöker (Tauri'nin derleme
+   betiğinde görüldü). `tools/dlltool_shim.rs` DLL adının harf büyüklüğünü
+   kütüphane başına deterministik olarak değiştirir (`kernel32.dll` →
+   `KerNel32.dll`); Windows DLL adlarını büyük/küçük harf duyarsız çözer,
+   semboller ise ayrışır.
+2. **`windres` yok.** tauri-build her zaman bir `.rc` derler (simge +
+   Common-Controls v6 manifesti + sürüm bilgisi). `tools/windres_shim.rs`
+   tauri-build'in ürettiği alt kümeyi (ICON, RT_MANIFEST) doğrudan bir COFF
+   `.rsrc` nesnesine yazan asgari yer tutucudur. **VERSIONINFO atlanır**
+   (exe Özellikler > Ayrıntılar boş). Manifest test ikililerine de bağlanır
+   (`build.rs`), yoksa test süreci `STATUS_ENTRYPOINT_NOT_FOUND` ile ölür;
+   bu yüzden birim testleri `tests/birim.rs`'tedir.
+
+Her iki yardımcı da `gcs/src-tauri/target/llvm-tools/` altına derlenir;
+sistemde hiçbir şey kurulmaz/değiştirilmez. Gerçek MinGW binutils (`as`,
+`windres`) veya MSVC kurulursa sarmalayıcılara gerek kalmaz (`derle.sh`
+PATH'te `windres` bulursa onu kullanır).
+
+## Mimari
+
+```
+gcs/
+├── ui/                      ön yüz (derlemesiz; Tauri'nin frontendDist'i)
+│   ├── index.html, style.css
+│   ├── js/bridge.js         Tauri olay/komut köprüsü  ⇄  tarayıcı yedeği
+│   ├── js/demo-source.js    JS demo üreticisi (yalnızca Tauri yokken)
+│   ├── js/viewport.js       three.js sahnesi, yörünge kontrolü, görünüm küpü
+│   ├── js/charts.js         canvas grafik şeridi
+│   ├── js/app.js            panel/şerit/olay günlüğü/zaman çizelgesi
+│   └── vendor/three/        three.js r160 (MIT) + LICENSE
+├── src-tauri/               Rust arka uç (kendi [workspace]'i)
+│   ├── src/telemetry.rs     kaynaktan bağımsız tipler + TelemetrySource
+│   ├── src/demo.rs          demo üreticisi (kalkış → 5 m tutma → iniş)
+│   ├── src/mavlink_link.rs  MAVLink 2 / UDP kaynağı (hazırlık)
+│   ├── src/hub.rs           etkin kaynak + olay geçmişi
+│   ├── src/lib.rs           Tauri komutları + 30 Hz pompa iş parçacığı
+│   └── tests/birim.rs       birim testleri (24)
+├── tools/                   windows-gnu derleme yardımcıları
+└── derle.sh                 cargo sarmalayıcısı
+```
+
+Veri akışı: `pompa iş parçacığı (30 Hz) → Hub::tick(dt) → TelemetrySource::step`
+→ `emit("telemetry", kare)` + `emit("gcs-events", olaylar)` → `bridge.js` →
+`app.js`. Komutlar ters yönde: `invoke("arm" | "disarm" | "set_mode" |
+"select_source" | "event_backlog")`.
+
+Zaman argümandır (çekirdekle aynı disiplin): kaynaklar duvar saatine bakmaz,
+`step(dt)` alır; demo üreticisi deterministiktir (aynı girdi → aynı kare).
+GCS çekirdek değildir; `f64`/tahsis kuralları burada geçerli değildir.
+
+### Demo profili
+
+`Idle → (4 s, otomatik arm) → Spool 1 s → Climb 1 m/s → Hold 5 m (yavaş daire,
+14 s) → Descend 0.6 m/s → Landed → 2 s sonra otomatik disarm` ve döngü.
+Tutmanın 8. saniyesinde bir kez **RC kaybı** canlandırılır: RC failsafe
+olayı, mod İniş'e geçer, 1.5 s sonra RC geri gelir. Yerde Disarm otomatik
+döngüyü durdurur, Arm yeniden başlatır; havada Disarm reddedilir. Yönelim,
+hız komutunu üretecek eğimden türetilir (fizik değil).
+
+### MAVLink UDP kaynağı (hazırlık katmanı)
+
+Firmware'de henüz MAVLink yok. Katman şimdiden: `0.0.0.0:14550`'yi dinler,
+HEARTBEAT (arm, geçici mod eşlemesi), ATTITUDE, LOCAL_POSITION_NED,
+GLOBAL_POSITION_INT, SYS_STATUS, GPS_RAW_INT iletilerini kareye çevirir;
+Arm/Disarm'ı `COMMAND_LONG(MAV_CMD_COMPONENT_ARM_DISARM)` olarak son
+gönderen adrese yollar; 1 Hz GCS HEARTBEAT'i gönderir; 2 s veri gelmezse
+"Veri bekleniyor" der. Mod komutu reddedilir: Oxipilot'un `custom_mode`
+numaraları tanımlı değil (geçici: 0..3 = Stabilize, AltHold, PositionHold,
+Land). Kodlama `mavlink` crate'iyle (MIT/Apache-2.0, yalnızca `common`
+lehçesi) yapılır ve tamamen `mavlink_link.rs` içindedir.
+
+**oxi-mavlink commit edilince GCS ona geçebilir (yol: `crates/mavlink`,
+Apache-2.0):** yalnızca `mavlink_link.rs` değişir; `TelemetrySource` ve ön
+yüz aynı kalır.
+
+## Lisans
+
+- GCS: **Apache-2.0** (her dosyada SPDX başlığı). GPL çekirdek crate'lerine
+  (`core-*`, `oxi-log`, `sim-runner`…) bağımlı **değildir**; telemetri tipleri
+  bu yüzden ayrı tanımlıdır.
+- three.js r160 — MIT (`ui/vendor/three/LICENSE`, kaynak:
+  `https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js`).
+  r160'ın UMD derlemesi açılışta konsola bir "deprecated" uyarısı basar;
+  ES modülü sürümü `file://` ile açılamadığı için bilinçli seçildi.
+- `mavlink` 0.19 (+ mavlink-core, mavlink-bindgen) — MIT/Apache-2.0.
+- Tauri 2.x ve bağımlılık ağacının çoğu — MIT/Apache-2.0/BSD/ISC/Zlib,
+  icu_* — Unicode-3.0.
+- **Uyarı — MPL-2.0:** Tauri'nin geçişli bağımlılıklarında MPL-2.0 crate'ler
+  var: `option-ext` (çalışma anı; tauri → dirs → dirs-sys) ve yalnızca derleme
+  anında `selectors`, `cssparser`, `cssparser-macros`, `dtoa-short`
+  (tauri-build/codegen). `docs/lisanslama.md` §3 MPL'yi reddeder; GCS ana
+  workspace'te olmadığı için `lisans` kapısı bunları görmez. Tauri ile devam
+  edilecekse bu bir ADR istisnası gerektirir (MPL dosya düzeyinde zayıf
+  copyleft; değiştirilmeden kullanım Apache dağıtımıyla uyumludur, ama karar
+  proje sahibinindir).
+- `WebView2Loader.dll` (Microsoft WebView2 SDK, webview2-com-sys'in getirdiği
+  yeniden dağıtılabilir ikili) exe'nin yanına kopyalanır.
+
+### Ön yüz teknolojisi kararı
+
+Makinede Node.js/npm yok ve kurulmaması istendi; bu yüzden React/Vite gibi
+derleme adımı isteyen bir yığın yerine **derlemesiz düz HTML/CSS/JS**
+seçildi. Kazanımlar: Tauri olmadan dosyayı açıp değerlendirebilmek, sıfır JS
+araç zinciri, çevrimdışı çalışma (tek üçüncü taraf kütüphane three.js,
+`vendor/` altında). Bedeli: tip denetimi yok, bileşen sistemi yok; arayüz
+büyürse (görev planlayıcı, parametre editörü) TypeScript + paketleyiciye
+geçmek mantıklı olur.
+
+### Girdi-tam `.oxl` log görüntüleme — bilinçli olarak YOK
+
+`.oxl` biçimini çözen `oxi-log` GPL-3.0'dır; Apache-2.0 GCS ona bağlanamaz.
+Bu açık bir lisans kararıdır (tools/logdec'teki soruyla aynı):
+**proje sahibine soruldu, bekliyor.** Seçenekler: biçimi Apache bir crate'e
+ayırmak, GCS'yi GPL yapmak veya logu harici (GPL) bir araçla dönüştürmek.
+
+## Sınırlar
+
+- Demo verisi sahtedir; fizik yok, sensör modeli yok.
+- MAVLink katmanı yalnızca birim/geri döngü testleriyle denendi; gerçek bir
+  araçla denenmedi (firmware'de MAVLink yok). Mod numaraları geçici.
+- Harita yok (yerel NED ızgarası); enlem/boylam gösterilmiyor.
+- GÖREV sekmesi ve parametre düzenleme boş/salt okunur.
+- Windows dışı platformlarda ve MSVC hedefinde derlenmedi.
+- VERSIONINFO kaynağı yok (windres yer tutucusu nedeniyle).
+
+## Sonraki adımlar
+
+1. **MAVLink:** oxi-mavlink (crates/mavlink) commit edilince ona geç;
+   firmware'e MAVLink çıkışı eklenince gerçek araçla dene; mod numaralarını
+   tanımla; PARAM_* ve MISSION_* protokollerini bağla.
+2. **oxi-simlink'ten canlı veri:** SITL (`sim-runner`) çıktısını UDP/MAVLink
+   üzerinden GCS'ye akıt — GPL koşucu ile Apache GCS arasında yalnızca ağ
+   protokolü olur, lisans sınırı korunur.
+3. **Harita:** çevrimdışı karo önbelleği ile 2B harita sekmesi (lisansı uygun
+   karo kaynağı seçilmeli), 3B sahnede enlem/boylam ↔ NED dönüşümü.
+4. MPL-2.0 bağımlılıkları için ADR kararı (yukarıdaki uyarı).
+5. Gerçek `windres`/`as` veya MSVC ile sarmalayıcıları kaldırma, VERSIONINFO.

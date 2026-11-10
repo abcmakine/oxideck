@@ -1,0 +1,349 @@
+// SPDX-License-Identifier: Apache-2.0
+//! MAVLink 2 / UDP telemetri kaynağı (hazırlık katmanı).
+//!
+//! Firmware'de henüz MAVLink yok; bu modül GCS tarafını hazır tutar:
+//! gelen HEARTBEAT, ATTITUDE, GLOBAL_POSITION_INT, LOCAL_POSITION_NED,
+//! SYS_STATUS, GPS_RAW_INT iletilerini [`TelemetryFrame`]'e çevirir; Arm /
+//! Disarm komutunu `COMMAND_LONG(MAV_CMD_COMPONENT_ARM_DISARM)` olarak yollar
+//! ve 1 Hz GCS HEARTBEAT'i gönderir.
+//!
+//! Kodlama/çözme `mavlink` crate'iyle (MIT/Apache-2.0) yapılır; tamamı bu
+//! dosyada, [`TelemetrySource`] arayüzünün arkasındadır. Projenin kendi
+//! `oxi-mavlink` crate'i (crates/mavlink, Apache-2.0) commit edilince yalnızca
+//! bu modül ona geçirilir; arayüz ve ön yüz değişmez.
+//!
+//! **Geçici mod eşlemesi:** Oxipilot'un `custom_mode` numaraları henüz
+//! tanımlı değil. Burada 0..3 = Stabilize, AltHold, PositionHold, Land
+//! varsayılır; mod değiştirme komutu bu yüzden reddedilir.
+
+use crate::telemetry::{
+    Command, Event, EventKind, FlightMode, FlightPhase, LinkState, TelemetryFrame, TelemetrySource,
+};
+use mavlink::dialects::common::{
+    COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavState,
+    MavType,
+};
+use mavlink::{MavHeader, MavlinkReader};
+use std::net::{SocketAddr, UdpSocket};
+
+/// Varsayılan dinleme adresi (MAVLink GCS geleneği).
+pub const DEFAULT_LISTEN: &str = "0.0.0.0:14550";
+/// Bu süre veri gelmezse bağlantı "bekleniyor" sayılır.
+pub const LINK_TIMEOUT_US: u64 = 2_000_000;
+/// GCS'nin MAVLink sistem kimliği (yer istasyonları için alışılmış değer).
+pub const GCS_SYSTEM_ID: u8 = 255;
+const GCS_COMPONENT_ID: u8 = 190; // MAV_COMP_ID_MISSIONPLANNER aralığı: genel GCS
+const HEARTBEAT_PERIOD_US: u64 = 1_000_000;
+
+/// Geçici `custom_mode` eşlemesi (bkz. modül belgesi).
+pub fn mode_from_custom(custom_mode: u32) -> Option<FlightMode> {
+    match custom_mode {
+        0 => Some(FlightMode::Stabilize),
+        1 => Some(FlightMode::AltHold),
+        2 => Some(FlightMode::PositionHold),
+        3 => Some(FlightMode::Land),
+        _ => None,
+    }
+}
+
+/// İletilerden derlenen araç durumu. Ağdan bağımsızdır; test edilebilir.
+#[derive(Debug, Clone)]
+pub struct MavlinkState {
+    frame: TelemetryFrame,
+    /// Son alınan iletinin zamanı (µs); hiç alınmadıysa `None`.
+    last_rx_us: Option<u64>,
+    /// Aracın sistem/bileşen kimliği (ilk HEARTBEAT'ten).
+    target: Option<(u8, u8)>,
+    events: Vec<Event>,
+}
+
+impl Default for MavlinkState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MavlinkState {
+    /// Boş durum.
+    pub fn new() -> Self {
+        Self {
+            frame: TelemetryFrame::grounded("mavlink-udp"),
+            last_rx_us: None,
+            target: None,
+            events: Vec::new(),
+        }
+    }
+
+    /// Hedef araç (sistem, bileşen).
+    pub fn target(&self) -> Option<(u8, u8)> {
+        self.target
+    }
+
+    /// Güncel kare.
+    pub fn frame(&self) -> &TelemetryFrame {
+        &self.frame
+    }
+
+    fn push(&mut self, now_us: u64, kind: EventKind, text: String) {
+        self.events.push(Event {
+            time_us: now_us,
+            kind,
+            text,
+        });
+    }
+
+    /// Tek bir iletiyi duruma uygular.
+    pub fn apply(&mut self, now_us: u64, header: &MavHeader, msg: &MavMessage) {
+        // Başka bir GCS'nin yayınını araç sanma.
+        if let MavMessage::HEARTBEAT(hb) = msg
+            && hb.mavtype == MavType::MAV_TYPE_GCS
+        {
+            return;
+        }
+        self.last_rx_us = Some(now_us);
+        let f = &mut self.frame;
+        match msg {
+            MavMessage::HEARTBEAT(hb) => {
+                if self.target.is_none() {
+                    self.target = Some((header.system_id, header.component_id));
+                    self.events.push(Event {
+                        time_us: now_us,
+                        kind: EventKind::Link,
+                        text: format!(
+                            "Araç bulundu: sistem {}, bileşen {}",
+                            header.system_id, header.component_id
+                        ),
+                    });
+                }
+                let armed = hb
+                    .base_mode
+                    .contains(MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED);
+                if armed != f.armed {
+                    f.armed = armed;
+                    let t = if armed { "Arm edildi" } else { "Disarm" };
+                    self.push(now_us, EventKind::Arming, t.into());
+                }
+                if let Some(m) = mode_from_custom(hb.custom_mode)
+                    && m != self.frame.mode
+                {
+                    self.frame.mode = m;
+                    self.push(now_us, EventKind::ModeChange, format!("Mod: {}", m.label()));
+                }
+            }
+            MavMessage::ATTITUDE(a) => {
+                f.roll_rad = a.roll;
+                f.pitch_rad = a.pitch;
+                f.yaw_rad = a.yaw;
+            }
+            MavMessage::LOCAL_POSITION_NED(p) => {
+                f.pos_ned_m = [p.x, p.y, p.z];
+                f.vel_ned_mps = [p.vx, p.vy, p.vz];
+            }
+            MavMessage::GLOBAL_POSITION_INT(g) => {
+                // Yerel konum gelmiyorsa en azından irtifa ve hız gösterilsin.
+                f.pos_ned_m[2] = -(g.relative_alt as f32) * 1e-3;
+                f.vel_ned_mps = [
+                    f32::from(g.vx) * 0.01,
+                    f32::from(g.vy) * 0.01,
+                    f32::from(g.vz) * 0.01,
+                ];
+            }
+            MavMessage::SYS_STATUS(s) => {
+                if s.voltage_battery != u16::MAX {
+                    f.battery_v = f32::from(s.voltage_battery) * 1e-3;
+                }
+                if s.battery_remaining >= 0 {
+                    f.battery_pct = f32::from(s.battery_remaining);
+                }
+            }
+            MavMessage::GPS_RAW_INT(g) => {
+                f.gnss_sats = if g.satellites_visible == u8::MAX {
+                    0
+                } else {
+                    g.satellites_visible
+                };
+            }
+            _ => {}
+        }
+    }
+
+    /// Bir UDP datagramındaki tüm MAVLink çerçevelerini uygular; çözülen
+    /// ileti sayısını döndürür. Bozuk veri sessizce atlanır.
+    pub fn apply_datagram(&mut self, now_us: u64, bytes: &[u8]) -> usize {
+        let mut reader = MavlinkReader::new(bytes);
+        let mut n = 0;
+        // Okuyucu CRC'si tutmayan baytları atlayarak bir sonraki geçerli
+        // çerçeveyi arar; veri bitince G/Ç hatası (EOF) döner. Çözülemeyen
+        // (bu lehçede olmayan) ileti atlanır. Sonsuz döngüye karşı üst sınır.
+        for _ in 0..bytes.len() {
+            match reader.read_any_message::<MavMessage>() {
+                Ok((h, m)) => {
+                    self.apply(now_us, &h, &m);
+                    n += 1;
+                }
+                Err(mavlink::error::MessageReadError::Io(_)) => break,
+                Err(_) => continue,
+            }
+        }
+        n
+    }
+
+    /// `now_us` anındaki bağlantı durumu.
+    pub fn link_state(&self, now_us: u64) -> LinkState {
+        match self.last_rx_us {
+            Some(t) if now_us.saturating_sub(t) <= LINK_TIMEOUT_US => LinkState::Connected,
+            _ => LinkState::Waiting,
+        }
+    }
+}
+
+/// Arm/disarm için COMMAND_LONG iletisi.
+pub fn arm_command(target: (u8, u8), arm: bool) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: if arm { 1.0 } else { 0.0 },
+        command: MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
+/// GCS HEARTBEAT'i.
+pub fn gcs_heartbeat() -> MavMessage {
+    MavMessage::HEARTBEAT(HEARTBEAT_DATA {
+        custom_mode: 0,
+        mavtype: MavType::MAV_TYPE_GCS,
+        autopilot: MavAutopilot::MAV_AUTOPILOT_INVALID,
+        base_mode: MavModeFlag::empty(),
+        system_status: MavState::MAV_STATE_ACTIVE,
+        mavlink_version: 3,
+    })
+}
+
+/// İletiyi MAVLink 2 çerçevesine kodlar.
+pub fn encode(seq: u8, msg: &MavMessage) -> Vec<u8> {
+    let mut out = Vec::with_capacity(64);
+    let header = MavHeader {
+        system_id: GCS_SYSTEM_ID,
+        component_id: GCS_COMPONENT_ID,
+        sequence: seq,
+    };
+    // Vec'e yazma başarısız olamaz.
+    let _ = mavlink::write_v2_msg(&mut out, header, msg);
+    out
+}
+
+/// UDP üzerinden MAVLink dinleyen telemetri kaynağı.
+pub struct MavlinkUdpSource {
+    socket: UdpSocket,
+    state: MavlinkState,
+    /// Son datagramın geldiği adres; komutlar buraya gider.
+    peer: Option<SocketAddr>,
+    time_us: u64,
+    last_hb_us: Option<u64>,
+    seq: u8,
+    last_link: LinkState,
+}
+
+impl MavlinkUdpSource {
+    /// `addr` adresinde dinlemeye başlar (ör. `0.0.0.0:14550`).
+    pub fn bind(addr: &str) -> std::io::Result<Self> {
+        let socket = UdpSocket::bind(addr)?;
+        socket.set_nonblocking(true)?;
+        let mut state = MavlinkState::new();
+        state.push(
+            0,
+            EventKind::Link,
+            format!("MAVLink UDP dinleniyor: {}", socket.local_addr()?),
+        );
+        Ok(Self {
+            socket,
+            state,
+            peer: None,
+            time_us: 0,
+            last_hb_us: None,
+            seq: 0,
+            last_link: LinkState::Waiting,
+        })
+    }
+
+    /// Gerçekte bağlanılan yerel adres (port 0 ile bağlanınca testler için).
+    pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
+        self.socket.local_addr()
+    }
+
+    fn send(&mut self, msg: &MavMessage) -> Result<(), String> {
+        let peer = self
+            .peer
+            .ok_or("Henüz araçtan veri gelmedi; hedef adres bilinmiyor")?;
+        let bytes = encode(self.seq, msg);
+        self.seq = self.seq.wrapping_add(1);
+        self.socket
+            .send_to(&bytes, peer)
+            .map(|_| ())
+            .map_err(|e| format!("UDP gönderilemedi: {e}"))
+    }
+}
+
+impl TelemetrySource for MavlinkUdpSource {
+    fn step(&mut self, dt_s: f32) -> TelemetryFrame {
+        if dt_s.is_finite() && dt_s > 0.0 {
+            self.time_us += (dt_s.min(0.5) * 1e6) as u64;
+        }
+        let mut buf = [0u8; 2048];
+        // Bekleyen tüm datagramları boşalt (bloklamaz).
+        while let Ok((n, from)) = self.socket.recv_from(&mut buf) {
+            if self.state.apply_datagram(self.time_us, &buf[..n]) > 0 {
+                self.peer = Some(from);
+            }
+        }
+        let link = self.state.link_state(self.time_us);
+        if link != self.last_link {
+            let t = match link {
+                LinkState::Connected => "MAVLink verisi alınıyor",
+                _ => "MAVLink verisi kesildi (2 s)",
+            };
+            self.state.push(self.time_us, EventKind::Link, t.into());
+            self.last_link = link;
+        }
+        let due = self
+            .last_hb_us
+            .is_none_or(|t| self.time_us.saturating_sub(t) >= HEARTBEAT_PERIOD_US);
+        if self.peer.is_some() && due {
+            self.last_hb_us = Some(self.time_us);
+            let _ = self.send(&gcs_heartbeat());
+        }
+        let mut f = *self.state.frame();
+        f.time_us = self.time_us;
+        f.link = link;
+        f.phase = FlightPhase::Unknown;
+        f.rc_ok = link == LinkState::Connected;
+        f
+    }
+
+    fn drain_events(&mut self) -> Vec<Event> {
+        core::mem::take(&mut self.state.events)
+    }
+
+    fn command(&mut self, cmd: Command) -> Result<(), String> {
+        let r = match cmd {
+            Command::Arm | Command::Disarm => match self.state.target() {
+                Some(t) => self.send(&arm_command(t, cmd == Command::Arm)),
+                None => Err("Araç HEARTBEAT'i alınmadı".into()),
+            },
+            Command::SetMode(_) => {
+                Err("Oxipilot MAVLink mod numaraları henüz tanımlı değil".into())
+            }
+        };
+        let now = self.time_us;
+        match &r {
+            Ok(()) => self
+                .state
+                .push(now, EventKind::Link, format!("Komut gönderildi: {cmd:?}")),
+            Err(e) => self
+                .state
+                .push(now, EventKind::Rejected, format!("Komut reddedildi: {e}")),
+        }
+        r
+    }
+}

@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Kaynaktan bağımsız telemetri tipleri ve kaynak sözleşmesi.
+//!
+//! Ön yüz yalnızca bu tipleri görür (JSON olarak). Demo üreticisi, MAVLink
+//! UDP katmanı veya ileride `oxi-simlink`'ten gelen canlı veri aynı
+//! [`TelemetrySource`] sözleşmesini uygular; arayüz değişmeden kaynak takılır.
+//!
+//! Birimler alan adının son ekindedir (`_rad`, `_m`, `_mps`, `_v`), çerçeve de
+//! (`_ned`). Çekirdeğin `core-types`'ı GPL olduğu için burada bilinçli olarak
+//! ayrı, küçük bir tip kümesi tutulur (Apache crate GPL'e bağımlı olamaz).
+
+use serde::{Deserialize, Serialize};
+
+/// Uçuş modu. Adlar çekirdekteki Faz 1 modlarıyla aynı anlamı taşır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlightMode {
+    /// Elle yönelim kontrolü.
+    Stabilize,
+    /// İrtifa tutma.
+    AltHold,
+    /// Konum tutma.
+    PositionHold,
+    /// İniş (elle veya failsafe).
+    Land,
+}
+
+impl FlightMode {
+    /// Arayüzde gösterilen Türkçe ad.
+    pub fn label(self) -> &'static str {
+        match self {
+            FlightMode::Stabilize => "Stabilize",
+            FlightMode::AltHold => "İrtifa tutma",
+            FlightMode::PositionHold => "Konum tutma",
+            FlightMode::Land => "İniş",
+        }
+    }
+
+    /// Ön yüzden gelen metni moda çevirir; bilinmeyen ad `None` döner.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "Stabilize" => Some(FlightMode::Stabilize),
+            "AltHold" => Some(FlightMode::AltHold),
+            "PositionHold" => Some(FlightMode::PositionHold),
+            "Land" => Some(FlightMode::Land),
+            _ => None,
+        }
+    }
+}
+
+/// Uçuş evresi (yalnızca gösterim; demo üreticisinin durum makinesi).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FlightPhase {
+    /// Yerde, disarm.
+    Idle,
+    /// Arm edildi, motorlar dönüyor, henüz kalkmadı.
+    Spool,
+    /// Kalkış / tırmanış.
+    Climb,
+    /// Hedef irtifada tutma.
+    Hold,
+    /// Alçalma.
+    Descend,
+    /// Yere değdi, otomatik disarm bekleniyor.
+    Landed,
+    /// Kaynak evre bildirmiyor (ör. MAVLink).
+    Unknown,
+}
+
+/// Bağlantı durumu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LinkState {
+    /// Veri akıyor.
+    Connected,
+    /// Kaynak açık ama bir süredir veri yok.
+    Waiting,
+    /// Kaynak kapalı.
+    Disconnected,
+}
+
+/// Bir telemetri karesi. Ön yüze ~30 Hz gönderilir.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct TelemetryFrame {
+    /// Kaynağın başlangıcından beri geçen süre (µs).
+    pub time_us: u64,
+    /// Kaynak adı ("demo", "mavlink-udp").
+    pub source: &'static str,
+    /// Bağlantı durumu.
+    pub link: LinkState,
+    /// Arm durumu.
+    pub armed: bool,
+    /// Uçuş modu.
+    pub mode: FlightMode,
+    /// Uçuş evresi.
+    pub phase: FlightPhase,
+    /// Yatış (sağ kanat aşağı pozitif).
+    pub roll_rad: f32,
+    /// Yunuslama (burun yukarı pozitif).
+    pub pitch_rad: f32,
+    /// Sapma (kuzeyden saat yönünde).
+    pub yaw_rad: f32,
+    /// Ev noktasına göre konum, NED.
+    pub pos_ned_m: [f32; 3],
+    /// Hız, NED.
+    pub vel_ned_mps: [f32; 3],
+    /// Pil gerilimi.
+    pub battery_v: f32,
+    /// Kalan pil yüzdesi (0..100).
+    pub battery_pct: f32,
+    /// RC bağlantısı var mı.
+    pub rc_ok: bool,
+    /// GNSS uydu sayısı.
+    pub gnss_sats: u8,
+}
+
+impl TelemetryFrame {
+    /// Yerdeki, disarm bir aracın karesi.
+    pub fn grounded(source: &'static str) -> Self {
+        Self {
+            time_us: 0,
+            source,
+            link: LinkState::Waiting,
+            armed: false,
+            mode: FlightMode::Stabilize,
+            phase: FlightPhase::Unknown,
+            roll_rad: 0.0,
+            pitch_rad: 0.0,
+            yaw_rad: 0.0,
+            pos_ned_m: [0.0; 3],
+            vel_ned_mps: [0.0; 3],
+            battery_v: 0.0,
+            battery_pct: 0.0,
+            rc_ok: false,
+            gnss_sats: 0,
+        }
+    }
+
+    /// Yerden yükseklik (NED aşağı ekseninin tersi).
+    pub fn altitude_m(&self) -> f32 {
+        -self.pos_ned_m[2]
+    }
+
+    /// Dikey hız, yukarı pozitif.
+    pub fn climb_rate_mps(&self) -> f32 {
+        -self.vel_ned_mps[2]
+    }
+}
+
+/// Olay türü; ön yüz renk/simge seçimi için kullanır.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EventKind {
+    /// Arm / disarm.
+    Arming,
+    /// Mod değişimi.
+    ModeChange,
+    /// Evre değişimi (kalkış, iniş...).
+    Phase,
+    /// RC kaybı veya geri gelişi.
+    Rc,
+    /// Failsafe tetiklendi.
+    Failsafe,
+    /// Pil uyarısı.
+    Battery,
+    /// Bağlantı / kaynak.
+    Link,
+    /// Reddedilen komut.
+    Rejected,
+}
+
+/// Olay günlüğü kaydı.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    /// Kaynak zamanı (µs).
+    pub time_us: u64,
+    /// Tür.
+    pub kind: EventKind,
+    /// Türkçe açıklama.
+    pub text: String,
+}
+
+/// Araca gönderilen komut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    /// Motorları arm et.
+    Arm,
+    /// Motorları disarm et.
+    Disarm,
+    /// Mod değiştir.
+    SetMode(FlightMode),
+}
+
+/// Telemetri kaynağı sözleşmesi.
+///
+/// Zaman argümandır (çekirdekle aynı disiplin): kaynak duvar saatine kendisi
+/// bakmaz, çağıran geçen süreyi verir. Bu, üreticiyi deterministik ve
+/// test edilebilir kılar.
+pub trait TelemetrySource: Send {
+    /// Kaynağı `dt_s` kadar ilerletir ve güncel kareyi döndürür.
+    fn step(&mut self, dt_s: f32) -> TelemetryFrame;
+    /// Son çağrıdan beri biriken olayları boşaltır.
+    fn drain_events(&mut self) -> Vec<Event>;
+    /// Komut uygular; reddedilirse Türkçe gerekçe döner.
+    fn command(&mut self, cmd: Command) -> Result<(), String>;
+}

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Kaynak yöneticisi: etkin telemetri kaynağını tutar, kaynak değiştirir,
+//! olay geçmişini saklar. Tauri'den bağımsızdır (birim testi için).
+
+use crate::demo::{DemoConfig, DemoSource};
+use crate::mavlink_link::{DEFAULT_LISTEN, MavlinkUdpSource};
+use crate::telemetry::{Command, Event, EventKind, TelemetryFrame, TelemetrySource};
+
+/// Saklanan en fazla olay (ön yüz yeniden yüklenince geri verilir).
+pub const BACKLOG_MAX: usize = 500;
+
+/// Seçilebilir kaynak türü.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceKind {
+    /// Yerleşik demo üreticisi.
+    Demo,
+    /// MAVLink 2 / UDP dinleyici.
+    MavlinkUdp,
+}
+
+impl SourceKind {
+    /// Ön yüzün gönderdiği addan tür.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "demo" => Some(SourceKind::Demo),
+            "mavlink" => Some(SourceKind::MavlinkUdp),
+            _ => None,
+        }
+    }
+}
+
+/// Etkin kaynak + olay geçmişi.
+pub struct Hub {
+    source: Box<dyn TelemetrySource>,
+    backlog: Vec<Event>,
+}
+
+impl Default for Hub {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Hub {
+    /// Demo kaynağıyla başlar.
+    pub fn new() -> Self {
+        Self {
+            source: Box::new(DemoSource::new(DemoConfig::default())),
+            backlog: Vec::new(),
+        }
+    }
+
+    fn remember(&mut self, events: &[Event]) {
+        self.backlog.extend_from_slice(events);
+        if self.backlog.len() > BACKLOG_MAX {
+            let extra = self.backlog.len() - BACKLOG_MAX;
+            self.backlog.drain(..extra);
+        }
+    }
+
+    /// Kaynağı ilerletir; kare ve yeni olaylar döner.
+    pub fn tick(&mut self, dt_s: f32) -> (TelemetryFrame, Vec<Event>) {
+        let frame = self.source.step(dt_s);
+        let events = self.source.drain_events();
+        self.remember(&events);
+        (frame, events)
+    }
+
+    /// Komutu etkin kaynağa iletir.
+    pub fn command(&mut self, cmd: Command) -> Result<(), String> {
+        self.source.command(cmd)
+    }
+
+    /// Kaynağı değiştirir. Başarısız olursa eski kaynak kalır.
+    pub fn select(&mut self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
+        let new: Box<dyn TelemetrySource> = match kind {
+            SourceKind::Demo => Box::new(DemoSource::new(DemoConfig::default())),
+            SourceKind::MavlinkUdp => {
+                let addr = addr.filter(|a| !a.is_empty()).unwrap_or(DEFAULT_LISTEN);
+                Box::new(
+                    MavlinkUdpSource::bind(addr).map_err(|e| format!("{addr} dinlenemedi: {e}"))?,
+                )
+            }
+        };
+        self.source = new;
+        Ok(())
+    }
+
+    /// Olay geçmişinin kopyası.
+    pub fn backlog(&self) -> Vec<Event> {
+        self.backlog.clone()
+    }
+
+    /// Hata olayını geçmişe yazar (ön yüze de bir sonraki tikte gider).
+    pub fn note_rejected(&mut self, text: String) -> Event {
+        let e = Event {
+            time_us: 0,
+            kind: EventKind::Rejected,
+            text,
+        };
+        self.remember(core::slice::from_ref(&e));
+        e
+    }
+}

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "oxi-gcs"
+description = "Oxipilot yer kontrol istasyonu prototipi (Tauri v2, demo telemetri)."
+license = "Apache-2.0"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.94"
+repository = "https://github.com/abcmakine/oxipilot"
+publish = false
+
+# GCS ana workspace'in dışındadır (kök Cargo.toml `exclude`); masaüstü
+# bağımlılıkları (Tauri, WebView2) çekirdeğin CI kapılarına sızmasın.
+[workspace]
+
+[lib]
+name = "oxi_gcs"
+path = "src/lib.rs"
+# Birim testleri tests/birim.rs içinde (manifest gerekçesi orada).
+test = false
+doctest = false
+
+[[bin]]
+name = "oxi-gcs"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# MAVLink 2 çözümleme/kodlama + UDP taşıma (MIT/Apache-2.0). Yalnızca
+# "common" lehçesi: derleme süresi ve ikili boyutu küçük kalsın.
+mavlink = { version = "0.19", default-features = false, features = ["std", "dialect-common", "transport-udp"] }
+
+[features]
+# `cargo build --release --features custom-protocol` = gömülü varlıklarla üretim derlemesi.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.dev.build-override]
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
