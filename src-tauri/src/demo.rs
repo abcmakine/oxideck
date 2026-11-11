@@ -359,6 +359,8 @@ impl DemoSource {
             battery_pct: self.battery_pct,
             rc_ok: self.rc_ok,
             gnss_sats: 14,
+            vehicle_critical: false,
+            status_text: [0; 50],
         }
     }
 }
@@ -400,6 +402,7 @@ impl TelemetrySource for DemoSource {
                 self.set_mode(m, " (komut)");
                 Ok(())
             }
+            Command::RebootToBootloader => Err("The demo source has no bootloader".into()),
             Command::RequestParams | Command::SetParam { .. } => {
                 Err("The demo source has no parameters".into())
             }

@@ -69,6 +69,61 @@ fn param_values_are_kept_by_index_and_replaced_on_readback() {
 }
 
 #[test]
+fn statustext_is_shown_once_and_critical_state_is_flagged() {
+    use mavlink::dialects::common::{MavSeverity, STATUSTEXT_DATA};
+    let mut s = MavlinkState::new();
+    let mut hb = heartbeat();
+    if let MavMessage::HEARTBEAT(h) = &mut hb {
+        h.system_status = MavState::MAV_STATE_CRITICAL;
+    }
+    let text = MavMessage::STATUSTEXT(STATUSTEXT_DATA {
+        severity: MavSeverity::MAV_SEVERITY_CRITICAL,
+        text: "imu did not answer (WHO_AM_I)".into(),
+    });
+    let mut bytes = frame(&hb);
+    bytes.extend(frame(&text));
+    bytes.extend(frame(&text)); // repeated at 1 Hz by the firmware
+    s.apply_datagram(1, &bytes);
+    let f = s.frame();
+    assert!(f.vehicle_critical);
+    let end = f.status_text.iter().position(|&b| b == 0).unwrap_or(50);
+    assert_eq!(&f.status_text[..end], b"imu did not answer (WHO_AM_I)");
+    let events = s.drain_events_for_test();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|e| e.text.contains("WHO_AM_I"))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn reboot_to_bootloader_is_preflight_reboot_with_param_3() {
+    let MavMessage::COMMAND_LONG(c) = reboot_to_bootloader((1, 1)) else {
+        panic!("not a COMMAND_LONG");
+    };
+    assert_eq!(c.param1, 3.0);
+    assert_eq!(c.command as u16, 246);
+}
+
+#[test]
+fn serial_source_needs_a_port_name() {
+    let mut h = oxideck::hub::Hub::new();
+    let e = h
+        .select(oxideck::hub::SourceKind::MavlinkSerial, None)
+        .unwrap_err();
+    assert!(e.contains("serial port"), "{e}");
+    assert!(
+        h.select(
+            oxideck::hub::SourceKind::MavlinkSerial,
+            Some("NO_SUCH_PORT_X")
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn set_param_reaches_the_vehicle_with_its_name() {
     let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
     vehicle

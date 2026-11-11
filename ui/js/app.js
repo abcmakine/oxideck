@@ -43,8 +43,13 @@
       "</div>";
   }
 
+  function esc(t) {
+    return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  }
+
   function alerts(f) {
     const a = [];
+    if (f.vehicle_critical) a.push('<div class="alert bad">Vehicle CRITICAL' + (f.status_text ? ": " + esc(f.status_text) : "") + "</div>");
     if (!f.rc_ok) a.push('<div class="alert bad">RC sinyali yok — failsafe etkin</div>');
     if (f.battery_pct < 30) a.push('<div class="alert">Pil düşük: %' + f.battery_pct.toFixed(0) + "</div>");
     if (f.link !== "Connected") a.push('<div class="alert">' + LINK_LABEL[f.link] + "</div>");
@@ -65,6 +70,7 @@
         ["Mod", MODE_LABEL[f.mode] || f.mode],
         ["Evre", PHASE_LABEL[f.phase] || f.phase],
         ["Kaynak", f.source],
+        ["Vehicle message", f.status_text ? esc(f.status_text) : "—", f.vehicle_critical ? "warn" : ""],
       ]);
       html += group("YÖNELİM", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw (yön)", hdg(f.yaw_rad).toFixed(1) + "°"]]);
       html += group("KONUM (NED, evden)", [
@@ -248,6 +254,11 @@
   }
   $("btn-arm").addEventListener("click", () => send({ kind: "arm" }));
   $("btn-disarm").addEventListener("click", () => send({ kind: "disarm" }));
+  $("btn-dfu").addEventListener("click", () => {
+    if (confirm("Reboot the flight controller into the USB DFU bootloader? It stops flying software until reflashed or power-cycled.")) {
+      send({ kind: "reboot_bootloader" });
+    }
+  });
   for (const b of document.querySelectorAll("#mode-buttons .rbtn")) {
     b.addEventListener("click", () => send({ kind: "mode", mode: b.dataset.mode }));
   }
@@ -255,9 +266,16 @@
     const kind = $("source-select").value;
     const err = await window.OxiBridge.selectSource(kind, $("source-addr").value.trim());
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
-    else $("source-badge").textContent = kind === "demo" ? "DEMO" : "MAVLINK UDP";
+    else $("source-badge").textContent = kind === "demo" ? "DEMO" : kind === "serial" ? "MAVLINK USB" : "MAVLINK UDP";
   });
-  $("source-select").addEventListener("change", (e) => { $("source-addr").disabled = e.target.value === "demo"; });
+  $("source-select").addEventListener("change", (e) => {
+    const v = e.target.value;
+    const addr = $("source-addr");
+    addr.disabled = v === "demo";
+    // Sensible default per transport; keep what the user typed otherwise.
+    if (v === "serial" && addr.value.includes(":")) addr.value = "COM6";
+    if (v === "mavlink" && !addr.value.includes(":")) addr.value = "0.0.0.0:14550";
+  });
   $("source-addr").disabled = true;
 
   $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });

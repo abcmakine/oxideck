@@ -32,6 +32,7 @@ use mavlink::dialects::common::{
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, UdpSocket};
+use std::time::Duration;
 
 /// Varsayılan dinleme adresi (MAVLink GCS geleneği).
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:14550";
@@ -148,6 +149,17 @@ impl MavlinkState {
                     let t = if armed { "Arm edildi" } else { "Disarm" };
                     self.push(now_us, EventKind::Arming, t.into());
                 }
+                let critical = hb.system_status == MavState::MAV_STATE_CRITICAL;
+                if critical != self.frame.vehicle_critical {
+                    self.frame.vehicle_critical = critical;
+                    if critical {
+                        self.push(
+                            now_us,
+                            EventKind::Failsafe,
+                            "Vehicle reports CRITICAL state".into(),
+                        );
+                    }
+                }
                 if let Some(m) = mode_from_custom(hb.custom_mode)
                     && m != self.frame.mode
                 {
@@ -179,6 +191,23 @@ impl MavlinkState {
                 }
                 if s.battery_remaining >= 0 {
                     f.battery_pct = f32::from(s.battery_remaining);
+                }
+            }
+            MavMessage::STATUSTEXT(st) => {
+                let mut text = [0u8; 50];
+                let raw: [u8; 50] = st.text.into();
+                text.copy_from_slice(&raw);
+                // Repeated boot messages (1 Hz) are logged once.
+                if text != self.frame.status_text {
+                    self.frame.status_text = text;
+                    let end = text.iter().position(|&b| b == 0).unwrap_or(50);
+                    let msg = String::from_utf8_lossy(&text[..end]).into_owned();
+                    let kind = if (st.severity as u8) <= 3 {
+                        EventKind::Failsafe
+                    } else {
+                        EventKind::Link
+                    };
+                    self.push(now_us, kind, format!("Vehicle: {msg}"));
                 }
             }
             MavMessage::PARAM_VALUE(p) => {
@@ -233,6 +262,11 @@ impl MavlinkState {
 }
 
 impl MavlinkState {
+    /// Takes the queued events (tests; sources drain them in `drain_events`).
+    pub fn drain_events_for_test(&mut self) -> Vec<Event> {
+        core::mem::take(&mut self.events)
+    }
+
     /// Parameters received so far, by index.
     pub fn params(&self) -> Vec<ParamEntry> {
         self.params.values().map(|(e, _)| e.clone()).collect()
@@ -254,6 +288,18 @@ pub fn mode_command(target: (u8, u8), m: FlightMode) -> MavMessage {
         param1: 1.0, // MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
         param2: custom,
         command: MavCmd::MAV_CMD_DO_SET_MODE,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with param1 = 3: reboot and stay in
+/// the bootloader (Oxipilot firmware enters USB DFU).
+pub fn reboot_to_bootloader(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: 3.0,
+        command: MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
         target_system: target.0,
         target_component: target.1,
         ..COMMAND_LONG_DATA::DEFAULT
@@ -296,70 +342,131 @@ pub fn encode(seq: u8, msg: &MavMessage) -> Vec<u8> {
     out
 }
 
-/// UDP üzerinden MAVLink dinleyen telemetri kaynağı.
-pub struct MavlinkUdpSource {
-    socket: UdpSocket,
+/// How MAVLink bytes reach the vehicle.
+enum Transport {
+    /// UDP (SITL, telemetry radios with UDP bridges); replies go to the
+    /// address the vehicle last sent from.
+    Udp {
+        socket: UdpSocket,
+        peer: Option<SocketAddr>,
+    },
+    /// USB virtual COM port or serial radio (Oxipilot firmware on a board).
+    Serial(serial2::SerialPort),
+}
+
+/// MAVLink telemetry source over UDP or a serial port.
+pub struct MavlinkSource {
+    transport: Transport,
     state: MavlinkState,
-    /// Son datagramın geldiği adres; komutlar buraya gider.
-    peer: Option<SocketAddr>,
     time_us: u64,
     last_hb_us: Option<u64>,
     seq: u8,
     last_link: LinkState,
 }
 
-impl MavlinkUdpSource {
-    /// `addr` adresinde dinlemeye başlar (ör. `0.0.0.0:14550`).
+/// The UDP flavour keeps its old name for callers and tests.
+pub type MavlinkUdpSource = MavlinkSource;
+
+impl MavlinkSource {
+    /// Listens on UDP `addr` (e.g. `0.0.0.0:14550`).
     pub fn bind(addr: &str) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(addr)?;
         socket.set_nonblocking(true)?;
+        let text = format!("MAVLink UDP dinleniyor: {}", socket.local_addr()?);
+        Ok(Self::with(
+            Transport::Udp { socket, peer: None },
+            "mavlink-udp",
+            text,
+        ))
+    }
+
+    /// Opens a serial port (`COM6`, `/dev/ttyACM0`). The baud rate does not
+    /// matter for USB CDC; 115200 suits serial radios.
+    pub fn open_serial(port: &str) -> std::io::Result<Self> {
+        let mut p = serial2::SerialPort::open(port, 115_200)?;
+        p.set_read_timeout(Duration::from_millis(1))?;
+        // USB CDC devices often send only after the host raises DTR.
+        let _ = p.set_dtr(true);
+        let text = format!("MAVLink serial opened: {port}");
+        Ok(Self::with(Transport::Serial(p), "mavlink-serial", text))
+    }
+
+    fn with(transport: Transport, source: &'static str, text: String) -> Self {
         let mut state = MavlinkState::new();
-        state.push(
-            0,
-            EventKind::Link,
-            format!("MAVLink UDP dinleniyor: {}", socket.local_addr()?),
-        );
-        Ok(Self {
-            socket,
+        state.frame.source = source;
+        state.push(0, EventKind::Link, text);
+        Self {
+            transport,
             state,
-            peer: None,
             time_us: 0,
             last_hb_us: None,
             seq: 0,
             last_link: LinkState::Waiting,
-        })
+        }
     }
 
-    /// Gerçekte bağlanılan yerel adres (port 0 ile bağlanınca testler için).
+    /// Bound local address (UDP only; tests bind port 0).
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
-        self.socket.local_addr()
+        match &self.transport {
+            Transport::Udp { socket, .. } => socket.local_addr(),
+            Transport::Serial(_) => Err(std::io::Error::other("serial source has no address")),
+        }
+    }
+
+    fn connected(&self) -> bool {
+        match &self.transport {
+            Transport::Udp { peer, .. } => peer.is_some(),
+            Transport::Serial(_) => true,
+        }
     }
 
     fn send(&mut self, msg: &MavMessage) -> Result<(), String> {
-        let peer = self
-            .peer
-            .ok_or("Henüz araçtan veri gelmedi; hedef adres bilinmiyor")?;
         let bytes = encode(self.seq, msg);
         self.seq = self.seq.wrapping_add(1);
-        self.socket
-            .send_to(&bytes, peer)
-            .map(|_| ())
-            .map_err(|e| format!("UDP gönderilemedi: {e}"))
+        match &self.transport {
+            Transport::Udp { socket, peer } => {
+                let peer = peer.ok_or("Henüz araçtan veri gelmedi; hedef adres bilinmiyor")?;
+                socket
+                    .send_to(&bytes, peer)
+                    .map(|_| ())
+                    .map_err(|e| format!("UDP gönderilemedi: {e}"))
+            }
+            Transport::Serial(p) => p
+                .write_all(&bytes)
+                .map_err(|e| format!("serial write failed: {e}")),
+        }
+    }
+
+    /// Drains whatever arrived (never blocks for long).
+    fn receive(&mut self) {
+        let mut buf = [0u8; 2048];
+        match &mut self.transport {
+            Transport::Udp { socket, peer } => {
+                while let Ok((n, from)) = socket.recv_from(&mut buf) {
+                    if self.state.apply_datagram(self.time_us, &buf[..n]) > 0 {
+                        *peer = Some(from);
+                    }
+                }
+            }
+            Transport::Serial(p) => {
+                // 1 ms read timeout: stop at the first empty read.
+                while let Ok(n) = p.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    self.state.apply_datagram(self.time_us, &buf[..n]);
+                }
+            }
+        }
     }
 }
 
-impl TelemetrySource for MavlinkUdpSource {
+impl TelemetrySource for MavlinkSource {
     fn step(&mut self, dt_s: f32) -> TelemetryFrame {
         if dt_s.is_finite() && dt_s > 0.0 {
             self.time_us += (dt_s.min(0.5) * 1e6) as u64;
         }
-        let mut buf = [0u8; 2048];
-        // Bekleyen tüm datagramları boşalt (bloklamaz).
-        while let Ok((n, from)) = self.socket.recv_from(&mut buf) {
-            if self.state.apply_datagram(self.time_us, &buf[..n]) > 0 {
-                self.peer = Some(from);
-            }
-        }
+        self.receive();
         let link = self.state.link_state(self.time_us);
         if link != self.last_link {
             let t = match link {
@@ -372,7 +479,7 @@ impl TelemetrySource for MavlinkUdpSource {
         let due = self
             .last_hb_us
             .is_none_or(|t| self.time_us.saturating_sub(t) >= HEARTBEAT_PERIOD_US);
-        if self.peer.is_some() && due {
+        if self.connected() && due {
             self.last_hb_us = Some(self.time_us);
             let _ = self.send(&gcs_heartbeat());
         }
@@ -400,6 +507,10 @@ impl TelemetrySource for MavlinkUdpSource {
             },
             Command::SetMode(m) => match self.state.target() {
                 Some(t) => self.send(&mode_command(t, m)),
+                None => Err("Araç HEARTBEAT'i alınmadı".into()),
+            },
+            Command::RebootToBootloader => match self.state.target() {
+                Some(t) => self.send(&reboot_to_bootloader(t)),
                 None => Err("Araç HEARTBEAT'i alınmadı".into()),
             },
             Command::RequestParams => match self.state.target() {

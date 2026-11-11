@@ -69,6 +69,11 @@ fn select_source(
 }
 
 #[tauri::command]
+fn reboot_bootloader(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().command(Command::RebootToBootloader)
+}
+
+#[tauri::command]
 fn request_params(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().command(Command::RequestParams)
 }
@@ -139,6 +144,7 @@ pub fn run() {
             disarm,
             set_mode,
             select_source,
+            reboot_bootloader,
             request_params,
             set_param,
             params,

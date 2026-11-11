@@ -196,6 +196,12 @@ ayırmak, GCS'yi GPL yapmak veya logu harici (GPL) bir araçla dönüştürmek.
   (`PARAM_REQUEST_LIST`), edit a value and press Enter (`PARAM_SET`). The
   vehicle answers with the value in effect, so a refused change shows the
   old value again.
+- **Board over USB:** choose *MAVLink USB / serial* and the COM port
+  (e.g. `COM6`). Oxipilot firmware reports its boot status as STATUSTEXT
+  (shown under *Vehicle message*; a failed boot check also raises a
+  CRITICAL alert). *Bootloader* reboots the board into USB DFU for
+  flashing (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 3). Serial I/O
+  uses `serial2` (BSD-2-Clause OR Apache-2.0).
 - **End-to-end test** against Oxipilot's SITL (other repository):
 
 ```

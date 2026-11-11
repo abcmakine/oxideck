@@ -16,6 +16,8 @@ pub enum SourceKind {
     Demo,
     /// MAVLink 2 / UDP dinleyici.
     MavlinkUdp,
+    /// MAVLink 2 over a serial / USB COM port.
+    MavlinkSerial,
 }
 
 impl SourceKind {
@@ -24,6 +26,7 @@ impl SourceKind {
         match s {
             "demo" => Some(SourceKind::Demo),
             "mavlink" => Some(SourceKind::MavlinkUdp),
+            "serial" => Some(SourceKind::MavlinkSerial),
             _ => None,
         }
     }
@@ -84,6 +87,15 @@ impl Hub {
                 let addr = addr.filter(|a| !a.is_empty()).unwrap_or(DEFAULT_LISTEN);
                 Box::new(
                     MavlinkUdpSource::bind(addr).map_err(|e| format!("{addr} dinlenemedi: {e}"))?,
+                )
+            }
+            SourceKind::MavlinkSerial => {
+                let port = addr
+                    .filter(|a| !a.is_empty())
+                    .ok_or("serial port name needed (e.g. COM6)")?;
+                Box::new(
+                    crate::mavlink_link::MavlinkSource::open_serial(port)
+                        .map_err(|e| format!("{port}: {e}"))?,
                 )
             }
         };

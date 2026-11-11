@@ -118,6 +118,12 @@ pub struct TelemetryFrame {
     pub rc_ok: bool,
     /// GNSS uydu sayısı.
     pub gnss_sats: u8,
+    /// The vehicle reports a critical state (MAVLink `MAV_STATE_CRITICAL`,
+    /// e.g. a failed boot check on Oxipilot firmware).
+    pub vehicle_critical: bool,
+    /// Last STATUSTEXT from the vehicle (empty if none).
+    #[serde(serialize_with = "text50")]
+    pub status_text: [u8; 50],
 }
 
 impl TelemetryFrame {
@@ -139,6 +145,8 @@ impl TelemetryFrame {
             battery_pct: 0.0,
             rc_ok: false,
             gnss_sats: 0,
+            vehicle_critical: false,
+            status_text: [0; 50],
         }
     }
 
@@ -198,6 +206,11 @@ pub struct ParamEntry {
     pub count: u16,
 }
 
+fn text50<S: serde::Serializer>(t: &[u8; 50], s: S) -> Result<S::Ok, S::Error> {
+    let end = t.iter().position(|&b| b == 0).unwrap_or(50);
+    s.serialize_str(core::str::from_utf8(&t[..end]).unwrap_or(""))
+}
+
 /// Araca gönderilen komut.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -207,6 +220,9 @@ pub enum Command {
     Disarm,
     /// Mod değiştir.
     SetMode(FlightMode),
+    /// Reboot the flight controller into its USB DFU bootloader (for
+    /// flashing firmware or a board image).
+    RebootToBootloader,
     /// Ask the vehicle for all parameters.
     RequestParams,
     /// Change a parameter; the vehicle answers with the value in effect.
