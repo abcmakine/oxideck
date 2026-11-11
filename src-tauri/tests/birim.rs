@@ -219,7 +219,7 @@ mod mavlink_link {
 
     #[test]
     fn datagramdaki_birden_fazla_ileti_kareye_islenir() {
-        let mut bytes = vehicle_frame(&armed_heartbeat(1));
+        let mut bytes = vehicle_frame(&armed_heartbeat(3));
         bytes.extend(vehicle_frame(&MavMessage::ATTITUDE(ATTITUDE_DATA {
             roll: 0.1,
             pitch: -0.2,
@@ -254,7 +254,7 @@ mod mavlink_link {
     #[test]
     fn bozuk_bayt_paniklemez_ve_sonraki_ileti_okunur() {
         let mut bytes = vec![0xFD, 0x00, 0x13, 0x37, 0xFF, 0x42];
-        bytes.extend(vehicle_frame(&armed_heartbeat(0)));
+        bytes.extend(vehicle_frame(&armed_heartbeat(2)));
         let mut s = MavlinkState::new();
         assert_eq!(s.apply_datagram(0, &bytes), 1);
         assert!(s.frame().armed);
@@ -274,7 +274,7 @@ mod mavlink_link {
     #[test]
     fn veri_kesilince_baglanti_bekleniyor_olur() {
         let mut s = MavlinkState::new();
-        s.apply_datagram(1_000, &vehicle_frame(&armed_heartbeat(0)));
+        s.apply_datagram(1_000, &vehicle_frame(&armed_heartbeat(2)));
         assert_eq!(s.link_state(1_000 + LINK_TIMEOUT_US), LinkState::Connected);
         assert_eq!(s.link_state(1_001 + LINK_TIMEOUT_US), LinkState::Waiting);
     }
@@ -307,7 +307,7 @@ mod mavlink_link {
         assert!(src.command(Command::Arm).is_err());
 
         vehicle
-            .send_to(&vehicle_frame(&armed_heartbeat(2)), gcs_addr)
+            .send_to(&vehicle_frame(&armed_heartbeat(4)), gcs_addr)
             .unwrap();
         let mut f = src.step(0.033);
         for _ in 0..100 {
@@ -336,13 +336,24 @@ mod mavlink_link {
             }
         }
         assert!(got_cmd, "disarm komutu araca ulaşmadı");
-        assert!(src.command(Command::SetMode(FlightMode::Land)).is_err());
     }
 
     #[test]
-    fn gecici_mod_eslemesi_bilinmeyeni_kabul_etmez() {
-        assert_eq!(mode_from_custom(3), Some(FlightMode::Land));
+    fn mode_numbers_follow_the_oxipilot_contract() {
+        assert_eq!(mode_from_custom(7), Some(FlightMode::Land));
+        assert_eq!(mode_from_custom(4), Some(FlightMode::PositionHold));
+        assert_eq!(mode_from_custom(0), None);
         assert_eq!(mode_from_custom(42), None);
+        for m in [
+            FlightMode::Stabilize,
+            FlightMode::AltHold,
+            FlightMode::PositionHold,
+            FlightMode::Mission,
+            FlightMode::ReturnToLaunch,
+            FlightMode::Land,
+        ] {
+            assert_eq!(mode_from_custom(custom_from_mode(m)), Some(m));
+        }
     }
 }
 

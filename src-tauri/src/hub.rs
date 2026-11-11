@@ -71,6 +71,11 @@ impl Hub {
         self.source.command(cmd)
     }
 
+    /// Parameters reported by the vehicle.
+    pub fn params(&self) -> Vec<crate::telemetry::ParamEntry> {
+        self.source.params()
+    }
+
     /// Kaynağı değiştirir. Başarısız olursa eski kaynak kalır.
     pub fn select(&mut self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
         let new: Box<dyn TelemetrySource> = match kind {

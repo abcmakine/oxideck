@@ -69,6 +69,24 @@ fn select_source(
 }
 
 #[tauri::command]
+fn request_params(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().command(Command::RequestParams)
+}
+
+#[tauri::command]
+fn set_param(state: tauri::State<'_, AppState>, name: String, value: f32) -> Result<(), String> {
+    if !value.is_finite() {
+        return Err(format!("{name}: value must be a number"));
+    }
+    state.hub().command(Command::SetParam { name, value })
+}
+
+#[tauri::command]
+fn params(state: tauri::State<'_, AppState>) -> Vec<telemetry::ParamEntry> {
+    state.hub().params()
+}
+
+#[tauri::command]
 fn event_backlog(state: tauri::State<'_, AppState>) -> Vec<Event> {
     state.hub().backlog()
 }
@@ -121,6 +139,9 @@ pub fn run() {
             disarm,
             set_mode,
             select_source,
+            request_params,
+            set_param,
+            params,
             event_backlog
         ])
         .run(tauri::generate_context!())

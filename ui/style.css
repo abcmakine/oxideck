@@ -211,3 +211,14 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--bg-3); border: 2px solid var(--bg-1); border-radius: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Parameter editor */
+.params .prow input.pval {
+  width: 84px; background: var(--bg-2, #1b1d21); color: inherit; border: 1px solid var(--line, #33363c);
+  border-radius: 3px; padding: 1px 4px; font: inherit; text-align: right;
+}
+.params .prow input.pval:focus { outline: none; border-color: var(--accent, #f28c28); }
+.pgroup-head .mini {
+  float: right; font-size: 10px; padding: 0 6px; background: transparent; color: inherit;
+  border: 1px solid var(--line, #33363c); border-radius: 3px; cursor: pointer;
+}

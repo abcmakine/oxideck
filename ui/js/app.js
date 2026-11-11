@@ -8,7 +8,8 @@
   const $ = (id) => document.getElementById(id);
   const HISTORY_MAX = 30 * 60 * 10; // 10 dk @30 Hz
   const RAD2DEG = 57.29578;
-  const MODE_LABEL = { Stabilize: "Stabilize", AltHold: "İrtifa tutma", PositionHold: "Konum tutma", Land: "İniş" };
+  const MODE_LABEL = { Stabilize: "Stabilize", AltHold: "İrtifa tutma", PositionHold: "Konum tutma", Land: "İniş",
+    ReturnToLaunch: "Return", Mission: "Mission" };
   const PHASE_LABEL = { Idle: "Yerde", Spool: "Motorlar dönüyor", Climb: "Kalkış", Hold: "Tutma",
     Descend: "Alçalma", Landed: "İndi", Unknown: "Bilinmiyor" };
   const LINK_LABEL = { Connected: "Bağlı", Waiting: "Veri bekleniyor", Disconnected: "Bağlantı yok" };
@@ -86,13 +87,58 @@
     } else if (s === "mag") {
       html += group("MAG", [["Yön", hdg(f.yaw_rad).toFixed(1) + "°"], ["Durum", "sağlıklı", "good"]]);
     } else if (s === "params") {
-      html += group("KONTROL (demo, salt okunur)", [["Tutma irtifası", "5.0 m"], ["Tırmanma", "1.0 m/s"], ["Alçalma", "0.6 m/s"], ["Oto disarm", "2.0 s"]]);
-      html += '<div class="pnote">Parametre protokolü (oxi-params ↔ MAVLink PARAM_*) bağlanınca düzenlenebilir olacak.</div>';
+      renderParams(body);
+      return;
     } else if (s === "wp:home") {
       html += group("EV NOKTASI", [["Konum", "orijin (0, 0, 0)"], ["Araca uzaklık", num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m")]]);
     }
     body.innerHTML = html;
   }
+
+  // ---------- parameters ----------
+  // The list is re-rendered only when it changes and never while a value is
+  // being edited, so typing is not interrupted by the 30 Hz telemetry.
+  let paramList = [], paramKey = "", paramNote = "";
+
+  function renderParams(body) {
+    const editing = body.querySelector("input.pval:focus");
+    const key = JSON.stringify(paramList) + paramNote;
+    if (editing || (key === paramKey && body.querySelector(".params"))) return;
+    paramKey = key;
+    let html = '<div class="pgroup params"><div class="pgroup-head">PARAMETERS <button class="mini" id="btn-params">Refresh</button></div>';
+    if (!paramList.length) {
+      html += '<div class="pnote">No parameters yet. Connect over MAVLink and press Refresh.</div>';
+    }
+    for (const p of paramList) {
+      html += '<div class="prow"><span title="index ' + p.index + '">' + p.name + "</span>" +
+        '<input class="pval" data-name="' + p.name + '" value="' + Number(p.value).toPrecision(6).replace(/\.?0+$/, "") + '"></div>';
+    }
+    if (paramNote) html += '<div class="pnote">' + paramNote + "</div>";
+    body.innerHTML = html + "</div>";
+    $("btn-params").addEventListener("click", refreshParams);
+    for (const inp of body.querySelectorAll("input.pval")) {
+      inp.addEventListener("keydown", async (e) => {
+        if (e.key !== "Enter") return;
+        const v = Number(inp.value);
+        if (!Number.isFinite(v)) { paramNote = inp.dataset.name + ": not a number"; inp.blur(); return; }
+        const err = await window.OxiBridge.setParam(inp.dataset.name, v);
+        paramNote = err ? err : inp.dataset.name + " sent; the vehicle answers with the value in effect";
+        inp.blur();
+      });
+      inp.addEventListener("blur", () => { paramKey = ""; });
+    }
+  }
+
+  async function refreshParams() {
+    const err = await window.OxiBridge.requestParams();
+    paramNote = err || "Requested";
+    paramKey = "";
+  }
+
+  setInterval(async () => {
+    if (selection !== "params") return;
+    paramList = await window.OxiBridge.params();
+  }, 500);
 
   // ---------- olay günlüğü ----------
   function addEvents(list) {

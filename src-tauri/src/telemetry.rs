@@ -22,6 +22,10 @@ pub enum FlightMode {
     PositionHold,
     /// İniş (elle veya failsafe).
     Land,
+    /// Return to launch.
+    ReturnToLaunch,
+    /// Mission.
+    Mission,
 }
 
 impl FlightMode {
@@ -32,6 +36,8 @@ impl FlightMode {
             FlightMode::AltHold => "İrtifa tutma",
             FlightMode::PositionHold => "Konum tutma",
             FlightMode::Land => "İniş",
+            FlightMode::ReturnToLaunch => "Return",
+            FlightMode::Mission => "Mission",
         }
     }
 
@@ -42,6 +48,8 @@ impl FlightMode {
             "AltHold" => Some(FlightMode::AltHold),
             "PositionHold" => Some(FlightMode::PositionHold),
             "Land" => Some(FlightMode::Land),
+            "ReturnToLaunch" => Some(FlightMode::ReturnToLaunch),
+            "Mission" => Some(FlightMode::Mission),
             _ => None,
         }
     }
@@ -177,8 +185,21 @@ pub struct Event {
     pub text: String,
 }
 
+/// One vehicle parameter as last reported (MAVLink PARAM_VALUE).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ParamEntry {
+    /// Name (at most 16 characters).
+    pub name: String,
+    /// Value.
+    pub value: f32,
+    /// Index on the vehicle.
+    pub index: u16,
+    /// Number of parameters on the vehicle.
+    pub count: u16,
+}
+
 /// Araca gönderilen komut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Motorları arm et.
     Arm,
@@ -186,6 +207,15 @@ pub enum Command {
     Disarm,
     /// Mod değiştir.
     SetMode(FlightMode),
+    /// Ask the vehicle for all parameters.
+    RequestParams,
+    /// Change a parameter; the vehicle answers with the value in effect.
+    SetParam {
+        /// Name.
+        name: String,
+        /// Requested value.
+        value: f32,
+    },
 }
 
 /// Telemetri kaynağı sözleşmesi.
@@ -200,4 +230,8 @@ pub trait TelemetrySource: Send {
     fn drain_events(&mut self) -> Vec<Event>;
     /// Komut uygular; reddedilirse Türkçe gerekçe döner.
     fn command(&mut self, cmd: Command) -> Result<(), String>;
+    /// Parameters known so far, by index (empty if the source has none).
+    fn params(&self) -> Vec<ParamEntry> {
+        Vec::new()
+    }
 }

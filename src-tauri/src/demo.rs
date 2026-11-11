@@ -400,6 +400,9 @@ impl TelemetrySource for DemoSource {
                 self.set_mode(m, " (komut)");
                 Ok(())
             }
+            Command::RequestParams | Command::SetParam { .. } => {
+                Err("The demo source has no parameters".into())
+            }
         };
         if let Err(e) = &r {
             self.push(EventKind::Rejected, format!("Komut reddedildi: {e}"));

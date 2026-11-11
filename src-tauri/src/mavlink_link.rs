@@ -12,18 +12,25 @@
 //! `oxi-mavlink` crate'i (crates/mavlink, Apache-2.0) commit edilince yalnızca
 //! bu modül ona geçirilir; arayüz ve ön yüz değişmez.
 //!
-//! **Geçici mod eşlemesi:** Oxipilot'un `custom_mode` numaraları henüz
-//! tanımlı değil. Burada 0..3 = Stabilize, AltHold, PositionHold, Land
-//! varsayılır; mod değiştirme komutu bu yüzden reddedilir.
+//! **Mode numbers** follow the Oxipilot contract (`oxi_mavlink::custom_mode`,
+//! ADR-0011): 0 Disarmed, 1 Manual, 2 Stabilize, 3 AltHold, 4 PositionHold,
+//! 5 Mission, 6 Return, 7 Land, 8 SafetyOverride. Mode changes are sent as
+//! `MAV_CMD_DO_SET_MODE` (param1 = custom mode enabled, param2 = number).
+//!
+//! **Parameters:** `PARAM_REQUEST_LIST` on request, every `PARAM_VALUE` is
+//! kept by index; `PARAM_SET` is answered by the vehicle with the value in
+//! effect, which replaces the stored one.
 
 use crate::telemetry::{
-    Command, Event, EventKind, FlightMode, FlightPhase, LinkState, TelemetryFrame, TelemetrySource,
+    Command, Event, EventKind, FlightMode, FlightPhase, LinkState, ParamEntry, TelemetryFrame,
+    TelemetrySource,
 };
 use mavlink::dialects::common::{
-    COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavState,
-    MavType,
+    COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavParamType,
+    MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_SET_DATA,
 };
 use mavlink::{MavHeader, MavlinkReader};
+use std::collections::BTreeMap;
 use std::net::{SocketAddr, UdpSocket};
 
 /// Varsayılan dinleme adresi (MAVLink GCS geleneği).
@@ -35,14 +42,29 @@ pub const GCS_SYSTEM_ID: u8 = 255;
 const GCS_COMPONENT_ID: u8 = 190; // MAV_COMP_ID_MISSIONPLANNER aralığı: genel GCS
 const HEARTBEAT_PERIOD_US: u64 = 1_000_000;
 
-/// Geçici `custom_mode` eşlemesi (bkz. modül belgesi).
+/// `custom_mode` -> mode shown in the UI (Oxipilot contract; modes the UI
+/// does not show are `None`).
 pub fn mode_from_custom(custom_mode: u32) -> Option<FlightMode> {
     match custom_mode {
-        0 => Some(FlightMode::Stabilize),
-        1 => Some(FlightMode::AltHold),
-        2 => Some(FlightMode::PositionHold),
-        3 => Some(FlightMode::Land),
+        2 => Some(FlightMode::Stabilize),
+        3 => Some(FlightMode::AltHold),
+        4 => Some(FlightMode::PositionHold),
+        5 => Some(FlightMode::Mission),
+        6 => Some(FlightMode::ReturnToLaunch),
+        7 | 8 => Some(FlightMode::Land),
         _ => None,
+    }
+}
+
+/// Mode -> `custom_mode` (Oxipilot contract).
+pub fn custom_from_mode(m: FlightMode) -> u32 {
+    match m {
+        FlightMode::Stabilize => 2,
+        FlightMode::AltHold => 3,
+        FlightMode::PositionHold => 4,
+        FlightMode::Mission => 5,
+        FlightMode::ReturnToLaunch => 6,
+        FlightMode::Land => 7,
     }
 }
 
@@ -55,6 +77,8 @@ pub struct MavlinkState {
     /// Aracın sistem/bileşen kimliği (ilk HEARTBEAT'ten).
     target: Option<(u8, u8)>,
     events: Vec<Event>,
+    /// Parameters by index.
+    params: BTreeMap<u16, (ParamEntry, MavParamType)>,
 }
 
 impl Default for MavlinkState {
@@ -71,6 +95,7 @@ impl MavlinkState {
             last_rx_us: None,
             target: None,
             events: Vec::new(),
+            params: BTreeMap::new(),
         }
     }
 
@@ -156,6 +181,16 @@ impl MavlinkState {
                     f.battery_pct = f32::from(s.battery_remaining);
                 }
             }
+            MavMessage::PARAM_VALUE(p) => {
+                let name = p.param_id.to_str().unwrap_or("").to_string();
+                let entry = ParamEntry {
+                    name,
+                    value: p.param_value,
+                    index: p.param_index,
+                    count: p.param_count,
+                };
+                self.params.insert(p.param_index, (entry, p.param_type));
+            }
             MavMessage::GPS_RAW_INT(g) => {
                 f.gnss_sats = if g.satellites_visible == u8::MAX {
                     0
@@ -195,6 +230,34 @@ impl MavlinkState {
             _ => LinkState::Waiting,
         }
     }
+}
+
+impl MavlinkState {
+    /// Parameters received so far, by index.
+    pub fn params(&self) -> Vec<ParamEntry> {
+        self.params.values().map(|(e, _)| e.clone()).collect()
+    }
+
+    fn param_type(&self, name: &str) -> MavParamType {
+        self.params
+            .values()
+            .find(|(e, _)| e.name == name)
+            .map_or(MavParamType::MAV_PARAM_TYPE_REAL32, |(_, t)| *t)
+    }
+}
+
+/// `MAV_CMD_DO_SET_MODE` with an Oxipilot custom mode.
+pub fn mode_command(target: (u8, u8), m: FlightMode) -> MavMessage {
+    #[allow(clippy::cast_precision_loss, reason = "small mode numbers")]
+    let custom = custom_from_mode(m) as f32;
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: 1.0, // MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
+        param2: custom,
+        command: MavCmd::MAV_CMD_DO_SET_MODE,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
 }
 
 /// Arm/disarm için COMMAND_LONG iletisi.
@@ -325,15 +388,42 @@ impl TelemetrySource for MavlinkUdpSource {
         core::mem::take(&mut self.state.events)
     }
 
+    fn params(&self) -> Vec<ParamEntry> {
+        self.state.params()
+    }
+
     fn command(&mut self, cmd: Command) -> Result<(), String> {
         let r = match cmd {
             Command::Arm | Command::Disarm => match self.state.target() {
                 Some(t) => self.send(&arm_command(t, cmd == Command::Arm)),
                 None => Err("Araç HEARTBEAT'i alınmadı".into()),
             },
-            Command::SetMode(_) => {
-                Err("Oxipilot MAVLink mod numaraları henüz tanımlı değil".into())
-            }
+            Command::SetMode(m) => match self.state.target() {
+                Some(t) => self.send(&mode_command(t, m)),
+                None => Err("Araç HEARTBEAT'i alınmadı".into()),
+            },
+            Command::RequestParams => match self.state.target() {
+                Some((s, c)) => {
+                    self.send(&MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
+                        target_system: s,
+                        target_component: c,
+                    }))
+                }
+                None => Err("Araç HEARTBEAT'i alınmadı".into()),
+            },
+            Command::SetParam { ref name, value } => match self.state.target() {
+                Some((s, c)) => {
+                    let ty = self.state.param_type(name);
+                    self.send(&MavMessage::PARAM_SET(PARAM_SET_DATA {
+                        param_value: value,
+                        target_system: s,
+                        target_component: c,
+                        param_id: name.as_str().into(),
+                        param_type: ty,
+                    }))
+                }
+                None => Err("Araç HEARTBEAT'i alınmadı".into()),
+            },
         };
         let now = self.time_us;
         match &r {

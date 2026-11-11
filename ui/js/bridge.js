@@ -55,6 +55,21 @@ window.OxiBridge = (function () {
       return demo.command(cmd);
     },
 
+    // Parameters: ask the vehicle for the list, read what has arrived, change one.
+    // Errors come back as text; the browser demo has no parameters.
+    async requestParams() {
+      if (!hasTauri) return "The browser demo has no parameters (needs the Tauri app and MAVLink)";
+      try { await tauri.core.invoke("request_params"); return null; } catch (e) { return String(e); }
+    },
+    async params() {
+      if (!hasTauri) return [];
+      try { return await tauri.core.invoke("params"); } catch (e) { return []; }
+    },
+    async setParam(name, value) {
+      if (!hasTauri) return "The browser demo has no parameters";
+      try { await tauri.core.invoke("set_param", { name, value }); return null; } catch (e) { return String(e); }
+    },
+
     // Kaynak seçimi: "demo" | "mavlink". Tarayıcıda yalnızca demo vardır.
     async selectSource(kind, addr) {
       if (hasTauri) {

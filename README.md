@@ -187,13 +187,31 @@ Bu açık bir lisans kararıdır (tools/logdec'teki soruyla aynı):
 **proje sahibine soruldu, bekliyor.** Seçenekler: biçimi Apache bir crate'e
 ayırmak, GCS'yi GPL yapmak veya logu harici (GPL) bir araçla dönüştürmek.
 
+## Parameters and modes (MAVLink)
+
+- **Modes** use the Oxipilot `custom_mode` contract (ADR-0011 in the
+  Oxipilot repository): 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission,
+  6 Return, 7 Land; mode buttons send `MAV_CMD_DO_SET_MODE`.
+- **Parameters:** select *Parameters* in the browser tree, press *Refresh*
+  (`PARAM_REQUEST_LIST`), edit a value and press Enter (`PARAM_SET`). The
+  vehicle answers with the value in effect, so a refused change shows the
+  old value again.
+- **End-to-end test** against Oxipilot's SITL (other repository):
+
+```
+# oxipilot repository
+cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14560 --duration 120
+# here
+bash derle.sh test --test sitl -- --ignored
+```
+
 ## Sınırlar
 
 - Demo verisi sahtedir; fizik yok, sensör modeli yok.
 - MAVLink katmanı yalnızca birim/geri döngü testleriyle denendi; gerçek bir
-  araçla denenmedi (firmware'de MAVLink yok). Mod numaraları geçici.
+  araçla denenmedi (firmware'de MAVLink yok); SITL'e karşı uçtan uca test var.
 - Harita yok (yerel NED ızgarası); enlem/boylam gösterilmiyor.
-- GÖREV sekmesi ve parametre düzenleme boş/salt okunur.
+- GÖREV (mission) tab is still empty; parameters are editable.
 - Windows dışı platformlarda ve MSVC hedefinde derlenmedi.
 - VERSIONINFO kaynağı yok (windres yer tutucusu nedeniyle).
 
