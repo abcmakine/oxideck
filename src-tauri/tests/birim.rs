@@ -39,7 +39,7 @@ mod telemetry {
 
     #[test]
     fn kare_on_yuzun_bekledigi_alan_adlariyla_serilesir() {
-        let f = TelemetryFrame::grounded("demo");
+        let f = TelemetryFrame::grounded("none");
         let v: serde_json::Value = serde_json::to_value(f).unwrap();
         for alan in [
             "time_us",
@@ -58,127 +58,6 @@ mod telemetry {
         }
         assert_eq!(v["mode"], "Stabilize");
         assert_eq!(v["link"], "Waiting");
-    }
-}
-
-mod demo {
-    use oxideck::demo::*;
-    use oxideck::telemetry::*;
-
-    const DT: f32 = 1.0 / 30.0;
-
-    fn run(src: &mut DemoSource, seconds: f32) -> Vec<TelemetryFrame> {
-        let n = (seconds / DT) as usize;
-        (0..n).map(|_| src.step(DT)).collect()
-    }
-
-    fn no_rc_loss() -> DemoConfig {
-        DemoConfig {
-            auto_cycle: true,
-            simulate_rc_loss: false,
-        }
-    }
-
-    #[test]
-    fn otomatik_dongu_kalkar_5_m_tutar_ve_iner() {
-        let mut s = DemoSource::new(no_rc_loss());
-        let frames = run(&mut s, 40.0);
-        let max_alt = frames
-            .iter()
-            .map(|f| f.altitude_m())
-            .fold(0.0_f32, f32::max);
-        assert!((max_alt - HOLD_ALT_M).abs() < 0.2, "tepe irtifa {max_alt}");
-        assert!(frames.iter().any(|f| f.phase == FlightPhase::Hold));
-        // Döngü sonunda yere inip disarm olur.
-        assert!(frames.iter().any(|f| f.phase == FlightPhase::Landed));
-        let landed_idle = frames
-            .iter()
-            .skip_while(|f| f.phase != FlightPhase::Landed)
-            .any(|f| !f.armed && f.phase == FlightPhase::Idle);
-        assert!(landed_idle, "iniş sonrası otomatik disarm olmadı");
-    }
-
-    #[test]
-    fn irtifa_hicbir_zaman_yerin_altina_inmez_ve_sonludur() {
-        let mut s = DemoSource::new(DemoConfig::default());
-        for f in run(&mut s, 120.0) {
-            assert!(f.altitude_m() >= 0.0);
-            assert!(f.roll_rad.is_finite() && f.pitch_rad.is_finite());
-            assert!(f.roll_rad.abs() < 0.5 && f.pitch_rad.abs() < 0.5);
-        }
-    }
-
-    #[test]
-    fn rc_kaybi_failsafe_inisi_tetikler_ve_olay_yazar() {
-        let mut s = DemoSource::new(DemoConfig::default());
-        let mut saw_land = false;
-        let mut events = Vec::new();
-        for _ in 0..(30.0 / DT) as usize {
-            let f = s.step(DT);
-            events.extend(s.drain_events());
-            if !f.rc_ok {
-                saw_land |= f.mode == FlightMode::Land;
-            }
-        }
-        assert!(saw_land, "RC kaybında mod iniş olmadı");
-        assert!(events.iter().any(|e| e.kind == EventKind::Failsafe));
-        assert!(
-            events
-                .iter()
-                .any(|e| e.kind == EventKind::Rc && e.text.contains("geri"))
-        );
-    }
-
-    #[test]
-    fn havada_disarm_reddedilir() {
-        let mut s = DemoSource::new(no_rc_loss());
-        run(&mut s, AUTO_REARM_S + SPOOL_S + 4.0);
-        assert!(s.step(DT).altitude_m() > 1.0);
-        assert!(s.command(Command::Disarm).is_err());
-        assert!(s.step(DT).armed);
-        assert!(
-            s.drain_events()
-                .iter()
-                .any(|e| e.kind == EventKind::Rejected)
-        );
-    }
-
-    #[test]
-    fn land_komutu_tutmayi_keser_ve_arac_iner() {
-        let mut s = DemoSource::new(no_rc_loss());
-        run(&mut s, AUTO_REARM_S + SPOOL_S + 7.0);
-        assert_eq!(s.phase(), FlightPhase::Hold);
-        s.command(Command::SetMode(FlightMode::Land)).unwrap();
-        let frames = run(&mut s, 15.0);
-        assert!(frames.iter().any(|f| f.phase == FlightPhase::Landed));
-    }
-
-    #[test]
-    fn yerde_disarm_otomatik_donguyu_durdurur() {
-        let mut s = DemoSource::new(no_rc_loss());
-        run(&mut s, AUTO_REARM_S + 0.2);
-        assert!(s.step(DT).armed);
-        s.command(Command::Disarm).unwrap();
-        let frames = run(&mut s, 20.0);
-        assert!(frames.iter().all(|f| !f.armed));
-        // Elle arm yeniden başlatır.
-        s.command(Command::Arm).unwrap();
-        assert!(s.step(DT).armed);
-    }
-
-    #[test]
-    fn nan_veya_negatif_adim_zamani_ilerletmez() {
-        let mut s = DemoSource::new(no_rc_loss());
-        let a = s.step(DT).time_us;
-        assert_eq!(s.step(f32::NAN).time_us, a);
-        assert_eq!(s.step(-1.0).time_us, a);
-    }
-
-    #[test]
-    fn ayni_girdi_ayni_ciktiyi_uretir() {
-        let mut a = DemoSource::new(DemoConfig::default());
-        let mut b = DemoSource::new(DemoConfig::default());
-        assert_eq!(run(&mut a, 25.0), run(&mut b, 25.0));
     }
 }
 
@@ -362,12 +241,13 @@ mod hub {
     use oxideck::telemetry::{Command, FlightMode};
 
     #[test]
-    fn demo_ile_baslar_ve_olay_gecmisi_tutar() {
+    fn starts_disconnected_without_a_simulated_vehicle() {
         let mut h = Hub::new();
         let (f, ev) = h.tick(0.033);
-        assert_eq!(f.source, "demo");
-        assert!(!ev.is_empty());
-        assert_eq!(h.backlog().len(), ev.len());
+        assert_eq!(f.source, "none");
+        assert_eq!(f.link, oxideck::telemetry::LinkState::Disconnected);
+        assert!(ev.is_empty());
+        assert!(h.command(Command::Arm).is_err());
     }
 
     #[test]
@@ -388,7 +268,7 @@ mod hub {
             h.select(SourceKind::MavlinkUdp, Some("bu-bir-adres-degil"))
                 .is_err()
         );
-        assert_eq!(h.tick(0.033).0.source, "demo");
+        assert_eq!(h.tick(0.033).0.source, "none");
     }
 
     #[test]
@@ -403,7 +283,7 @@ mod hub {
 
     #[test]
     fn kaynak_adlari_cozulur() {
-        assert_eq!(SourceKind::parse("demo"), Some(SourceKind::Demo));
+        assert_eq!(SourceKind::parse("demo"), None);
         assert_eq!(SourceKind::parse("mavlink"), Some(SourceKind::MavlinkUdp));
         assert_eq!(SourceKind::parse("seri"), None);
     }

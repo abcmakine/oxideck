@@ -47,8 +47,22 @@
     return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   }
 
+  // Connect button shows the link: grey = not connected, amber = port open
+  // but no vehicle data, green = vehicle data flowing.
+  function showLink(f) {
+    const b = $("btn-connect");
+    const state = f.source === "none" ? "none" : f.link;
+    b.classList.toggle("link-ok", state === "Connected");
+    b.classList.toggle("link-wait", state === "Waiting" || state === "Disconnected" && f.source !== "none");
+    b.querySelector("span").textContent =
+      state === "Connected" ? "Bağlı" : state === "none" ? "Bağlan" : "Veri bekleniyor";
+    b.title = state === "Connected" ? "Vehicle data is flowing; click to reconnect"
+      : state === "none" ? "Connect to the selected source" : "Port open, no vehicle data yet";
+  }
+
   function alerts(f) {
     const a = [];
+    if (f.source !== "none" && !f.logging) a.push('<div class="alert bad">GCS log not recording: arming is blocked</div>');
     if (f.vehicle_critical) a.push('<div class="alert bad">Vehicle CRITICAL' + (f.status_text ? ": " + esc(f.status_text) : "") + "</div>");
     if (!f.rc_ok) a.push('<div class="alert bad">RC sinyali yok — failsafe etkin</div>');
     if (f.battery_pct < 30) a.push('<div class="alert">Pil düşük: %' + f.battery_pct.toFixed(0) + "</div>");
@@ -231,6 +245,7 @@
       history.length = 0; view.clearTrail(); setLive(true);
     }
     lastFrame = f;
+    showLink(f);
     history.push(f);
     if (history.length > HISTORY_MAX) { history.shift(); if (cursor > 0) cursor--; }
     rateCount++;
@@ -266,17 +281,15 @@
     const kind = $("source-select").value;
     const err = await window.OxiBridge.selectSource(kind, $("source-addr").value.trim());
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
-    else $("source-badge").textContent = kind === "demo" ? "DEMO" : kind === "serial" ? "MAVLINK USB" : "MAVLINK UDP";
+    else $("source-badge").textContent = kind === "serial" ? "MAVLINK USB" : "MAVLINK UDP";
   });
   $("source-select").addEventListener("change", (e) => {
     const v = e.target.value;
     const addr = $("source-addr");
-    addr.disabled = v === "demo";
     // Sensible default per transport; keep what the user typed otherwise.
     if (v === "serial" && addr.value.includes(":")) addr.value = "COM6";
     if (v === "mavlink" && !addr.value.includes(":")) addr.value = "0.0.0.0:14550";
   });
-  $("source-addr").disabled = true;
 
   $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });
   $("btn-clear-trail").addEventListener("click", () => view.clearTrail());
@@ -322,8 +335,7 @@
 
   // ---------- başlat ----------
   if (window.OxiBridge.kind === "browser") {
-    $("source-badge").textContent = "DEMO (TARAYICI)";
-    $("source-select").querySelector('option[value="mavlink"]').textContent = "MAVLink UDP (yalnızca Tauri)";
+    $("source-badge").textContent = "BROWSER (no connection)";
   }
   renderProps(null);
   window.OxiBridge.init(onFrame, addEvents).catch((e) => {

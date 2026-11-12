@@ -3,7 +3,6 @@
 //!
 //! Modüller:
 //! - [`telemetry`]: kaynaktan bağımsız tipler ve `TelemetrySource` sözleşmesi,
-//! - [`demo`]: yerleşik demo üreticisi (kalkış → 5 m tutma → iniş),
 //! - [`mavlink_link`]: MAVLink 2 / UDP kaynağı (hazırlık katmanı),
 //! - [`hub`]: etkin kaynak + olay geçmişi.
 //!
@@ -14,9 +13,10 @@
 //! Lisans: Apache-2.0. GPL çekirdek crate'lerine (core-*, oxi-log...)
 //! bilinçli olarak bağımlı değildir.
 
-pub mod demo;
 pub mod hub;
 pub mod mavlink_link;
+pub mod mcp;
+pub mod recorder;
 pub mod telemetry;
 
 use hub::{Hub, SourceKind};
@@ -127,6 +127,37 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
         .expect("telemetri iş parçacığı başlatılamadı");
 }
 
+impl mcp::Context for AppState {
+    fn status(&self) -> serde_json::Value {
+        serde_json::to_value(self.hub().last_frame()).unwrap_or_default()
+    }
+
+    fn events(&self, n: usize) -> serde_json::Value {
+        let b = self.hub().backlog();
+        let start = b.len().saturating_sub(n);
+        serde_json::to_value(&b[start..]).unwrap_or_default()
+    }
+
+    fn params(&self) -> serde_json::Value {
+        serde_json::to_value(self.hub().params()).unwrap_or_default()
+    }
+
+    fn logs(&self) -> serde_json::Value {
+        let dir = recorder::log_dir();
+        serde_json::json!({"directory": dir.display().to_string(), "logs": recorder::list_logs(&dir)})
+    }
+
+    fn log_summary(&self, name: &str) -> Result<serde_json::Value, String> {
+        // A bare file name only: no path components.
+        if name.contains(['/', '\\']) || name.contains("..") || !name.ends_with(".tlog") {
+            return Err(format!("`{name}` is not a log name from list_logs"));
+        }
+        let counts =
+            recorder::summarize(&recorder::log_dir().join(name)).map_err(|e| e.to_string())?;
+        Ok(serde_json::json!({"log": name, "messages": counts}))
+    }
+}
+
 /// Uygulamayı başlatır.
 pub fn run() {
     let state = AppState::default();
@@ -134,6 +165,23 @@ pub fn run() {
         .manage(state.clone())
         .setup(move |app| {
             spawn_pump(app.handle().clone(), state.clone());
+            // AI interface (read-only MCP) on localhost.
+            let port = std::env::var("OXIDECK_MCP_PORT")
+                .ok()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or(mcp::DEFAULT_PORT);
+            let ctx: Arc<dyn mcp::Context> = Arc::new(state.clone());
+            let note = match mcp::spawn(ctx, port) {
+                Ok(p) => (
+                    telemetry::EventKind::Link,
+                    format!("AI interface (MCP, read-only): http://127.0.0.1:{p}/mcp"),
+                ),
+                Err(e) => (
+                    telemetry::EventKind::Rejected,
+                    format!("AI interface not started (port {port}): {e}"),
+                ),
+            };
+            state.hub().note(note.0, note.1);
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.set_title("OxiDeck (prototip)");
             }

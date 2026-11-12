@@ -234,6 +234,17 @@ impl MavlinkState {
     /// Bir UDP datagramındaki tüm MAVLink çerçevelerini uygular; çözülen
     /// ileti sayısını döndürür. Bozuk veri sessizce atlanır.
     pub fn apply_datagram(&mut self, now_us: u64, bytes: &[u8]) -> usize {
+        self.apply_datagram_with(now_us, bytes, |_, _| {})
+    }
+
+    /// Like [`apply_datagram`](Self::apply_datagram), also handing every
+    /// decoded message to `sink` (the GCS log).
+    pub fn apply_datagram_with(
+        &mut self,
+        now_us: u64,
+        bytes: &[u8],
+        mut sink: impl FnMut(&MavHeader, &MavMessage),
+    ) -> usize {
         let mut reader = MavlinkReader::new(bytes);
         let mut n = 0;
         // Okuyucu CRC'si tutmayan baytları atlayarak bir sonraki geçerli
@@ -242,6 +253,7 @@ impl MavlinkState {
         for _ in 0..bytes.len() {
             match reader.read_any_message::<MavMessage>() {
                 Ok((h, m)) => {
+                    sink(&h, &m);
                     self.apply(now_us, &h, &m);
                     n += 1;
                 }
@@ -362,6 +374,8 @@ pub struct MavlinkSource {
     last_hb_us: Option<u64>,
     seq: u8,
     last_link: LinkState,
+    /// GCS log of this connection (`None` if it could not be opened).
+    rec: Option<crate::recorder::Recorder>,
 }
 
 /// The UDP flavour keeps its old name for callers and tests.
@@ -395,7 +409,22 @@ impl MavlinkSource {
         let mut state = MavlinkState::new();
         state.frame.source = source;
         state.push(0, EventKind::Link, text);
+        let rec = match crate::recorder::Recorder::start(&crate::recorder::log_dir()) {
+            Ok(r) => {
+                state.push(
+                    0,
+                    EventKind::Link,
+                    format!("GCS log: {}", r.path().display()),
+                );
+                Some(r)
+            }
+            Err(e) => {
+                state.push(0, EventKind::Rejected, format!("GCS log not recorded: {e}"));
+                None
+            }
+        };
         Self {
+            rec,
             transport,
             state,
             time_us: 0,
@@ -421,6 +450,16 @@ impl MavlinkSource {
     }
 
     fn send(&mut self, msg: &MavMessage) -> Result<(), String> {
+        if let Some(r) = self.rec.as_mut() {
+            r.message(
+                MavHeader {
+                    system_id: GCS_SYSTEM_ID,
+                    component_id: GCS_COMPONENT_ID,
+                    sequence: self.seq,
+                },
+                msg,
+            );
+        }
         let bytes = encode(self.seq, msg);
         self.seq = self.seq.wrapping_add(1);
         match &self.transport {
@@ -443,7 +482,15 @@ impl MavlinkSource {
         match &mut self.transport {
             Transport::Udp { socket, peer } => {
                 while let Ok((n, from)) = socket.recv_from(&mut buf) {
-                    if self.state.apply_datagram(self.time_us, &buf[..n]) > 0 {
+                    let rec = &mut self.rec;
+                    let got = self
+                        .state
+                        .apply_datagram_with(self.time_us, &buf[..n], |h, m| {
+                            if let Some(r) = rec.as_mut() {
+                                r.message(*h, m);
+                            }
+                        });
+                    if got > 0 {
                         *peer = Some(from);
                     }
                 }
@@ -454,7 +501,13 @@ impl MavlinkSource {
                     if n == 0 {
                         break;
                     }
-                    self.state.apply_datagram(self.time_us, &buf[..n]);
+                    let rec = &mut self.rec;
+                    self.state
+                        .apply_datagram_with(self.time_us, &buf[..n], |h, m| {
+                            if let Some(r) = rec.as_mut() {
+                                r.message(*h, m);
+                            }
+                        });
                 }
             }
         }
@@ -488,11 +541,17 @@ impl TelemetrySource for MavlinkSource {
         f.link = link;
         f.phase = FlightPhase::Unknown;
         f.rc_ok = link == LinkState::Connected;
+        f.logging = self.rec.is_some();
         f
     }
 
     fn drain_events(&mut self) -> Vec<Event> {
-        core::mem::take(&mut self.state.events)
+        let ev = core::mem::take(&mut self.state.events);
+        if let Some(r) = self.rec.as_mut() {
+            r.events(&ev);
+            r.maybe_flush();
+        }
+        ev
     }
 
     fn params(&self) -> Vec<ParamEntry> {
@@ -501,6 +560,12 @@ impl TelemetrySource for MavlinkSource {
 
     fn command(&mut self, cmd: Command) -> Result<(), String> {
         let r = match cmd {
+            // GCS interlock: no arming without a ground-station log, so a
+            // flight can always be reconstructed from the ground side.
+            // Disarm is never blocked.
+            Command::Arm if self.rec.is_none() => Err(
+                "arming blocked: the GCS log is not recording (see the log folder event)".into(),
+            ),
             Command::Arm | Command::Disarm => match self.state.target() {
                 Some(t) => self.send(&arm_command(t, cmd == Command::Arm)),
                 None => Err("Araç HEARTBEAT'i alınmadı".into()),

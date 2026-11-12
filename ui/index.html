@@ -18,7 +18,7 @@
       <button class="tab" data-tab="gorev">GÖREV</button>
       <button class="tab" data-tab="ayarlar">AYARLAR</button>
     </nav>
-    <div class="title-right"><span id="source-badge" class="badge">DEMO</span></div>
+    <div class="title-right"><span id="source-badge" class="badge">NOT CONNECTED</span></div>
   </header>
 
   <!-- Şerit: sekmeye göre değişen düğme grupları -->
@@ -28,13 +28,12 @@
         <div class="rbtns">
           <label class="rfield">Kaynak
             <select id="source-select">
-              <option value="demo">Demo</option>
               <option value="mavlink">MAVLink UDP</option>
-              <option value="serial">MAVLink USB / serial</option>
+              <option value="serial" selected>MAVLink USB / serial</option>
             </select>
           </label>
           <label class="rfield">Adres
-            <input id="source-addr" value="0.0.0.0:14550" spellcheck="false">
+            <input id="source-addr" value="COM7" spellcheck="false">
           </label>
           <button class="rbtn" id="btn-connect" title="Seçili kaynağa bağlan"><i class="ic ic-link"></i><span>Bağlan</span></button>
         </div>
@@ -201,7 +200,6 @@
 </div>
 
 <script src="vendor/three/three.min.js"></script>
-<script src="js/demo-source.js"></script>
 <script src="js/bridge.js"></script>
 <script src="js/viewport.js"></script>
 <script src="js/charts.js"></script>

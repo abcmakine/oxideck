@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Kaynaktan bağımsız telemetri tipleri ve kaynak sözleşmesi.
 //!
-//! Ön yüz yalnızca bu tipleri görür (JSON olarak). Demo üreticisi, MAVLink
-//! UDP katmanı veya ileride `oxi-simlink`'ten gelen canlı veri aynı
-//! [`TelemetrySource`] sözleşmesini uygular; arayüz değişmeden kaynak takılır.
+//! The front end only sees these types (as JSON). Every data source (MAVLink
+//! over UDP or serial) implements the same [`TelemetrySource`] contract, so
+//! sources plug in without changing the UI.
 //!
 //! Birimler alan adının son ekindedir (`_rad`, `_m`, `_mps`, `_v`), çerçeve de
 //! (`_ned`). Çekirdeğin `core-types`'ı GPL olduğu için burada bilinçli olarak
@@ -55,7 +55,7 @@ impl FlightMode {
     }
 }
 
-/// Uçuş evresi (yalnızca gösterim; demo üreticisinin durum makinesi).
+/// Flight phase (display only).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FlightPhase {
     /// Yerde, disarm.
@@ -90,7 +90,7 @@ pub enum LinkState {
 pub struct TelemetryFrame {
     /// Kaynağın başlangıcından beri geçen süre (µs).
     pub time_us: u64,
-    /// Kaynak adı ("demo", "mavlink-udp").
+    /// Source name ("none", "mavlink-udp", "mavlink-serial").
     pub source: &'static str,
     /// Bağlantı durumu.
     pub link: LinkState,
@@ -121,6 +121,8 @@ pub struct TelemetryFrame {
     /// The vehicle reports a critical state (MAVLink `MAV_STATE_CRITICAL`,
     /// e.g. a failed boot check on Oxipilot firmware).
     pub vehicle_critical: bool,
+    /// The GCS log is recording (arming needs it).
+    pub logging: bool,
     /// Last STATUSTEXT from the vehicle (empty if none).
     #[serde(serialize_with = "text50")]
     pub status_text: [u8; 50],
@@ -146,6 +148,7 @@ impl TelemetryFrame {
             rc_ok: false,
             gnss_sats: 0,
             vehicle_critical: false,
+            logging: false,
             status_text: [0; 50],
         }
     }

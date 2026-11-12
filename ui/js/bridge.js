@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Veri köprüsü: Tauri içinde arka uç olaylarını/komutlarını kullanır,
-// tarayıcıda (window.__TAURI__ yok) JS demo üreticisine düşer.
+// opened as a plain web page it has no data source (MAVLink needs the app).
 // Uygulamanın geri kalanı yalnızca bu arayüzü görür.
 "use strict";
 
@@ -9,22 +9,6 @@ window.OxiBridge = (function () {
   const hasTauri = !!(tauri && tauri.core && tauri.event);
 
   let onFrame = () => {}, onEvents = () => {};
-  let demo = null, timer = null, last = 0;
-
-  function startBrowserDemo() {
-    demo = window.OxiDemo.create();
-    last = performance.now();
-    // ~30 Hz; arka uçtaki üreticiyle aynı hız.
-    timer = setInterval(() => {
-      const now = performance.now();
-      const dt = (now - last) / 1000;
-      last = now;
-      const f = demo.step(dt);
-      const ev = demo.drainEvents();
-      onFrame(f);
-      if (ev.length) onEvents(ev);
-    }, 1000 / 30);
-  }
 
   return {
     kind: hasTauri ? "tauri" : "browser",
@@ -38,7 +22,7 @@ window.OxiBridge = (function () {
         const backlog = await tauri.core.invoke("event_backlog");
         if (backlog && backlog.length) onEvents(backlog);
       } else {
-        startBrowserDemo();
+        onEvents([{ time_us: 0, kind: "Link", text: "Opened in a browser: no data source. Run the OxiDeck app to connect over MAVLink." }]);
       }
     },
 
@@ -52,13 +36,13 @@ window.OxiBridge = (function () {
           return null;
         } catch (e) { return String(e); }
       }
-      return demo.command(cmd);
+      return "Not connected (browser page)";
     },
 
     // Parameters: ask the vehicle for the list, read what has arrived, change one.
-    // Errors come back as text; the browser demo has no parameters.
+    // Errors come back as text; the browser page has no parameters.
     async requestParams() {
-      if (!hasTauri) return "The browser demo has no parameters (needs the Tauri app and MAVLink)";
+      if (!hasTauri) return "No parameters in the browser page (needs the OxiDeck app and MAVLink)";
       try { await tauri.core.invoke("request_params"); return null; } catch (e) { return String(e); }
     },
     async params() {
@@ -66,20 +50,15 @@ window.OxiBridge = (function () {
       try { return await tauri.core.invoke("params"); } catch (e) { return []; }
     },
     async setParam(name, value) {
-      if (!hasTauri) return "The browser demo has no parameters";
+      if (!hasTauri) return "No parameters in the browser page";
       try { await tauri.core.invoke("set_param", { name, value }); return null; } catch (e) { return String(e); }
     },
 
-    // Kaynak seçimi: "demo" | "mavlink". Tarayıcıda yalnızca demo vardır.
+    // Source: "mavlink" (UDP) | "serial" (USB / serial). Needs the app.
     async selectSource(kind, addr) {
-      if (hasTauri) {
-        try { await tauri.core.invoke("select_source", { kind, addr }); return null; }
-        catch (e) { return String(e); }
-      }
-      if (kind !== "demo") return "Tarayıcı modunda yalnızca demo kaynağı var (MAVLink UDP için Tauri uygulaması gerekir)";
-      clearInterval(timer);
-      startBrowserDemo();
-      return null;
+      if (!hasTauri) return "The browser page cannot open MAVLink connections; run the OxiDeck app";
+      try { await tauri.core.invoke("select_source", { kind, addr }); return null; }
+      catch (e) { return String(e); }
     },
   };
 })();

@@ -11,8 +11,9 @@ masaüstü bağımlılıklarının (Tauri, WebView2) lisans kuralları birbirine
 karışmaz. Geçmiş, Oxipilot deposundaki `gcs/` dizininden
 `git subtree split` ile taşındı.
 
-**Bu bir prototiptir.** Amaç neyin mümkün olduğunu öğrenmek; uçuşta
-kullanılmaz. Veriler varsayılan olarak **sahte** (demo üreticisi) gelir.
+**This is a prototype**; not for flight. It starts **disconnected** (no
+simulated vehicle) and shows data only from a MAVLink source: Oxipilot
+firmware over USB/serial, or Oxipilot's SITL over UDP.
 
 ![Ekran görüntüsü](docs/ekran-goruntusu.png)
 
@@ -21,7 +22,7 @@ kullanılmaz. Veriler varsayılan olarak **sahte** (demo üreticisi) gelir.
 | Bölge | İçerik |
 |---|---|
 | Üst başlık | Sekmeler: **UÇUŞ**, **GÖREV** (henüz boş), **AYARLAR** (ızgara/iz/irtifa çizgisi, vurgu rengi turuncu/mavi) |
-| Şerit (UÇUŞ) | BAĞLANTI: kaynak (Demo / MAVLink UDP), adres, Bağlan · MOTORLAR: Arm, Disarm · MOD: Stabilize, İrtifa, Konum, İniş · GÖRÜNÜM: Takip, İzi sil, Sığdır |
+| Şerit (UÇUŞ) | BAĞLANTI: kaynak (MAVLink USB/serial, MAVLink UDP), adres, Bağlan · MOTORLAR: Arm, Disarm · MOD: Stabilize, İrtifa, Konum, İniş · GÖRÜNÜM: Takip, İzi sil, Sığdır |
 | Sol: TARAYICI | Araç → Sensörler (IMU, Baro, GNSS, Mag), Modlar (çift tık = mod komutu), Parametreler, Görev noktaları |
 | Orta: 3B görünüm | Zemin ızgarası (1 m / 5 m), dünya eksenleri (K = kuzey, D = doğu, Y = yukarı), ev halkası (H), X-quad modeli (ön kollar vurgu renginde, ×4 görsel ölçek), turuncu iz, kesikli irtifa çizgisi + zemin izdüşümü, sol üstte İRT/V-S/YÖN, sağ üstte **görünüm küpü** (yüze tıkla: ÖN/ARKA/ÜST/ALT/SAĞ/SOL, ⌂ = ana görünüm), altta gezinme çubuğu |
 | Sağ: ÖZELLİKLER | Seçili ağaç öğesinin değerleri: durum, yönelim, konum, hız, pil (çubuk), uyarılar |
@@ -33,19 +34,11 @@ tekerlek = yakınlaştır. Kaydırma yapınca "Takip" kapanır.
 
 ## Çalıştırma
 
-### A) Tarayıcıda (derleme yok)
+### A) In a browser (UI only)
 
-Ön yüz derleme adımı olmayan düz HTML/CSS/JS'dir. ES modülü kullanılmadığı
-için `file://` ile de açılabilir; bazı tarayıcılar yerel dosyada WebGL'i
-kısıtlarsa küçük bir statik sunucu yeterli:
-
-```
-python -m http.server 8765 --bind 127.0.0.1 --directory ui
-# tarayıcıda: http://127.0.0.1:8765/
-```
-
-`window.__TAURI__` yoksa ön yüz kendi JS demo üreticisine düşer
-(`ui/js/demo-source.js`, Rust'takiyle aynı profil). Bu modda MAVLink yoktur.
+The front end is plain HTML/CSS/JS and can be opened from `ui/` with any
+static server to look at the layout; without the app it has no data source
+(MAVLink needs the desktop app).
 
 ### B) Masaüstü uygulaması (Tauri, Windows `x86_64-pc-windows-gnu`)
 
@@ -97,14 +90,12 @@ oxideck/
 ├── ui/                      ön yüz (derlemesiz; Tauri'nin frontendDist'i)
 │   ├── index.html, style.css
 │   ├── js/bridge.js         Tauri olay/komut köprüsü  ⇄  tarayıcı yedeği
-│   ├── js/demo-source.js    JS demo üreticisi (yalnızca Tauri yokken)
 │   ├── js/viewport.js       three.js sahnesi, yörünge kontrolü, görünüm küpü
 │   ├── js/charts.js         canvas grafik şeridi
 │   ├── js/app.js            panel/şerit/olay günlüğü/zaman çizelgesi
 │   └── vendor/three/        three.js r160 (MIT) + LICENSE
 ├── src-tauri/               Rust arka uç (kendi [workspace]'i)
 │   ├── src/telemetry.rs     kaynaktan bağımsız tipler + TelemetrySource
-│   ├── src/demo.rs          demo üreticisi (kalkış → 5 m tutma → iniş)
 │   ├── src/mavlink_link.rs  MAVLink 2 / UDP kaynağı (hazırlık)
 │   ├── src/hub.rs           etkin kaynak + olay geçmişi
 │   ├── src/lib.rs           Tauri komutları + 30 Hz pompa iş parçacığı
@@ -119,17 +110,8 @@ Veri akışı: `pompa iş parçacığı (30 Hz) → Hub::tick(dt) → TelemetryS
 "select_source" | "event_backlog")`.
 
 Zaman argümandır (çekirdekle aynı disiplin): kaynaklar duvar saatine bakmaz,
-`step(dt)` alır; demo üreticisi deterministiktir (aynı girdi → aynı kare).
+`step(dt)` alır.
 GCS çekirdek değildir; `f64`/tahsis kuralları burada geçerli değildir.
-
-### Demo profili
-
-`Idle → (4 s, otomatik arm) → Spool 1 s → Climb 1 m/s → Hold 5 m (yavaş daire,
-14 s) → Descend 0.6 m/s → Landed → 2 s sonra otomatik disarm` ve döngü.
-Tutmanın 8. saniyesinde bir kez **RC kaybı** canlandırılır: RC failsafe
-olayı, mod İniş'e geçer, 1.5 s sonra RC geri gelir. Yerde Disarm otomatik
-döngüyü durdurur, Arm yeniden başlatır; havada Disarm reddedilir. Yönelim,
-hız komutunu üretecek eğimden türetilir (fizik değil).
 
 ### MAVLink UDP kaynağı (hazırlık katmanı)
 
@@ -202,6 +184,21 @@ ayırmak, GCS'yi GPL yapmak veya logu harici (GPL) bir araçla dönüştürmek.
   CRITICAL alert). *Bootloader* reboots the board into USB DFU for
   flashing (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 3). Serial I/O
   uses `serial2` (BSD-2-Clause OR Apache-2.0).
+- **GCS log:** every connection writes `Documents/OxiDeck/logs/<UTC time>.tlog`
+  (each MAVLink message received or sent, 8-byte big-endian microsecond
+  timestamp + packet; opens in MAVExplorer/QGroundControl) and a matching
+  `.events.txt` (connection, commands, refusals, vehicle messages), flushed
+  every second. If the vehicle is lost with its own log, the ground side
+  remains. **Arming is refused while the GCS log is not recording**
+  (disarm is never blocked); a red alert shows it.
+- **Connect button** shows the link: grey *Bağlan* (no source), amber
+  *Veri bekleniyor* (port open, no vehicle data), green *Bağlı*.
+- **AI interface (MCP, read-only):** `http://127.0.0.1:7845/mcp`
+  (Streamable HTTP, JSON responses; `OXIDECK_MCP_PORT` overrides). Tools:
+  `get_vehicle_status`, `get_events`, `get_parameters`, `list_logs`,
+  `summarize_log`. No tool commands the vehicle; only loopback origins are
+  accepted. Example client config: `{"type": "http", "url":
+  "http://127.0.0.1:7845/mcp"}`.
 - **End-to-end test** against Oxipilot's SITL (other repository):
 
 ```
@@ -213,9 +210,8 @@ bash derle.sh test --test sitl -- --ignored
 
 ## Sınırlar
 
-- Demo verisi sahtedir; fizik yok, sensör modeli yok.
-- MAVLink katmanı yalnızca birim/geri döngü testleriyle denendi; gerçek bir
-  araçla denenmedi (firmware'de MAVLink yok); SITL'e karşı uçtan uca test var.
+- MAVLink tested against Oxipilot's SITL (end-to-end test) and against
+  Oxipilot firmware on a GEPRC F405 over USB (attitude, boot status).
 - Harita yok (yerel NED ızgarası); enlem/boylam gösterilmiyor.
 - GÖREV (mission) tab is still empty; parameters are editable.
 - Windows dışı platformlarda ve MSVC hedefinde derlenmedi.
