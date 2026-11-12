@@ -18,6 +18,7 @@ pub mod mavlink_link;
 pub mod mcp;
 pub mod recorder;
 pub mod telemetry;
+pub mod webview_dir;
 
 use hub::{Hub, SourceKind};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -158,7 +159,43 @@ impl mcp::Context for AppState {
     }
 }
 
-/// Uygulamayı başlatır.
+/// Builds the main window (config has `create: false`) with a WebView2
+/// data folder that is known to be writable; tries the next candidate when
+/// one fails, and reports every attempt instead of panicking blindly.
+fn open_main_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let cfg = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")
+        .cloned()
+        .ok_or("no 'main' window in tauri.conf.json")?;
+    let mut attempts = Vec::new();
+    for dir in webview_dir::candidates(app.path().app_local_data_dir().ok()) {
+        if let Err(e) = webview_dir::writable(&dir) {
+            attempts.push(e);
+            continue;
+        }
+        match tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)
+            .and_then(|b| b.data_directory(dir.clone()).build())
+        {
+            Ok(_) => {
+                eprintln!("OxiDeck: WebView2 data folder {}", dir.display());
+                return Ok(());
+            }
+            Err(e) => attempts.push(format!("webview in {}: {e}", dir.display())),
+        }
+    }
+    let msg = format!(
+        "OxiDeck could not open its window:\n  {}",
+        attempts.join("\n  ")
+    );
+    eprintln!("{msg}");
+    Err(msg.into())
+}
+
+/// Starts the application.
 pub fn run() {
     let state = AppState::default();
     tauri::Builder::default()
@@ -182,9 +219,7 @@ pub fn run() {
                 ),
             };
             state.hub().note(note.0, note.1);
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.set_title("OxiDeck (prototip)");
-            }
+            open_main_window(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
