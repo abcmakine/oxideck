@@ -80,6 +80,22 @@ pub struct MavlinkState {
     events: Vec<Event>,
     /// Parameters by index.
     params: BTreeMap<u16, (ParamEntry, MavParamType)>,
+    /// STATUSTEXT kinds already logged (see [`status_key`]).
+    status_seen: Vec<String>,
+}
+
+/// Most STATUSTEXT kinds remembered before the memory is reset.
+const STATUS_KINDS_MAX: usize = 64;
+
+/// Kind of a STATUSTEXT line: its text with the digits removed, plus whether
+/// it is an error. Oxipilot firmware rotates several 1 Hz status lines (boot,
+/// loop timing, baro, parameters, firmware CRC) whose numbers change, so
+/// comparing with the previous text logged every line again; the event log
+/// now gets each kind once and the latest text stays in the frame.
+pub fn status_key(severity: u8, text: &str) -> String {
+    let mut k: String = text.chars().filter(|c| !c.is_ascii_digit()).collect();
+    k.push(if severity <= 3 { '!' } else { '.' });
+    k
 }
 
 impl Default for MavlinkState {
@@ -97,6 +113,7 @@ impl MavlinkState {
             target: None,
             events: Vec::new(),
             params: BTreeMap::new(),
+            status_seen: Vec::new(),
         }
     }
 
@@ -160,11 +177,13 @@ impl MavlinkState {
                         );
                     }
                 }
-                if let Some(m) = mode_from_custom(hb.custom_mode)
+                let m = mode_from_custom(hb.custom_mode);
+                self.frame.reported.mode = m.is_some();
+                if let Some(m) = m
                     && m != self.frame.mode
                 {
                     self.frame.mode = m;
-                    self.push(now_us, EventKind::ModeChange, format!("Mod: {}", m.label()));
+                    self.push(now_us, EventKind::ModeChange, format!("Mode: {}", m.label()));
                 }
             }
             MavMessage::ATTITUDE(a) => {
@@ -175,9 +194,11 @@ impl MavlinkState {
             MavMessage::LOCAL_POSITION_NED(p) => {
                 f.pos_ned_m = [p.x, p.y, p.z];
                 f.vel_ned_mps = [p.vx, p.vy, p.vz];
+                f.reported.position = true;
             }
             MavMessage::GLOBAL_POSITION_INT(g) => {
-                // Yerel konum gelmiyorsa en azından irtifa ve hız gösterilsin.
+                // Without a local position, at least show height and velocity.
+                f.reported.position = true;
                 f.pos_ned_m[2] = -(g.relative_alt as f32) * 1e-3;
                 f.vel_ned_mps = [
                     f32::from(g.vx) * 0.01,
@@ -188,6 +209,7 @@ impl MavlinkState {
             MavMessage::SYS_STATUS(s) => {
                 if s.voltage_battery != u16::MAX {
                     f.battery_v = f32::from(s.voltage_battery) * 1e-3;
+                    f.reported.battery = true;
                 }
                 if s.battery_remaining >= 0 {
                     f.battery_pct = f32::from(s.battery_remaining);
@@ -197,11 +219,16 @@ impl MavlinkState {
                 let mut text = [0u8; 50];
                 let raw: [u8; 50] = st.text.into();
                 text.copy_from_slice(&raw);
-                // Repeated boot messages (1 Hz) are logged once.
-                if text != self.frame.status_text {
-                    self.frame.status_text = text;
-                    let end = text.iter().position(|&b| b == 0).unwrap_or(50);
-                    let msg = String::from_utf8_lossy(&text[..end]).into_owned();
+                self.frame.status_text = text;
+                let end = text.iter().position(|&b| b == 0).unwrap_or(50);
+                let msg = String::from_utf8_lossy(&text[..end]).into_owned();
+                // Each kind of status line is logged once (see `status_key`).
+                let key = status_key(st.severity as u8, &msg);
+                if !self.status_seen.contains(&key) {
+                    if self.status_seen.len() >= STATUS_KINDS_MAX {
+                        self.status_seen.clear();
+                    }
+                    self.status_seen.push(key);
                     let kind = if (st.severity as u8) <= 3 {
                         EventKind::Failsafe
                     } else {
@@ -221,6 +248,7 @@ impl MavlinkState {
                 self.params.insert(p.param_index, (entry, p.param_type));
             }
             MavMessage::GPS_RAW_INT(g) => {
+                f.reported.gnss = true;
                 f.gnss_sats = if g.satellites_visible == u8::MAX {
                     0
                 } else {

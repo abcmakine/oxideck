@@ -85,7 +85,22 @@ pub enum LinkState {
     Disconnected,
 }
 
-/// Bir telemetri karesi. Ön yüze ~30 Hz gönderilir.
+/// Which frame fields the vehicle has actually reported. A field whose flag
+/// is false holds its start-up placeholder and must not be shown as data
+/// (e.g. Oxipilot firmware sends no SYS_STATUS, so there is no battery).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct Reported {
+    /// A HEARTBEAT carried a flight mode the UI knows.
+    pub mode: bool,
+    /// SYS_STATUS carried a battery voltage.
+    pub battery: bool,
+    /// LOCAL_POSITION_NED or GLOBAL_POSITION_INT arrived.
+    pub position: bool,
+    /// GPS_RAW_INT arrived.
+    pub gnss: bool,
+}
+
+/// One telemetry frame, sent to the front end at about 30 Hz.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct TelemetryFrame {
     /// Kaynağın başlangıcından beri geçen süre (µs).
@@ -114,7 +129,8 @@ pub struct TelemetryFrame {
     pub battery_v: f32,
     /// Kalan pil yüzdesi (0..100).
     pub battery_pct: f32,
-    /// RC bağlantısı var mı.
+    /// Link to the vehicle is up. No source reports the RC receiver yet
+    /// (RC_CHANNELS is not handled), so this is *not* RC health.
     pub rc_ok: bool,
     /// GNSS uydu sayısı.
     pub gnss_sats: u8,
@@ -126,6 +142,8 @@ pub struct TelemetryFrame {
     /// Last STATUSTEXT from the vehicle (empty if none).
     #[serde(serialize_with = "text50")]
     pub status_text: [u8; 50],
+    /// Which of the fields above the vehicle has reported.
+    pub reported: Reported,
 }
 
 impl TelemetryFrame {
@@ -150,6 +168,7 @@ impl TelemetryFrame {
             vehicle_critical: false,
             logging: false,
             status_text: [0; 50],
+            reported: Reported::default(),
         }
     }
 

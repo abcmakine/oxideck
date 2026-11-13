@@ -99,6 +99,59 @@ fn statustext_is_shown_once_and_critical_state_is_flagged() {
 }
 
 #[test]
+fn rotating_status_lines_are_logged_once_per_kind() {
+    use mavlink::dialects::common::{MavSeverity, STATUSTEXT_DATA};
+    let line = |sev, t: &str| {
+        frame(&MavMessage::STATUSTEXT(STATUSTEXT_DATA {
+            severity: sev,
+            text: t.into(),
+        }))
+    };
+    let info = MavSeverity::MAV_SEVERITY_INFO;
+    let mut s = MavlinkState::new();
+    // Firmware rotation: the same kinds come back with new numbers.
+    for round in 0..3 {
+        let mut bytes = line(info, "Oxipilot ready, motors off, reset: power-on");
+        bytes.extend(line(info, &format!("loop us last {} max 869 overruns 0", 600 + round)));
+        bytes.extend(line(info, "params: loaded from flash"));
+        s.apply_datagram(round, &bytes);
+    }
+    let logged = |s: &mut MavlinkState| {
+        s.drain_events_for_test()
+            .into_iter()
+            .filter(|e| e.text.starts_with("Vehicle: "))
+            .count()
+    };
+    assert_eq!(logged(&mut s), 3);
+    let end = s.frame().status_text.iter().position(|&b| b == 0).unwrap_or(50);
+    assert_eq!(&s.frame().status_text[..end], b"params: loaded from flash");
+    // A new kind, or the same words as an error, is logged.
+    s.apply_datagram(5, &line(MavSeverity::MAV_SEVERITY_CRITICAL, "params: loaded from flash"));
+    s.apply_datagram(6, &line(info, "firmware crc ok"));
+    assert_eq!(logged(&mut s), 2);
+}
+
+#[test]
+fn only_reported_fields_are_flagged_as_data() {
+    let mut s = MavlinkState::new();
+    assert_eq!(s.frame().reported, Reported::default());
+    // Oxipilot firmware: heartbeat with custom_mode 0 (disarmed), no
+    // SYS_STATUS, no position.
+    let mut hb = heartbeat();
+    if let MavMessage::HEARTBEAT(h) = &mut hb {
+        h.custom_mode = 0;
+    }
+    s.apply_datagram(1, &frame(&hb));
+    let r = s.frame().reported;
+    assert!(!r.mode && !r.battery && !r.position && !r.gnss);
+    if let MavMessage::HEARTBEAT(h) = &mut hb {
+        h.custom_mode = 3;
+    }
+    s.apply_datagram(2, &frame(&hb));
+    assert!(s.frame().reported.mode);
+}
+
+#[test]
 fn reboot_to_bootloader_is_preflight_reboot_with_param_3() {
     let MavMessage::COMMAND_LONG(c) = reboot_to_bootloader((1, 1)) else {
         panic!("not a COMMAND_LONG");
