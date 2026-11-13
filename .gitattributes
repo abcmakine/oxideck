@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Depoda ve checkout'ta satır sonu LF (derle.sh Windows CI'da bash ile koşar).
 * text=auto eol=lf
 *.png binary

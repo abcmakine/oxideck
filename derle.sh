@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 #
 # GCS'yi x86_64-pc-windows-gnu üzerinde (MSVC olmadan) derleme sarmalayıcısı.
 #

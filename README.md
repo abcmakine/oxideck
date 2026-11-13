@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # OxiDeck — yer kontrol istasyonu prototipi
 
 Tauri v2 masaüstü uygulaması; Autodesk Fusion 360 tarzı koyu bir çalışma
@@ -6,9 +6,9 @@ alanında aracın yönelimini, konumunu, modunu ve olaylarını canlı gösterir
 
 [Oxipilot](https://github.com/abcmakine/oxipilot) otopilotunun yer
 istasyonu. Ayrı depodadır: otopilotla sözleşme yalnızca **MAVLink 2**'dir
-(ağ protokolü), kod düzeyinde bağ yoktur; bu yüzden GPL çekirdek ile
-masaüstü bağımlılıklarının (Tauri, WebView2) lisans kuralları birbirine
-karışmaz. Geçmiş, Oxipilot deposundaki `gcs/` dizininden
+(ağ protokolü), kod düzeyinde bağ yoktur; böylece Oxipilot'un katı
+bağımlılık politikası masaüstü yığınına (Tauri, WebView2) uygulanmaz.
+Lisans: GPL-3.0-or-later + ticari ([Lisans](#lisans)). Geçmiş, Oxipilot deposundaki `gcs/` dizininden
 `git subtree split` ile taşındı.
 
 **This is a prototype**; not for flight. It starts **disconnected** (no
@@ -136,26 +136,49 @@ yüz aynı kalır.
 
 ## Lisans
 
-- GCS: **Apache-2.0** (her dosyada SPDX başlığı). GPL çekirdek crate'lerine
-  (`core-*`, `oxi-log`, `sim-runner`…) bağımlı **değildir**; telemetri tipleri
-  bu yüzden ayrı tanımlıdır.
+OxiDeck, Oxipilot çekirdeğiyle aynı modelle dağıtılır: **GPL-3.0-or-later**
+(`LICENSE`, her dosyada SPDX başlığı) **+ ticari lisans**. Ticari lisans
+açık lisansın yerine değil yanına satılır (Oxipilot `docs/lisanslama.md` §8);
+kapsamı ve metni hazırlanıyor, sorular için proje sahibi.
+
+Çift lisans ancak telif tek elde toplandığı sürece mümkündür. Bu yüzden:
+
+- **Katkılar CLA ister** ([CONTRIBUTING.md](CONTRIBUTING.md)); CLA metni
+  hazır olana kadar dış katkı kabul edilmez.
+- **Temiz oda:** başka yer istasyonlarının (QGroundControl, Mission Planner…)
+  veya otopilotların kodu alınmaz; yalnızca yayımlanmış spesifikasyonlardan
+  (MAVLink) yazılır.
+- **Üçüncü taraf bağımlılıklar** hem GPL hem kapalı (ticari) dağıtıma uygun
+  olmalıdır: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, Unlicense, CC0, 0BSD.
+  GPL/LGPL/AGPL bir bağımlılık ticari sürümü imkânsız kılar ve reddedilir.
+  MPL-2.0 yalnızca **derleme anında** ve değiştirilmeden kullanılan, adıyla
+  listelenmiş crate'ler için kabul edilir (aşağıda); sevk edilen ikiliye
+  copyleft üçüncü taraf kodu girmez. Kural CI'da `tools/lisans-kapisi.sh`
+  ile denetlenir.
+
+Bileşenler:
+
 - three.js r160 — MIT (`ui/vendor/three/LICENSE`, kaynak:
   `https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js`).
   r160'ın UMD derlemesi açılışta konsola bir "deprecated" uyarısı basar;
   ES modülü sürümü `file://` ile açılamadığı için bilinçli seçildi.
 - `mavlink` 0.19 (+ mavlink-core, mavlink-bindgen) — MIT/Apache-2.0.
-- Tauri 2.x ve bağımlılık ağacının çoğu — MIT/Apache-2.0/BSD/ISC/Zlib,
-  icu_* — Unicode-3.0.
-- **Uyarı — MPL-2.0:** Tauri'nin geçişli bağımlılıklarında MPL-2.0 crate'ler
-  var: `option-ext` (çalışma anı; tauri → dirs → dirs-sys) ve yalnızca derleme
-  anında `selectors`, `cssparser`, `cssparser-macros`, `dtoa-short`
-  (tauri-build/codegen). Oxipilot'un lisans politikası (`docs/lisanslama.md`
-  §3) MPL'yi reddeder; OxiDeck'in ayrı depoda olmasının sebebi budur. MPL
-  dosya düzeyinde zayıf copyleft'tir; değiştirilmeden kullanılan bağımlılık
-  olarak Apache-2.0 dağıtımıyla uyumludur. Bu kabul **proje sahibinin
-  onayını bekliyor**; MPL crate'lerinin kaynağı değiştirilmez.
+- Tauri 2.x ve bağımlılık ağacı — MIT/Apache-2.0/BSD/ISC/Zlib, icu_* —
+  Unicode-3.0.
+- **`option-ext` yerine kendi crate'imiz:** Tauri → dirs → dirs-sys zinciri
+  çalışma anında MPL-2.0 `option-ext` 0.2 getiriyordu. Yerine
+  `src-tauri/patches/option-ext` (GPL-3.0-or-later, bizim telifimiz) konur
+  (`[patch.crates-io]`); özgün kaynağa bakılmadan, yalnızca dirs-sys'in
+  kullandığı API'den (`OptionExt::contains`) yazılmıştır.
+- **Yalnızca derleme anında MPL-2.0:** `selectors`, `cssparser`,
+  `cssparser-macros`, `dtoa-short` (tauri-build / tauri-codegen /
+  tauri-macros → tauri-utils → dom_query). Proc-macro ve build betiğinde
+  çalışırlar, exe'ye girmezler ve dağıtılmazlar; değiştirilmezler.
 - `WebView2Loader.dll` (Microsoft WebView2 SDK, webview2-com-sys'in getirdiği
-  yeniden dağıtılabilir ikili) exe'nin yanına kopyalanır.
+  yeniden dağıtılabilir ikili) exe'nin yanına kopyalanır. **Açık iş:** GPLv3
+  ikilinin bu kapalı bileşenle birlikte dağıtımı için §7 ek izni
+  (sistem kütüphanesi istisnası belirsiz). Metni fikri mülkiyet avukatı
+  yazar; ilk açık dağıtımdan önce eklenmelidir.
 
 ### Ön yüz teknolojisi kararı
 
@@ -167,12 +190,11 @@ araç zinciri, çevrimdışı çalışma (tek üçüncü taraf kütüphane three
 büyürse (görev planlayıcı, parametre editörü) TypeScript + paketleyiciye
 geçmek mantıklı olur.
 
-### Girdi-tam `.oxl` log görüntüleme — bilinçli olarak YOK
+### Girdi-tam `.oxl` log görüntüleme — henüz YOK
 
-`.oxl` biçimini çözen `oxi-log` GPL-3.0'dır; Apache-2.0 GCS ona bağlanamaz.
-Bu açık bir lisans kararıdır (tools/logdec'teki soruyla aynı):
-**proje sahibine soruldu, bekliyor.** Seçenekler: biçimi Apache bir crate'e
-ayırmak, GCS'yi GPL yapmak veya logu harici (GPL) bir araçla dönüştürmek.
+`.oxl` biçimini çözen `oxi-log` GPL-3.0'dır. OxiDeck de GPL-3.0-or-later ve
+aynı sahibin çift lisansında olduğu için lisans artık engel değildir; kalan
+iş, private `oxipilot` deposuna derleme ve CI erişimidir.
 
 ## Parameters and modes (MAVLink)
 
@@ -228,8 +250,8 @@ bash derle.sh test --test sitl -- --ignored
    firmware'e MAVLink çıkışı eklenince gerçek araçla dene; mod numaralarını
    tanımla; PARAM_* ve MISSION_* protokollerini bağla.
 2. **oxi-simlink'ten canlı veri:** SITL (`sim-runner`) çıktısını UDP/MAVLink
-   üzerinden GCS'ye akıt — GPL koşucu ile Apache GCS arasında yalnızca ağ
-   protokolü olur, lisans sınırı korunur.
+   üzerinden GCS'ye akıt — koşucu ile GCS arasında yalnızca ağ protokolü
+   olur.
 3. **Harita:** çevrimdışı karo önbelleği ile 2B harita sekmesi (lisansı uygun
    karo kaynağı seçilmeli), 3B sahnede enlem/boylam ↔ NED dönüşümü.
 4. MPL-2.0 bağımlılıkları için ADR kararı (yukarıdaki uyarı).

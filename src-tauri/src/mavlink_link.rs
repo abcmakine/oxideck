@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! MAVLink 2 / UDP telemetri kaynağı (hazırlık katmanı).
 //!
 //! Firmware'de henüz MAVLink yok; bu modül GCS tarafını hazır tutar:

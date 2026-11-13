@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Tauri derleme betiği: yapılandırmayı, izinleri ve Windows kaynaklarını
 //! (simge + uygulama manifesti) derleme anında üretir.
 

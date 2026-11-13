@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Oxipilot yer kontrol istasyonu (GCS) prototipi — Tauri v2 arka ucu.
 //!
 //! Modüller:
@@ -10,8 +10,8 @@
 //! gönderilir; komutlar `arm`, `disarm`, `set_mode`, `select_source`,
 //! `event_backlog`'dur.
 //!
-//! Lisans: Apache-2.0. GPL çekirdek crate'lerine (core-*, oxi-log...)
-//! bilinçli olarak bağımlı değildir.
+//! Lisans: GPL-3.0-or-later + ticari (README "Lisans"). Çekirdek crate'lerine
+//! (core-*, oxi-log...) şimdilik bağımlı değildir: sözleşme MAVLink 2'dir.
 
 pub mod hub;
 pub mod mavlink_link;

@@ -1,4 +1,4 @@
-<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # OxiDeck roadmap and design notes
 
 State on 2026-11-13, checked against the Oxipilot repository (work packages
@@ -45,7 +45,7 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | RC input | no on the board (ELRS/CRSF next) | no | "not reported" |
 | Battery | no | no (no SYS_STATUS) | "not reported" |
 | Flight phase (landed, take-off) | yes internally | no (no EXTENDED_SYS_STATE) | removed from the status bar |
-| Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — | none: licence decision pending |
+| Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — | none: needs `oxi-log` access from CI |
 | GCS log (.tlog + events) | — | — | works |
 | AI interface (MCP, read-only) | — | — | works |
 | Map (lat/lon tiles) | — | — | none (local NED grid only) |
@@ -114,10 +114,10 @@ first flight, first.
 
 ## Design notes only (not drawn)
 
-- **Log / replay viewer.** `.oxl` needs GPL `oxi-log`; OxiDeck (Apache-2.0)
-  must not link it. Waiting for the owner's decision (split the format into
-  an Apache crate, make the viewer GPL, or convert with an external GPL
-  tool). Until then: open OxiDeck's own `.tlog` (MAVLink, already recorded)
+- **Log / replay viewer.** `.oxl` needs GPL `oxi-log`. Since OxiDeck is
+  GPL-3.0-or-later (same owner, same dual licence) the licence no longer
+  blocks linking it; what remains is access to the private `oxipilot`
+  repository from OxiDeck's build and CI. Until then: open OxiDeck's own `.tlog` (MAVLink, already recorded)
   in the FLIGHT timeline, which is the same scrubber and charts.
 - **Parameter editor upgrades.** Units, ranges and descriptions exist in
   the controller table (`oxi-params`) but are not sent; a metadata file

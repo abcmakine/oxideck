@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Canlı grafik şeridi: irtifa, dikey hız, roll/pitch — son 30 s.
 // Bağımlılıksız canvas çizimi; geçmişte gezinirken imleç çizgisi gösterir.
 "use strict";

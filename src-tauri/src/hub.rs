@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Kaynak yöneticisi: etkin telemetri kaynağını tutar, kaynak değiştirir,
 //! olay geçmişini saklar. Tauri'den bağımsızdır (birim testi için).
 

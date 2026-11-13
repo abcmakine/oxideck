@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Picks the WebView2 user-data folder instead of trusting the default.
 //!
 //! A locked or unwritable default folder (left behind by a crashed run, or

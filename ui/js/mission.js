@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // MISSION tab: a local mission plan on the home-centred NED grid.
 //
 // Design status: editing works locally (the plan lives in this window and in
