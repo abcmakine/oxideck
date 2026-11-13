@@ -17,17 +17,22 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 
 ![Ekran görüntüsü](docs/ekran-goruntusu.png)
 
-## Ekran yerleşimi
+## Screen layout
 
-| Bölge | İçerik |
+| Area | Content |
 |---|---|
-| Üst başlık | Sekmeler: **UÇUŞ**, **GÖREV** (henüz boş), **AYARLAR** (ızgara/iz/irtifa çizgisi, vurgu rengi turuncu/mavi) |
-| Şerit (UÇUŞ) | BAĞLANTI: kaynak (MAVLink USB/serial, MAVLink UDP), adres, Bağlan · MOTORLAR: Arm, Disarm · MOD: Stabilize, İrtifa, Konum, İniş · GÖRÜNÜM: Takip, İzi sil, Sığdır |
-| Sol: TARAYICI | Araç → Sensörler (IMU, Baro, GNSS, Mag), Modlar (çift tık = mod komutu), Parametreler, Görev noktaları |
-| Orta: 3B görünüm | Zemin ızgarası (1 m / 5 m), dünya eksenleri (K = kuzey, D = doğu, Y = yukarı), ev halkası (H), X-quad modeli (ön kollar vurgu renginde, ×4 görsel ölçek), turuncu iz, kesikli irtifa çizgisi + zemin izdüşümü, sol üstte İRT/V-S/YÖN, sağ üstte **görünüm küpü** (yüze tıkla: ÖN/ARKA/ÜST/ALT/SAĞ/SOL, ⌂ = ana görünüm), altta gezinme çubuğu |
-| Sağ: ÖZELLİKLER | Seçili ağaç öğesinin değerleri: durum, yönelim, konum, hız, pil (çubuk), uyarılar |
-| Alt: zaman çizelgesi | Oynatma kaydırıcısı (son 10 dk tampon; geri sar = geçmişi göster, **CANLI** = geri dön) · **Olay günlüğü** (arm, mod, evre, RC kaybı, failsafe, pil, red; tıkla = o ana git) · **Grafik şeridi** (irtifa, dikey hız, roll/pitch, son 30 s) |
-| Durum çubuğu | Bağlantı + kaynak, mod, ARM/DISARM, evre, pil, RC, kaynak zamanı, gelen kare hızı (Hz) |
+| Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **SETTINGS** (grid / trail / height line, accent orange/blue) |
+| Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), address, Connect · MOTORS: Arm, Disarm · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
+| Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Parameters, Mission (Home) |
+| Centre: 3D view | Ground grid (1 m / 5 m), world axes (N, E, U), home ring (H), X-quad model, trail, dashed height line, ALT/V-S/HDG top left, **view cube** top right (click a face, ⌂ = home view), navigation bar at the bottom |
+| Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
+| Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
+| MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
+| VEHICLE tab (design) | Board and firmware (from STATUSTEXT), arming checks, failsafe chain, estimator, core events, compliance. `docs/screenshots/vehicle.png` |
+| Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, source time, frame rate |
+
+What is wired, what is a design and what waits for the controller:
+[`docs/roadmap.md`](docs/roadmap.md).
 
 Fare: sol sürükle = döndür, sağ/orta sürükle (veya Shift + sol) = kaydır,
 tekerlek = yakınlaştır. Kaydırma yapınca "Takip" kapanır.
@@ -191,8 +196,8 @@ ayırmak, GCS'yi GPL yapmak veya logu harici (GPL) bir araçla dönüştürmek.
   every second. If the vehicle is lost with its own log, the ground side
   remains. **Arming is refused while the GCS log is not recording**
   (disarm is never blocked); a red alert shows it.
-- **Connect button** shows the link: grey *Bağlan* (no source), amber
-  *Veri bekleniyor* (port open, no vehicle data), green *Bağlı*.
+- **Connect button** shows the link: grey *Connect* (no source), amber
+  *Waiting* (port open, no vehicle data), green *Connected*.
 - **AI interface (MCP, read-only):** `http://127.0.0.1:7845/mcp`
   (Streamable HTTP, JSON responses; `OXIDECK_MCP_PORT` overrides). Tools:
   `get_vehicle_status`, `get_events`, `get_parameters`, `list_logs`,
@@ -213,7 +218,7 @@ bash derle.sh test --test sitl -- --ignored
 - MAVLink tested against Oxipilot's SITL (end-to-end test) and against
   Oxipilot firmware on a GEPRC F405 over USB (attitude, boot status).
 - Harita yok (yerel NED ızgarası); enlem/boylam gösterilmiyor.
-- GÖREV (mission) tab is still empty; parameters are editable.
+- MISSION tab is a local design: plans are not uploaded yet; parameters are editable.
 - Windows dışı platformlarda ve MSVC hedefinde derlenmedi.
 - VERSIONINFO kaynağı yok (windres yer tutucusu nedeniyle).
 

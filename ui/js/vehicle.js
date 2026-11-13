@@ -141,7 +141,7 @@ window.OxiVehicle = (function () {
       h += head("SENSORS");
       h += row("IMU", f && f.source !== "none" && /^Oxipilot /.test(lines.boot || "") ? "answered at boot" : "", "good").replace("<b></b>", NA());
       h += row("Baro", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", NA());
-      h += row("GNSS", f && f.reported && f.reported.gnss ? f.gnss_sats + " satellites" : "", "").replace("<b></b>", NA("no GNSS driver on the board yet"));
+      h += row("GNSS", f && f.reported && f.reported.gnss ? f.gnss_sats + " satellites" : "", "").replace("<b></b>", NA("not used by the firmware yet"));
       h += row("Mag", NA());
       h += '<div class="pnote">Awaiting controller support: StateFlags, innovation ratios and per-sensor health over MAVLink (e.g. ESTIMATOR_STATUS, SYS_STATUS sensor bits); oxi-mavlink has none of them yet.</div>';
       return h;
