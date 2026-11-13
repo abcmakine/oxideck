@@ -1,0 +1,405 @@
+// SPDX-License-Identifier: Apache-2.0
+// MISSION tab: a local mission plan on the home-centred NED grid.
+//
+// Design status: editing works locally (the plan lives in this window and in
+// browser storage); nothing is sent to the vehicle. The controller side is
+// done in SITL (Oxipilot F14b: Takeoff, Waypoint, Land, Return; up to 64
+// items; atomic, validated upload over MISSION_*). OxiDeck still needs the
+// MISSION_* protocol and the vehicle's lat/lon origin to convert NED to
+// MISSION_ITEM_INT.
+"use strict";
+
+window.OxiMission = (function () {
+  const MAX_ITEMS = 64;          // core_types::MAX_MISSION_ITEMS
+  const MAX_ALT_M = 1000;        // core_mission::MAX_ALT_M
+  const MAX_HOLD_S = 3600;       // core_mission::MAX_HOLD_S
+  const DEFAULT_RADIUS_M = 2;    // core_mission accept radius when 0
+  // Geofence defaults of the controller (F13). The vehicle's own values are
+  // not readable over MAVLink yet (FENCE_* is open), so they are drawn as
+  // defaults, dashed.
+  const FENCE = { radius_m: 300, ceiling_m: 120, margin_m: 5 };
+  const STORE_KEY = "oxideck.mission.v1";
+  const LABEL = { takeoff: "Takeoff", wp: "Waypoint", land: "Land", rtl: "Return" };
+
+  function create(els) {
+    const $ = (id) => document.getElementById(id);
+    let items = load();
+    let sel = items.length ? 0 : -1;
+    let adding = false;
+    let vehicle = null; // last frame with a reported position
+    let rtlAlt = null;  // RTL_RETURN_ALT from the vehicle, if read
+    // view: metres per pixel and centre (north, east)
+    const view = { mpp: 0.25, cn: 10, ce: 10 };
+    const plan = $("mi-plan"), prof = $("mi-profile");
+    const pctx = plan.getContext("2d"), rctx = prof.getContext("2d");
+    let pw = 0, ph = 0, rw = 0, rh = 0, fitted = false;
+
+    function load() {
+      try { const v = JSON.parse(localStorage.getItem(STORE_KEY) || "[]"); return Array.isArray(v) ? v : []; }
+      catch (e) { return []; }
+    }
+    function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(items)); } catch (e) { /* storage off */ } }
+    const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+    // ---------- geometry ----------
+    const toPx = (n, e) => [pw / 2 + (e - view.ce) / view.mpp, ph / 2 - (n - view.cn) / view.mpp];
+    const toNE = (x, y) => [view.cn - (y - ph / 2) * view.mpp, view.ce + (x - pw / 2) * view.mpp];
+
+    // Track the vehicle would fly: [{n, e, alt, i}] starting at home.
+    function track() {
+      const pts = [{ n: 0, e: 0, alt: 0, i: -1 }];
+      let cur = pts[0];
+      const back = rtlAlt != null ? rtlAlt : 10; // RTL_RETURN_ALT default
+      items.forEach((it, i) => {
+        if (it.type === "takeoff") cur = { n: cur.n, e: cur.e, alt: it.alt, i };
+        else if (it.type === "wp") cur = { n: it.n, e: it.e, alt: it.alt, i };
+        else if (it.type === "land") cur = { n: cur.n, e: cur.e, alt: 0, i };
+        else if (it.type === "rtl") {
+          pts.push({ n: cur.n, e: cur.e, alt: Math.max(cur.alt, back), i });
+          pts.push({ n: 0, e: 0, alt: Math.max(cur.alt, back), i });
+          cur = { n: 0, e: 0, alt: 0, i };
+        }
+        pts.push(cur);
+      });
+      return pts;
+    }
+
+    // ---------- checks (same rules as core-mission, plus fence defaults) ----------
+    function checks() {
+      const out = [];
+      const add = (lvl, text, i) => out.push({ lvl, text, i });
+      if (!items.length) { add("warn", "Empty plan", -1); return out; }
+      if (items.length > MAX_ITEMS) add("bad", "More than " + MAX_ITEMS + " items: the vehicle refuses the upload (NO_SPACE)", -1);
+      if (items[0].type !== "takeoff") add("warn", "First item is not a take-off: Mission mode refuses to start on the ground", 0);
+      let ended = -1;
+      items.forEach((it, i) => {
+        const n = "#" + (i + 1) + " ";
+        if (ended >= 0) { add("warn", n + "after " + LABEL[items[ended].type] + " at #" + (ended + 1) + ": never reached", i); return; }
+        if (it.type === "takeoff" && !(it.alt > 0 && it.alt <= MAX_ALT_M)) add("bad", n + "take-off height must be above 0 and at most " + MAX_ALT_M + " m", i);
+        if (it.type === "wp") {
+          if (!(it.alt >= 0 && it.alt <= MAX_ALT_M)) add("bad", n + "height outside 0.." + MAX_ALT_M + " m", i);
+          if (!(it.hold >= 0 && it.hold <= MAX_HOLD_S)) add("bad", n + "hold outside 0.." + MAX_HOLD_S + " s", i);
+          if (!Number.isFinite(it.radius) || it.radius < 0) add("bad", n + "acceptance radius must be 0 or more", i);
+          if (Math.hypot(it.n, it.e) > FENCE.radius_m - FENCE.margin_m) add("warn", n + "beyond the default fence radius (" + FENCE.radius_m + " m)", i);
+        }
+        if ((it.type === "wp" || it.type === "takeoff") && it.alt > FENCE.ceiling_m - FENCE.margin_m) {
+          add("warn", n + "above the default fence ceiling (" + FENCE.ceiling_m + " m): the vehicle caps the climb", i);
+        }
+        if (it.type === "land" || it.type === "rtl") ended = i;
+      });
+      if (ended < 0) add("warn", "No Land or Return at the end: the vehicle holds at the last item", -1);
+      if (!out.length) add("ok", "No problems found by the local checks", -1);
+      return out;
+    }
+
+    // ---------- list and properties ----------
+    function summary(it) {
+      if (it.type === "wp") return "N " + it.n.toFixed(0) + " E " + it.e.toFixed(0) + " · " + it.alt.toFixed(0) + " m";
+      if (it.type === "takeoff") return it.alt.toFixed(0) + " m";
+      return "";
+    }
+    function renderList(bad) {
+      const ol = $("mi-list");
+      ol.innerHTML = "";
+      items.forEach((it, i) => {
+        const li = document.createElement("li");
+        li.className = (i === sel ? "sel" : "") + (bad.has(i) ? " bad" : "");
+        li.innerHTML = "<span></span><small></small>";
+        li.firstChild.textContent = LABEL[it.type];
+        li.lastChild.textContent = summary(it);
+        li.addEventListener("click", () => { sel = i; render(); });
+        ol.appendChild(li);
+      });
+      $("mi-count").textContent = items.length + " / " + MAX_ITEMS;
+      $("mi-empty").hidden = items.length > 0;
+    }
+    function field(label, key, value, unit, step) {
+      return '<div class="prow"><span>' + label + (unit ? " (" + unit + ")" : "") + '</span><input class="mval" data-k="' + key +
+        '" type="number" step="' + (step || 1) + '" value="' + value + '"></div>';
+    }
+    function renderProps() {
+      const body = $("mi-props");
+      const it = items[sel];
+      $("mi-title").textContent = it ? "#" + (sel + 1) + " " + LABEL[it.type] : "-";
+      if (!it) { body.innerHTML = '<div class="pnote">Select an item.</div>'; return; }
+      if (body.contains(document.activeElement)) return; // do not disturb typing
+      let h = '<div class="pgroup"><div class="pgroup-head">' + LABEL[it.type].toUpperCase() + "</div>";
+      if (it.type === "takeoff") h += field("Height above home", "alt", it.alt, "m");
+      if (it.type === "wp") {
+        h += field("North", "n", it.n, "m") + field("East", "e", it.e, "m") + field("Height above home", "alt", it.alt, "m") +
+          field("Hold", "hold", it.hold, "s") + field("Accept radius", "radius", it.radius, "m", 0.5);
+        h += '<div class="src">0 m radius = controller default (' + DEFAULT_RADIUS_M + " m); reached within 1 m vertically.</div>";
+      }
+      if (it.type === "land") h += '<div class="pnote">Lands where it is, then disarms.</div>';
+      if (it.type === "rtl") h += '<div class="pnote">Hands over to Return: climbs to RTL_RETURN_ALT (' +
+        (rtlAlt != null ? rtlAlt + " m, read from the vehicle" : "default 10 m; parameters not read") + "), flies home, lands.</div>";
+      h += "</div>";
+      body.innerHTML = h;
+      for (const inp of body.querySelectorAll("input.mval")) {
+        inp.addEventListener("change", () => {
+          const v = Number(inp.value);
+          if (Number.isFinite(v)) { it[inp.dataset.k] = v; save(); }
+          render(true);
+        });
+      }
+    }
+    function renderChecks() {
+      const list = checks();
+      $("mi-checks").innerHTML = list.map((c) => '<div class="check ' + c.lvl + '"><i></i><span></span></div>').join("");
+      [...$("mi-checks").children].forEach((d, k) => { d.lastChild.textContent = list[k].text; });
+      return new Set(list.filter((c) => c.lvl === "bad" && c.i >= 0).map((c) => c.i));
+    }
+
+    // ---------- drawing ----------
+    function resize() {
+      const dpr = window.devicePixelRatio || 1;
+      pw = plan.clientWidth; ph = plan.clientHeight; rw = prof.clientWidth; rh = prof.clientHeight;
+      plan.width = pw * dpr; plan.height = ph * dpr; prof.width = rw * dpr; prof.height = rh * dpr;
+      pctx.setTransform(dpr, 0, 0, dpr, 0, 0); rctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      draw();
+    }
+    function niceStep(px) {
+      const raw = view.mpp * px;
+      const p = Math.pow(10, Math.floor(Math.log10(raw)));
+      return [1, 2, 5, 10].map((k) => k * p).find((s) => s >= raw);
+    }
+    function drawPlan() {
+      const c = pctx;
+      c.clearRect(0, 0, pw, ph);
+      if (!pw) return;
+      // grid
+      const step = niceStep(40);
+      const [nTop, eLeft] = toNE(0, 0), [nBot, eRight] = toNE(pw, ph);
+      c.lineWidth = 1;
+      for (let e = Math.ceil(eLeft / step) * step; e <= eRight; e += step) {
+        const [x] = toPx(0, e);
+        c.strokeStyle = Math.round(e / step) % 5 === 0 ? "#34363b" : "#26282c";
+        c.beginPath(); c.moveTo(x + 0.5, 0); c.lineTo(x + 0.5, ph); c.stroke();
+      }
+      for (let n = Math.ceil(nBot / step) * step; n <= nTop; n += step) {
+        const [, y] = toPx(n, 0);
+        c.strokeStyle = Math.round(n / step) % 5 === 0 ? "#34363b" : "#26282c";
+        c.beginPath(); c.moveTo(0, y + 0.5); c.lineTo(pw, y + 0.5); c.stroke();
+      }
+      // axes through home
+      const [hx, hy] = toPx(0, 0);
+      c.strokeStyle = "#4a4d54";
+      c.beginPath(); c.moveTo(hx, 0); c.lineTo(hx, ph); c.moveTo(0, hy); c.lineTo(pw, hy); c.stroke();
+      // default fence (dashed)
+      c.setLineDash([6, 5]);
+      c.strokeStyle = "rgba(224, 80, 80, .55)";
+      c.beginPath(); c.arc(hx, hy, FENCE.radius_m / view.mpp, 0, Math.PI * 2); c.stroke();
+      c.strokeStyle = "rgba(224, 176, 48, .35)";
+      c.beginPath(); c.arc(hx, hy, (FENCE.radius_m - FENCE.margin_m) / view.mpp, 0, Math.PI * 2); c.stroke();
+      c.setLineDash([]);
+      // track
+      const pts = track();
+      const accent = css("--accent");
+      c.strokeStyle = accent; c.lineWidth = 1.6;
+      c.beginPath();
+      pts.forEach((p, k) => { const [x, y] = toPx(p.n, p.e); if (k) c.lineTo(x, y); else c.moveTo(x, y); });
+      c.stroke();
+      // home
+      c.fillStyle = "#1b1c1f"; c.strokeStyle = "#d7d9dd"; c.lineWidth = 1.4;
+      c.beginPath(); c.arc(hx, hy, 9, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.fillStyle = "#d7d9dd"; c.font = "bold 10px Segoe UI, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText("H", hx, hy + 0.5);
+      // waypoints
+      items.forEach((it, i) => {
+        if (it.type !== "wp") return;
+        const [x, y] = toPx(it.n, it.e);
+        const r = Math.max(it.radius || DEFAULT_RADIUS_M, 0) / view.mpp;
+        if (r > 3) { c.strokeStyle = "rgba(141, 145, 153, .35)"; c.lineWidth = 1; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke(); }
+        c.fillStyle = i === sel ? accent : "#2b2d31"; c.strokeStyle = accent; c.lineWidth = 1.5;
+        c.beginPath(); c.arc(x, y, 8, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.fillStyle = i === sel ? "#1b1c1f" : "#d7d9dd"; c.font = "10px Segoe UI, sans-serif";
+        c.fillText(String(i + 1), x, y + 0.5);
+        c.fillStyle = "#8d9199"; c.textAlign = "left";
+        c.fillText(it.alt.toFixed(0) + " m", x + 12, y - 9);
+        c.textAlign = "center";
+      });
+      // vehicle (only with a reported position)
+      if (vehicle) {
+        const [x, y] = toPx(vehicle.pos_ned_m[0], vehicle.pos_ned_m[1]);
+        c.save(); c.translate(x, y); c.rotate(vehicle.yaw_rad);
+        c.fillStyle = "#5aa9ff"; c.beginPath(); c.moveTo(0, -9); c.lineTo(6, 7); c.lineTo(0, 3); c.lineTo(-6, 7); c.closePath(); c.fill();
+        c.restore();
+      }
+      // scale bar
+      const sb = step / view.mpp;
+      c.strokeStyle = "#8d9199"; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(pw - 20 - sb, ph - 16); c.lineTo(pw - 20, ph - 16); c.moveTo(pw - 20 - sb, ph - 20); c.lineTo(pw - 20 - sb, ph - 12);
+      c.moveTo(pw - 20, ph - 20); c.lineTo(pw - 20, ph - 12); c.stroke();
+      c.fillStyle = "#8d9199"; c.textAlign = "center"; c.fillText(step + " m", pw - 20 - sb / 2, ph - 26);
+      // north arrow
+      c.fillStyle = "#8d9199"; c.fillText("N ↑", 26, ph - 40);
+    }
+    function drawProfile() {
+      const c = rctx;
+      c.clearRect(0, 0, rw, rh);
+      if (!rw) return;
+      const pts = track();
+      let d = 0;
+      const dist = pts.map((p, k) => (k ? (d += Math.hypot(p.n - pts[k - 1].n, p.e - pts[k - 1].e)) : 0));
+      const total = Math.max(d, 10);
+      const top = Math.max(FENCE.ceiling_m * 0.25, ...pts.map((p) => p.alt)) * 1.15;
+      const L = 40, R = 14, T = 10, B = 20;
+      const X = (m) => L + (m / total) * (rw - L - R), Y = (a) => rh - B - (a / top) * (rh - T - B);
+      c.font = "10px Segoe UI, sans-serif"; c.fillStyle = "#62666d"; c.strokeStyle = "#2f3136"; c.lineWidth = 1;
+      c.textAlign = "right"; c.textBaseline = "middle";
+      for (let k = 0; k <= 4; k++) {
+        const a = (top / 4) * k, y = Y(a);
+        c.beginPath(); c.moveTo(L, y + 0.5); c.lineTo(rw - R, y + 0.5); c.stroke();
+        c.fillText(a.toFixed(0) + " m", L - 6, y);
+      }
+      c.textAlign = "center";
+      c.fillText("0 m", X(0), rh - 8); c.fillText(total.toFixed(0) + " m along track", X(total) - 40, rh - 8);
+      if (FENCE.ceiling_m < top) {
+        c.setLineDash([6, 5]); c.strokeStyle = "rgba(224, 80, 80, .6)";
+        c.beginPath(); c.moveTo(L, Y(FENCE.ceiling_m)); c.lineTo(rw - R, Y(FENCE.ceiling_m)); c.stroke(); c.setLineDash([]);
+        c.fillStyle = "rgba(224, 80, 80, .8)"; c.textAlign = "left"; c.fillText("fence ceiling (default)", L + 6, Y(FENCE.ceiling_m) - 8);
+      }
+      const accent = css("--accent");
+      c.strokeStyle = accent; c.lineWidth = 1.6; c.beginPath();
+      pts.forEach((p, k) => { if (k) c.lineTo(X(dist[k]), Y(p.alt)); else c.moveTo(X(0), Y(p.alt)); });
+      c.stroke();
+      pts.forEach((p, k) => {
+        if (p.i < 0 || (k + 1 < pts.length && pts[k + 1].i === p.i)) return;
+        c.fillStyle = p.i === sel ? accent : "#2b2d31"; c.strokeStyle = accent;
+        c.beginPath(); c.arc(X(dist[k]), Y(p.alt), 4, 0, Math.PI * 2); c.fill(); c.stroke();
+      });
+    }
+    function draw() { drawPlan(); drawProfile(); }
+
+    // Fit home and every waypoint into the plan view.
+    function fit() {
+      if (!pw || !ph) return;
+      const ns = [0], es = [0];
+      for (const it of items) if (it.type === "wp") { ns.push(it.n); es.push(it.e); }
+      const n0 = Math.min(...ns), n1 = Math.max(...ns), e0 = Math.min(...es), e1 = Math.max(...es);
+      view.cn = (n0 + n1) / 2; view.ce = (e0 + e1) / 2;
+      view.mpp = Math.min(20, Math.max(0.02, Math.max((n1 - n0 + 20) / ph, (e1 - e0 + 20) / pw)));
+      draw();
+    }
+
+    function render(keepProps) {
+      const bad = renderChecks();
+      renderList(bad);
+      if (!keepProps || !$("mi-props").contains(document.activeElement)) renderProps();
+      draw();
+    }
+
+    // ---------- editing ----------
+    function insert(it) {
+      if (items.length >= MAX_ITEMS) return;
+      const at = sel >= 0 ? sel + 1 : items.length;
+      items.splice(at, 0, it); sel = at; save(); render();
+    }
+    function setAdding(on) {
+      adding = on;
+      $("mi-add-wp").classList.toggle("active", on);
+      plan.parentElement.classList.toggle("adding", on);
+      $("mi-hint").textContent = on ? "Click to add a waypoint · Esc ends" : "Drag a waypoint to move it · wheel zooms · right-drag pans";
+    }
+    function lastAlt() {
+      for (let i = Math.min(sel, items.length - 1); i >= 0; i--) if (items[i].alt != null) return items[i].alt;
+      return 8;
+    }
+    function hit(x, y) {
+      for (let i = items.length - 1; i >= 0; i--) {
+        const it = items[i];
+        if (it.type !== "wp") continue;
+        const [px, py] = toPx(it.n, it.e);
+        if (Math.hypot(px - x, py - y) <= 10) return i;
+      }
+      return -1;
+    }
+    let drag = null;
+    plan.addEventListener("mousedown", (ev) => {
+      const r = plan.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if (ev.button === 2 || ev.button === 1) { drag = { pan: true, x, y, cn: view.cn, ce: view.ce }; return; }
+      if (adding) {
+        const [n, e] = toNE(x, y);
+        insert({ type: "wp", n: Math.round(n * 2) / 2, e: Math.round(e * 2) / 2, alt: lastAlt(), hold: 0, radius: 0 });
+        return;
+      }
+      const i = hit(x, y);
+      if (i >= 0) { sel = i; drag = { item: i }; render(); }
+    });
+    window.addEventListener("mousemove", (ev) => {
+      const r = plan.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if (x >= 0 && y >= 0 && x <= pw && y <= ph) {
+        const [n, e] = toNE(x, y);
+        $("mi-cursor").textContent = "N " + n.toFixed(1) + " m · E " + e.toFixed(1) + " m";
+      }
+      if (!drag) return;
+      if (drag.pan) { view.cn = drag.cn + (y - drag.y) * view.mpp; view.ce = drag.ce - (x - drag.x) * view.mpp; draw(); return; }
+      const [n, e] = toNE(x, y);
+      const it = items[drag.item];
+      it.n = Math.round(n * 2) / 2; it.e = Math.round(e * 2) / 2;
+      render(true);
+    });
+    window.addEventListener("mouseup", () => { if (drag && drag.item != null) save(); drag = null; });
+    plan.addEventListener("contextmenu", (e) => e.preventDefault());
+    plan.addEventListener("wheel", (ev) => {
+      ev.preventDefault();
+      const r = plan.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      const [n0, e0] = toNE(x, y);
+      view.mpp = Math.min(20, Math.max(0.02, view.mpp * (ev.deltaY > 0 ? 1.2 : 1 / 1.2)));
+      const [n1, e1] = toNE(x, y);
+      view.cn += n0 - n1; view.ce += e0 - e1;
+      draw();
+    }, { passive: false });
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape" && adding) setAdding(false); });
+
+    $("mi-add-wp").addEventListener("click", () => setAdding(!adding));
+    $("mi-add-takeoff").addEventListener("click", () => insert({ type: "takeoff", alt: 8 }));
+    $("mi-add-land").addEventListener("click", () => insert({ type: "land" }));
+    $("mi-add-rtl").addEventListener("click", () => insert({ type: "rtl" }));
+    $("mi-delete").addEventListener("click", () => {
+      if (sel < 0) return;
+      items.splice(sel, 1); sel = Math.min(sel, items.length - 1); save(); render();
+    });
+    $("mi-clear").addEventListener("click", () => {
+      if (items.length && confirm("Clear the local plan (" + items.length + " items)? The vehicle is not affected.")) { items = []; sel = -1; save(); render(); }
+    });
+    function example() {
+      // The shape of Oxipilot's F14b SITL test: take-off to 8 m, two
+      // waypoints 20 m apart, Return.
+      items = [
+        { type: "takeoff", alt: 8 },
+        { type: "wp", n: 20, e: 0, alt: 8, hold: 0, radius: 0 },
+        { type: "wp", n: 20, e: 20, alt: 12, hold: 2, radius: 0 },
+        { type: "rtl" },
+      ];
+      sel = 1; save(); render(); fit();
+    }
+    $("mi-example").addEventListener("click", () => {
+      if (!items.length || confirm("Replace the local plan with the example?")) example();
+    });
+    $("mi-example-link").addEventListener("click", (e) => { e.preventDefault(); example(); });
+
+    new ResizeObserver(resize).observe(plan);
+    new ResizeObserver(resize).observe(prof);
+    setAdding(false);
+    render();
+
+    return {
+      example,
+      // Latest frame: the vehicle is drawn only if it reports a position.
+      update(f) {
+        const v = f && f.reported && f.reported.position ? f : null;
+        if (v !== vehicle) { vehicle = v; if (plan.offsetParent) drawPlan(); }
+      },
+      // Parameters from the vehicle (RTL_RETURN_ALT shapes the Return leg).
+      params(list) {
+        const p = list.find((x) => x.name === "RTL_RETURN_ALT");
+        const v = p ? Number(p.value) : null;
+        if (v !== rtlAlt) { rtlAlt = v; render(true); }
+      },
+      shown() { resize(); if (!fitted) { fitted = true; fit(); } },
+    };
+  }
+
+  return { create };
+})();

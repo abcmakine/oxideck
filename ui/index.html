@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,129 +8,156 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="app">
+<div id="app" data-view="flight">
 
-  <!-- Üst başlık: uygulama adı + sekmeler -->
+  <!-- Title bar: application name + tabs -->
   <header id="titlebar">
-    <div class="brand"><span class="logo"></span>Oxipilot <b>GCS</b><span class="proto">prototip</span></div>
+    <div class="brand"><span class="logo"></span>Oxipilot <b>GCS</b><span class="proto">prototype</span></div>
     <nav id="tabs">
-      <button class="tab active" data-tab="ucus">UÇUŞ</button>
-      <button class="tab" data-tab="gorev">GÖREV</button>
-      <button class="tab" data-tab="ayarlar">AYARLAR</button>
+      <button class="tab active" data-tab="flight">FLIGHT</button>
+      <button class="tab" data-tab="mission">MISSION</button>
+      <button class="tab" data-tab="vehicle">VEHICLE</button>
+      <button class="tab" data-tab="settings">SETTINGS</button>
     </nav>
-    <div class="title-right"><span id="source-badge" class="badge">NOT CONNECTED</span></div>
+    <div class="title-right"><span id="source-badge" class="badge" hidden>BROWSER PREVIEW: no data source</span></div>
   </header>
 
-  <!-- Şerit: sekmeye göre değişen düğme grupları -->
+  <!-- Ribbon: button groups per tab -->
   <section id="ribbon">
-    <div class="ribbon-page active" data-page="ucus">
+    <div class="ribbon-page active" data-page="flight">
       <div class="rgroup">
         <div class="rbtns">
-          <label class="rfield">Kaynak
+          <label class="rfield">Source
             <select id="source-select">
               <option value="mavlink">MAVLink UDP</option>
               <option value="serial" selected>MAVLink USB / serial</option>
             </select>
           </label>
-          <label class="rfield">Adres
+          <label class="rfield">Address
             <input id="source-addr" value="COM7" spellcheck="false">
           </label>
-          <button class="rbtn" id="btn-connect" title="Seçili kaynağa bağlan"><i class="ic ic-link"></i><span>Bağlan</span></button>
+          <button class="rbtn" id="btn-connect" title="Connect to the selected source"><i class="ic ic-link"></i><span>Connect</span></button>
         </div>
-        <div class="rlabel">BAĞLANTI</div>
+        <div class="rlabel">CONNECTION</div>
       </div>
       <div class="rgroup">
         <div class="rbtns">
           <button class="rbtn" id="btn-arm"><i class="ic ic-power"></i><span>Arm</span></button>
           <button class="rbtn" id="btn-disarm"><i class="ic ic-stop"></i><span>Disarm</span></button>
-          <button class="rbtn" id="btn-dfu" title="Reboot the flight controller into its USB DFU bootloader"><i class="ic ic-chip"></i><span>Bootloader</span></button>
         </div>
-        <div class="rlabel">MOTORLAR</div>
+        <div class="rlabel">MOTORS</div>
       </div>
       <div class="rgroup">
         <div class="rbtns" id="mode-buttons">
           <button class="rbtn" data-mode="Stabilize"><i class="ic ic-gyro"></i><span>Stabilize</span></button>
-          <button class="rbtn" data-mode="AltHold"><i class="ic ic-alt"></i><span>İrtifa</span></button>
-          <button class="rbtn" data-mode="PositionHold"><i class="ic ic-pin"></i><span>Konum</span></button>
-          <button class="rbtn" data-mode="Land"><i class="ic ic-land"></i><span>İniş</span></button>
-          <button class="rbtn" data-mode="ReturnToLaunch"><i class="ic ic-pin"></i><span>Return</span></button>
+          <button class="rbtn" data-mode="AltHold"><i class="ic ic-alt"></i><span>AltHold</span></button>
+          <button class="rbtn" data-mode="PositionHold"><i class="ic ic-pin"></i><span>PosHold</span></button>
+          <button class="rbtn" data-mode="ReturnToLaunch"><i class="ic ic-home"></i><span>Return</span></button>
+          <button class="rbtn" data-mode="Land"><i class="ic ic-land"></i><span>Land</span></button>
         </div>
-        <div class="rlabel">MOD</div>
+        <div class="rlabel">MODE</div>
       </div>
       <div class="rgroup">
         <div class="rbtns">
-          <button class="rbtn" id="btn-follow"><i class="ic ic-target"></i><span>Takip</span></button>
-          <button class="rbtn" id="btn-clear-trail"><i class="ic ic-erase"></i><span>İzi sil</span></button>
-          <button class="rbtn" id="btn-fit"><i class="ic ic-fit"></i><span>Sığdır</span></button>
+          <button class="rbtn" id="btn-follow"><i class="ic ic-target"></i><span>Follow</span></button>
+          <button class="rbtn" id="btn-clear-trail"><i class="ic ic-erase"></i><span>Clear trail</span></button>
         </div>
-        <div class="rlabel">GÖRÜNÜM</div>
+        <div class="rlabel">VIEW</div>
       </div>
     </div>
-    <div class="ribbon-page" data-page="gorev">
+
+    <div class="ribbon-page" data-page="mission">
       <div class="rgroup">
         <div class="rbtns">
-          <button class="rbtn" disabled><i class="ic ic-pin"></i><span>Nokta ekle</span></button>
-          <button class="rbtn" disabled><i class="ic ic-upload"></i><span>Yükle</span></button>
-          <button class="rbtn" disabled><i class="ic ic-download"></i><span>İndir</span></button>
+          <button class="rbtn" id="mi-add-wp" title="Click in the plan view to add waypoints (Esc ends)"><i class="ic ic-pin"></i><span>Waypoint</span></button>
+          <button class="rbtn" id="mi-add-takeoff"><i class="ic ic-alt"></i><span>Takeoff</span></button>
+          <button class="rbtn" id="mi-add-land"><i class="ic ic-land"></i><span>Land</span></button>
+          <button class="rbtn" id="mi-add-rtl"><i class="ic ic-home"></i><span>Return</span></button>
         </div>
-        <div class="rlabel">GÖREV (henüz yok)</div>
+        <div class="rlabel">ADD ITEM</div>
       </div>
-      <div class="rnote">Görev planlama çekirdekte (core-mission) ve MAVLink görev protokolü bağlanınca açılacak.</div>
+      <div class="rgroup">
+        <div class="rbtns">
+          <button class="rbtn" id="mi-delete"><i class="ic ic-erase"></i><span>Delete</span></button>
+          <button class="rbtn" id="mi-clear"><i class="ic ic-stop"></i><span>Clear</span></button>
+          <button class="rbtn" id="mi-example" title="Replace the plan with the SITL test shape (take-off 8 m, two waypoints, Return)"><i class="ic ic-folder"></i><span>Example</span></button>
+        </div>
+        <div class="rlabel">PLAN (LOCAL)</div>
+      </div>
+      <div class="rgroup planned">
+        <div class="rbtns">
+          <button class="rbtn" disabled title="Not wired: controller accepts MISSION_* upload (F14b); OxiDeck has no mission protocol yet"><i class="ic ic-upload"></i><span>Upload</span></button>
+          <button class="rbtn" disabled title="Not wired: controller answers MISSION_REQUEST_LIST (F14b)"><i class="ic ic-download"></i><span>Download</span></button>
+          <button class="rbtn" disabled title="Not wired: MISSION_START / Mission mode (F14b) after an accepted upload"><i class="ic ic-power"></i><span>Start</span></button>
+        </div>
+        <div class="rlabel">VEHICLE <span class="chip plan">NOT WIRED</span></div>
+      </div>
     </div>
-    <div class="ribbon-page" data-page="ayarlar">
+
+    <div class="ribbon-page" data-page="vehicle">
       <div class="rgroup">
         <div class="rbtns">
-          <label class="rfield"><input type="checkbox" id="opt-grid" checked> Izgara</label>
-          <label class="rfield"><input type="checkbox" id="opt-trail" checked> İz</label>
-          <label class="rfield"><input type="checkbox" id="opt-dropline" checked> İrtifa çizgisi</label>
+          <button class="rbtn" id="btn-dfu" title="Reboot the flight controller into its USB DFU bootloader"><i class="ic ic-chip"></i><span>Bootloader</span></button>
         </div>
-        <div class="rlabel">SAHNE</div>
+        <div class="rlabel">FIRMWARE</div>
+      </div>
+      <div class="rgroup planned">
+        <div class="rbtns">
+          <button class="rbtn" disabled title="Not wired: MAV_CMD_PREFLIGHT_STORAGE param1 = 1 saves the table to flash and resets the board (controller F15g; refused while armed)"><i class="ic ic-download"></i><span>Save params</span></button>
+          <button class="rbtn" disabled title="Not wired: MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN param1 = 1 (a deliberate restart clears the unexpected-reset arming block, F15d)"><i class="ic ic-power"></i><span>Reboot</span></button>
+          <button class="rbtn" disabled title="Planned: flash firmware and board image from OxiDeck (today: dfu-util outside the app)"><i class="ic ic-upload"></i><span>Flash</span></button>
+        </div>
+        <div class="rlabel">BOARD <span class="chip plan">NOT WIRED</span></div>
+      </div>
+      <div class="rnote">Read-only status from the vehicle's own messages. Cards say where each value comes from; anything the controller does not send yet is marked.</div>
+    </div>
+
+    <div class="ribbon-page" data-page="settings">
+      <div class="rgroup">
+        <div class="rbtns">
+          <label class="rfield"><input type="checkbox" id="opt-grid" checked> Grid</label>
+          <label class="rfield"><input type="checkbox" id="opt-trail" checked> Trail</label>
+          <label class="rfield"><input type="checkbox" id="opt-dropline" checked> Height line</label>
+        </div>
+        <div class="rlabel">SCENE</div>
       </div>
       <div class="rgroup">
         <div class="rbtns">
-          <label class="rfield">Vurgu
+          <label class="rfield">Accent
             <select id="opt-accent">
-              <option value="orange">Turuncu</option>
-              <option value="blue">Mavi</option>
+              <option value="orange">Orange</option>
+              <option value="blue">Blue</option>
             </select>
           </label>
         </div>
-        <div class="rlabel">TEMA</div>
+        <div class="rlabel">THEME</div>
       </div>
     </div>
   </section>
 
-  <main id="workspace">
-    <!-- Sol: tarayıcı ağacı -->
+  <!-- FLIGHT: browser tree, 3D view, properties -->
+  <main id="workspace" class="view" data-view="flight">
     <aside id="browser" class="panel">
-      <div class="panel-head">TARAYICI</div>
+      <div class="panel-head">BROWSER</div>
       <ul class="tree" id="tree">
-        <li class="open"><div class="node" data-sel="vehicle"><span class="tw"></span><i class="ic ic-quad"></i>Araç <em id="tree-vehicle-mode"></em></div>
+        <li class="open"><div class="node" data-sel="vehicle"><span class="tw"></span><i class="ic ic-quad"></i>Vehicle</div>
           <ul>
-            <li class="open"><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Sensörler</div>
+            <li class="open"><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Sensors</div>
               <ul>
-                <li><div class="node leaf" data-sel="imu"><i class="ic ic-chip"></i>IMU <span class="dot ok" id="st-imu"></span></div></li>
-                <li><div class="node leaf" data-sel="baro"><i class="ic ic-chip"></i>Baro <span class="dot ok" id="st-baro"></span></div></li>
-                <li><div class="node leaf" data-sel="gnss"><i class="ic ic-sat"></i>GNSS <span class="dot ok" id="st-gnss"></span></div></li>
-                <li><div class="node leaf" data-sel="mag"><i class="ic ic-compass"></i>Mag <span class="dot ok" id="st-mag"></span></div></li>
+                <li><div class="node leaf" data-sel="imu"><i class="ic ic-chip"></i>IMU <span class="dot" id="st-imu" title="Health not reported"></span></div></li>
+                <li><div class="node leaf" data-sel="baro"><i class="ic ic-chip"></i>Baro <span class="dot" id="st-baro" title="Health not reported"></span></div></li>
+                <li><div class="node leaf" data-sel="gnss"><i class="ic ic-sat"></i>GNSS <span class="dot" id="st-gnss" title="Not reported"></span></div></li>
+                <li><div class="node leaf" data-sel="mag"><i class="ic ic-compass"></i>Mag <span class="dot" id="st-mag" title="Health not reported"></span></div></li>
               </ul>
             </li>
-            <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Modlar</div>
-              <ul>
-                <li><div class="node leaf" data-sel="mode:Stabilize"><i class="ic ic-gyro"></i>Stabilize</div></li>
-                <li><div class="node leaf" data-sel="mode:AltHold"><i class="ic ic-alt"></i>İrtifa tutma</div></li>
-                <li><div class="node leaf" data-sel="mode:PositionHold"><i class="ic ic-pin"></i>Konum tutma</div></li>
-                <li><div class="node leaf" data-sel="mode:Land"><i class="ic ic-land"></i>İniş</div></li>
-              </ul>
-            </li>
-            <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Parametreler</div>
+            <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Parameters</div>
               <ul>
                 <li><div class="node leaf" data-sel="params"><i class="ic ic-sliders"></i>Parameters</div></li>
               </ul>
             </li>
-            <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Görev noktaları</div>
+            <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Mission</div>
               <ul>
-                <li><div class="node leaf" data-sel="wp:home"><i class="ic ic-home"></i>Ev (H)</div></li>
+                <li><div class="node leaf" data-sel="wp:home"><i class="ic ic-home"></i>Home (H)</div></li>
               </ul>
             </li>
           </ul>
@@ -138,61 +165,125 @@
       </ul>
     </aside>
 
-    <!-- Orta: 3B görünüm -->
     <section id="viewport">
       <canvas id="scene"></canvas>
-      <canvas id="viewcube" width="120" height="120" title="Görünüm küpü: yüze tıklayın"></canvas>
-      <div id="view-home" title="Ana görünüm">⌂</div>
+      <canvas id="viewcube" width="120" height="120" title="View cube: click a face"></canvas>
+      <div id="view-home" title="Home view">⌂</div>
       <div id="hud">
-        <div class="hud-row"><span>İRT</span><b id="hud-alt">0.0</b><small>m</small></div>
+        <div class="hud-row"><span>ALT</span><b id="hud-alt">0.0</b><small>m</small></div>
         <div class="hud-row"><span>V/S</span><b id="hud-vs">0.0</b><small>m/s</small></div>
-        <div class="hud-row"><span>YÖN</span><b id="hud-hdg">000</b><small>°</small></div>
+        <div class="hud-row"><span>HDG</span><b id="hud-hdg">000</b><small>°</small></div>
       </div>
       <div id="navbar">
-        <button data-nav="orbit" class="active" title="Döndür (sol tık)">⟲</button>
-        <button data-nav="pan" title="Kaydır (sağ/orta tık)">✥</button>
-        <button data-nav="zoom-in" title="Yakınlaştır (tekerlek)">＋</button>
-        <button data-nav="zoom-out" title="Uzaklaştır">－</button>
-        <button data-nav="fit" title="Sığdır">⛶</button>
+        <button data-nav="orbit" class="active" title="Orbit (left drag)">⟲</button>
+        <button data-nav="pan" title="Pan (right/middle drag)">✥</button>
+        <button data-nav="zoom-in" title="Zoom in (wheel)">＋</button>
+        <button data-nav="zoom-out" title="Zoom out">－</button>
+        <button data-nav="fit" title="Fit">⛶</button>
       </div>
-      <div id="replay-banner" hidden>GEÇMİŞ GÖRÜNTÜLENİYOR — <a href="#" id="btn-live-link">canlıya dön</a></div>
+      <div id="replay-banner" hidden>VIEWING HISTORY: press LIVE to return</div>
     </section>
 
-    <!-- Sağ: özellik paneli -->
     <aside id="props" class="panel">
-      <div class="panel-head">ÖZELLİKLER <span id="props-title">Araç</span></div>
+      <div class="panel-head">PROPERTIES <span id="props-title">Vehicle</span></div>
       <div id="props-body"></div>
     </aside>
   </main>
 
-  <!-- Alt: zaman çizelgesi şeridi -->
+  <!-- MISSION: item list, NED plan view + height profile, item properties -->
+  <main id="mission-view" class="view" data-view="mission" hidden>
+    <aside class="panel side-l">
+      <div class="panel-head">ITEMS <span id="mi-count">0 / 64</span></div>
+      <ol id="mi-list" class="mlist"></ol>
+      <div class="pnote" id="mi-empty">No items. Use ADD ITEM in the ribbon, or <a href="#" id="mi-example-link">load the example</a>.</div>
+    </aside>
+    <section class="mcenter">
+      <div class="mplan">
+        <canvas id="mi-plan"></canvas>
+        <div class="overlay tl">PLAN VIEW · local NED from home · north up</div>
+        <div class="overlay tr" id="mi-cursor">N 0.0 m · E 0.0 m</div>
+        <div class="overlay bl" id="mi-hint"></div>
+      </div>
+      <div class="mprofile">
+        <div class="tl-head">HEIGHT PROFILE <span class="muted">above home, along the track</span></div>
+        <canvas id="mi-profile"></canvas>
+      </div>
+    </section>
+    <aside class="panel side-r">
+      <div class="panel-head">ITEM <span id="mi-title">-</span></div>
+      <div id="mi-props"></div>
+      <div class="pgroup">
+        <div class="pgroup-head">CHECKS (core-mission rules)</div>
+        <div id="mi-checks"></div>
+      </div>
+      <div class="pgroup">
+        <div class="pgroup-head">UPLOAD <span class="chip plan">NOT WIRED</span></div>
+        <div class="steps" id="mi-upload">
+          <div class="step"><i></i>Convert NED to lat/lon with the vehicle's origin</div>
+          <div class="step"><i></i>MISSION_COUNT, then MISSION_ITEM_INT per request</div>
+          <div class="step"><i></i>MISSION_ACK: accepted / invalid item / no space</div>
+          <div class="step"><i></i>Read back (MISSION_REQUEST_LIST) and compare</div>
+        </div>
+        <div class="pnote">Controller: upload, download, clear, MISSION_START and MISSION_CURRENT are done in SITL (F14b). OxiDeck: awaiting the MISSION_* protocol and the vehicle's lat/lon origin. The plan is kept on this computer only.</div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- VEHICLE: board and firmware, arming checks, failsafe chain, estimator, compliance -->
+  <main id="vehicle-view" class="view" data-view="vehicle" hidden>
+    <div class="cards">
+      <section class="card" id="card-board">
+        <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
+        <div class="card-body" id="vh-board"></div>
+      </section>
+      <section class="card" id="card-arm">
+        <div class="panel-head">ARMING CHECKS <span class="chip part">PARTIAL</span></div>
+        <div class="card-body" id="vh-arm"></div>
+      </section>
+      <section class="card wide" id="card-failsafe">
+        <div class="panel-head">FAILSAFE CHAIN <span class="chip part">PARAMETERS ONLY</span></div>
+        <div class="card-body" id="vh-failsafe"></div>
+      </section>
+      <section class="card" id="card-est">
+        <div class="panel-head">ESTIMATOR AND SENSORS <span class="chip plan">AWAITING CONTROLLER</span></div>
+        <div class="card-body" id="vh-est"></div>
+      </section>
+      <section class="card" id="card-events">
+        <div class="panel-head">CORE EVENTS <span class="chip plan">AWAITING CONTROLLER</span></div>
+        <div class="card-body" id="vh-events"></div>
+      </section>
+      <section class="card" id="card-compliance">
+        <div class="panel-head">COMPLIANCE <span class="chip plan">PLACEHOLDER</span></div>
+        <div class="card-body" id="vh-compliance"></div>
+      </section>
+    </div>
+  </main>
+
+  <!-- Timeline (FLIGHT only) -->
   <section id="timeline">
     <div class="tl-controls">
-      <button id="btn-play" title="Canlı / duraklat">❚❚</button>
+      <button id="btn-live" class="live on" title="Pause on the latest frame, or return to live">LIVE</button>
       <input type="range" id="scrub" min="0" max="0" value="0" step="1">
       <span id="scrub-time">00:00.0</span>
-      <button id="btn-live" class="live on">CANLI</button>
     </div>
     <div class="tl-body">
       <div class="tl-events">
-        <div class="tl-head">OLAY GÜNLÜĞÜ <span id="ev-count">0</span></div>
+        <div class="tl-head">EVENT LOG <span id="ev-count">0</span></div>
         <ul id="events"></ul>
       </div>
       <div class="tl-charts">
-        <div class="tl-head">GRAFİKLER <span class="legend"><i class="l-alt"></i>irtifa <i class="l-vs"></i>dikey hız <i class="l-roll"></i>roll <i class="l-pitch"></i>pitch</span> <span class="muted">son 30 s</span></div>
+        <div class="tl-head">CHARTS <span class="legend"><i class="l-alt"></i>height <i class="l-vs"></i>climb <i class="l-roll"></i>roll <i class="l-pitch"></i>pitch</span> <span class="muted">last 30 s</span></div>
         <canvas id="charts"></canvas>
       </div>
     </div>
   </section>
 
-  <!-- Durum çubuğu -->
+  <!-- Status bar: the one place for always-on vehicle state -->
   <footer id="statusbar">
-    <span class="sb-item"><span class="dot" id="sb-link-dot"></span><span id="sb-link">Bağlantı yok</span></span>
-    <span class="sb-item">Mod: <b id="sb-mode">-</b></span>
-    <span class="sb-item"><b id="sb-arm" class="disarmed">DISARM</b></span>
-    <span class="sb-item">Evre: <span id="sb-phase">-</span></span>
-    <span class="sb-item">Pil: <span id="sb-batt">-</span></span>
-    <span class="sb-item">RC: <span id="sb-rc">-</span></span>
+    <span class="sb-item"><span class="dot" id="sb-link-dot"></span><span id="sb-link">No link</span></span>
+    <span class="sb-item">Mode: <b id="sb-mode">-</b></span>
+    <span class="sb-item"><b id="sb-arm" class="disarmed">DISARMED</b></span>
+    <span class="sb-item">Battery: <span id="sb-batt">-</span></span>
     <span class="sb-spacer"></span>
     <span class="sb-item muted" id="sb-runtime">-</span>
     <span class="sb-item muted" id="sb-rate">0 Hz</span>
@@ -203,6 +294,8 @@
 <script src="js/bridge.js"></script>
 <script src="js/viewport.js"></script>
 <script src="js/charts.js"></script>
+<script src="js/mission.js"></script>
+<script src="js/vehicle.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

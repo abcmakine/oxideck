@@ -1,30 +1,35 @@
 // SPDX-License-Identifier: Apache-2.0
-// Arayüz yapıştırıcısı: köprüden gelen kareleri geçmiş tamponuna yazar,
-// 3B görünümü, grafikleri, özellik panelini, olay günlüğünü ve durum
-// çubuğunu günceller; şerit düğmelerini komutlara bağlar.
+// UI glue: writes frames from the bridge into the history buffer, updates
+// the 3D view, charts, properties panel, event log and status bar, binds the
+// ribbon buttons to commands and switches the tab views.
+//
+// One place per piece of information: always-on vehicle state (link, mode,
+// arm, battery) is in the status bar only; mode commands are in the ribbon
+// only; per-selection details are in the properties panel.
 "use strict";
 
 (function () {
   const $ = (id) => document.getElementById(id);
-  const HISTORY_MAX = 30 * 60 * 10; // 10 dk @30 Hz
+  const HISTORY_MAX = 30 * 60 * 10; // 10 min at 30 Hz
   const RAD2DEG = 57.29578;
-  const MODE_LABEL = { Stabilize: "Stabilize", AltHold: "İrtifa tutma", PositionHold: "Konum tutma", Land: "İniş",
+  const MODE_LABEL = { Stabilize: "Stabilize", AltHold: "AltHold", PositionHold: "PositionHold", Land: "Land",
     ReturnToLaunch: "Return", Mission: "Mission" };
-  const PHASE_LABEL = { Idle: "Yerde", Spool: "Motorlar dönüyor", Climb: "Kalkış", Hold: "Tutma",
-    Descend: "Alçalma", Landed: "İndi", Unknown: "Bilinmiyor" };
-  const LINK_LABEL = { Connected: "Bağlı", Waiting: "Veri bekleniyor", Disconnected: "Bağlantı yok" };
+  const LINK_LABEL = { Connected: "Connected", Waiting: "Waiting for data", Disconnected: "No link" };
+  const NOT_REPORTED = '<b class="na">not reported</b>';
 
   const history = [];
   const events = [];
   let live = true, cursor = -1, selection = "vehicle";
-  let rateCount = 0, rateHz = 0, lastFrame = null;
+  let rateCount = 0, lastFrame = null;
 
   const view = window.OxiViewport.create($("scene"), $("viewcube"));
   const charts = window.OxiCharts.create($("charts"));
+  const mission = window.OxiMission.create();
+  const vehicle = window.OxiVehicle.create();
   view.onFollowChange = (on) => $("btn-follow").classList.toggle("active", on);
   $("btn-follow").classList.add("active");
 
-  // ---------- yardımcılar ----------
+  // ---------- helpers ----------
   const fmtTime = (us) => {
     const s = us / 1e6, m = Math.floor(s / 60);
     return String(m).padStart(2, "0") + ":" + (s - m * 60).toFixed(1).padStart(4, "0");
@@ -33,13 +38,14 @@
   const hdg = (r) => { let d = r * RAD2DEG; d = ((d % 360) + 360) % 360; return d; };
   const num = (v, d, u) => v.toFixed(d) + (u ? " " + u : "");
   const shown = () => (live || cursor < 0 ? history[history.length - 1] : history[cursor]);
+  const rep = (f, k) => !!(f.reported && f.reported[k]);
 
-  // ---------- özellik paneli ----------
+  // ---------- properties panel ----------
   function group(title, rows) {
     return '<div class="pgroup"><div class="pgroup-head">' + title + "</div>" +
       rows.map((r) => r.bar != null
         ? '<div class="bar"><i style="width:' + Math.max(0, Math.min(100, r.bar)) + "%;background:" + r.color + '"></i></div>'
-        : '<div class="prow"><span>' + r[0] + "</span><b" + (r[2] ? ' class="' + r[2] + '"' : "") + ">" + r[1] + "</b></div>").join("") +
+        : '<div class="prow"><span>' + r[0] + "</span>" + (r[1] === null ? NOT_REPORTED : "<b" + (r[2] ? ' class="' + r[2] + '"' : "") + ">" + r[1] + "</b>") + "</div>").join("") +
       "</div>";
   }
 
@@ -55,62 +61,60 @@
     b.classList.toggle("link-ok", state === "Connected");
     b.classList.toggle("link-wait", state === "Waiting" || state === "Disconnected" && f.source !== "none");
     b.querySelector("span").textContent =
-      state === "Connected" ? "Bağlı" : state === "none" ? "Bağlan" : "Veri bekleniyor";
+      state === "Connected" ? "Connected" : state === "none" ? "Connect" : "Waiting";
     b.title = state === "Connected" ? "Vehicle data is flowing; click to reconnect"
       : state === "none" ? "Connect to the selected source" : "Port open, no vehicle data yet";
   }
 
+  // Alerts that need action. Link state is not repeated here (Connect
+  // button and status bar show it).
   function alerts(f) {
     const a = [];
     if (f.source !== "none" && !f.logging) a.push('<div class="alert bad">GCS log not recording: arming is blocked</div>');
-    if (f.vehicle_critical) a.push('<div class="alert bad">Vehicle CRITICAL' + (f.status_text ? ": " + esc(f.status_text) : "") + "</div>");
-    if (!f.rc_ok) a.push('<div class="alert bad">RC sinyali yok — failsafe etkin</div>');
-    if (f.battery_pct < 30) a.push('<div class="alert">Pil düşük: %' + f.battery_pct.toFixed(0) + "</div>");
-    if (f.link !== "Connected") a.push('<div class="alert">' + LINK_LABEL[f.link] + "</div>");
-    return a.length ? a.join("") : '<div class="pnote">Uyarı yok.</div>';
+    if (f.vehicle_critical) a.push('<div class="alert bad">Vehicle CRITICAL' + (f.status_text ? ": " + esc(f.status_text) : "") +
+      ' <small>(details: VEHICLE tab)</small></div>');
+    if (rep(f, "battery") && f.battery_pct < 30) a.push('<div class="alert">Battery low: ' + f.battery_pct.toFixed(0) + " %</div>");
+    return a.length ? a.join("") : '<div class="pnote">No alerts.</div>';
   }
 
   function renderProps(f) {
     const body = $("props-body");
-    if (!f) { body.innerHTML = '<div class="pnote">Veri bekleniyor…</div>'; return; }
+    if (!f) { body.innerHTML = '<div class="pnote">Waiting for data…</div>'; return; }
     const alt = -f.pos_ned_m[2], vs = -f.vel_ned_mps[2];
     const gs = Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]);
-    const battColor = f.battery_pct < 30 ? "var(--bad)" : f.battery_pct < 50 ? "var(--warn)" : "var(--ok)";
+    const pos = rep(f, "position");
     let html = "";
     const s = selection;
-    if (s === "vehicle" || s.startsWith("mode:")) {
-      html += group("DURUM", [
-        ["Arm", f.armed ? "ARM" : "DISARM", f.armed ? "warn" : ""],
-        ["Mod", MODE_LABEL[f.mode] || f.mode],
-        ["Evre", PHASE_LABEL[f.phase] || f.phase],
-        ["Kaynak", f.source],
-        ["Vehicle message", f.status_text ? esc(f.status_text) : "—", f.vehicle_critical ? "warn" : ""],
-      ]);
-      html += group("YÖNELİM", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw (yön)", hdg(f.yaw_rad).toFixed(1) + "°"]]);
-      html += group("KONUM (NED, evden)", [
-        ["Kuzey", num(f.pos_ned_m[0], 2, "m")], ["Doğu", num(f.pos_ned_m[1], 2, "m")], ["İrtifa", num(alt, 2, "m")]]);
-      html += group("HIZ", [["Yer hızı", num(gs, 2, "m/s")], ["Dikey", num(vs, 2, "m/s")]]);
-      html += group("PİL", [["Gerilim", num(f.battery_v, 2, "V")], ["Kalan", "%" + f.battery_pct.toFixed(0)], { bar: f.battery_pct, color: battColor }]);
-      html += group("UYARILAR", []) + alerts(f);
-      if (s.startsWith("mode:")) {
-        const m = s.slice(5);
-        html = group("MOD: " + MODE_LABEL[m].toUpperCase(), [["Etkin", f.mode === m ? "evet" : "hayır", f.mode === m ? "good" : ""]]) +
-          '<div class="pnote">Ağaçta moda çift tıklayın veya şeritten seçin.</div>' + html;
+    if (s === "vehicle") {
+      html += group("ATTITUDE", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw (heading)", hdg(f.yaw_rad).toFixed(1) + "°"]]);
+      html += group("POSITION (NED, from home)", [
+        ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null],
+        ["Height", pos ? num(alt, 2, "m") : null]]);
+      html += group("VELOCITY", [["Ground speed", pos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
+      if (rep(f, "battery")) {
+        const battColor = f.battery_pct < 30 ? "var(--bad)" : f.battery_pct < 50 ? "var(--warn)" : "var(--ok)";
+        html += group("BATTERY", [["Voltage", num(f.battery_v, 2, "V")], ["Remaining", f.battery_pct.toFixed(0) + " %"], { bar: f.battery_pct, color: battColor }]);
+      } else {
+        html += group("BATTERY", [["Voltage", null]]);
       }
+      html += group("ALERTS", []) + alerts(f);
     } else if (s === "imu") {
-      html += group("IMU (türetilmiş)", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw", deg(f.yaw_rad)], ["Durum", "sağlıklı", "good"]]);
-      html += '<div class="pnote">Ham ivme/jiroskop henüz telemetride yok (yalnızca yönelim kestirimi).</div>';
+      html += group("IMU (from the attitude estimate)", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw", deg(f.yaw_rad)], ["Health", null]]);
+      html += '<div class="pnote">Raw accelerometer/gyro and sensor health are not in the telemetry yet (awaiting controller support).</div>';
     } else if (s === "baro") {
-      html += group("BARO", [["İrtifa", num(alt, 2, "m")], ["Dikey hız", num(vs, 2, "m/s")], ["Durum", "sağlıklı", "good"]]);
+      html += group("BARO", [["Height", pos ? num(alt, 2, "m") : null], ["Climb", pos ? num(vs, 2, "m/s") : null], ["Health", null]]);
+      html += '<div class="pnote">Boot and error status of the baro: VEHICLE tab.</div>';
     } else if (s === "gnss") {
-      html += group("GNSS", [["Uydu", String(f.gnss_sats), f.gnss_sats >= 8 ? "good" : "warn"], ["Kuzey", num(f.pos_ned_m[0], 2, "m")], ["Doğu", num(f.pos_ned_m[1], 2, "m")], ["Yer hızı", num(gs, 2, "m/s")]]);
+      html += group("GNSS", [["Satellites", rep(f, "gnss") ? String(f.gnss_sats) : null, f.gnss_sats >= 8 ? "good" : "warn"],
+        ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null]]);
     } else if (s === "mag") {
-      html += group("MAG", [["Yön", hdg(f.yaw_rad).toFixed(1) + "°"], ["Durum", "sağlıklı", "good"]]);
+      html += group("MAG", [["Heading", hdg(f.yaw_rad).toFixed(1) + "°"], ["Health", null]]);
     } else if (s === "params") {
       renderParams(body);
       return;
     } else if (s === "wp:home") {
-      html += group("EV NOKTASI", [["Konum", "orijin (0, 0, 0)"], ["Araca uzaklık", num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m")]]);
+      html += group("HOME", [["Position", "origin (0, 0, 0)"], ["Distance to vehicle", pos ? num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m") : null]]);
+      html += '<div class="pnote">The mission plan is edited in the MISSION tab.</div>';
     }
     body.innerHTML = html;
   }
@@ -134,6 +138,7 @@
         '<input class="pval" data-name="' + p.name + '" value="' + Number(p.value).toPrecision(6).replace(/\.?0+$/, "") + '"></div>';
     }
     if (paramNote) html += '<div class="pnote">' + paramNote + "</div>";
+    html += '<div class="pnote">Saving to the board\'s flash (MAV_CMD_PREFLIGHT_STORAGE, controller F15g) is not wired yet: changes last until the next reset.</div>';
     body.innerHTML = html + "</div>";
     $("btn-params").addEventListener("click", refreshParams);
     for (const inp of body.querySelectorAll("input.pval")) {
@@ -155,12 +160,16 @@
     paramKey = "";
   }
 
+  // Parameters feed the editor, the failsafe chain and the mission's Return leg.
+  let paramSig = "";
   setInterval(async () => {
-    if (selection !== "params") return;
+    if (window.OxiBridge.kind !== "tauri") return;
     paramList = await window.OxiBridge.params();
+    const sig = JSON.stringify(paramList);
+    if (sig !== paramSig) { paramSig = sig; vehicle.params(paramList); mission.params(paramList); }
   }, 500);
 
-  // ---------- olay günlüğü ----------
+  // ---------- event log ----------
   function addEvents(list) {
     const ul = $("events");
     const stick = ul.scrollTop + ul.clientHeight >= ul.scrollHeight - 4;
@@ -170,7 +179,7 @@
       li.className = "k-" + e.kind;
       li.innerHTML = "<time>" + fmtTime(e.time_us) + "</time><i></i><span></span>";
       li.lastChild.textContent = e.text;
-      li.title = "Bu ana git";
+      li.title = "Go to this moment";
       li.addEventListener("click", () => seekTo(e.time_us));
       ul.appendChild(li);
     }
@@ -179,11 +188,14 @@
     if (stick) ul.scrollTop = ul.scrollHeight;
   }
 
-  // ---------- zaman çizelgesi ----------
+  // ---------- timeline ----------
+  // One control for live/paused: LIVE pauses on the latest frame, PAUSED
+  // returns to live. Dragging the slider or clicking an event also pauses.
   function setLive(on) {
     live = on;
-    $("btn-live").classList.toggle("on", on);
-    $("btn-play").textContent = on ? "❚❚" : "▶";
+    const b = $("btn-live");
+    b.classList.toggle("on", on);
+    b.textContent = on ? "LIVE" : "PAUSED · go live";
     $("replay-banner").hidden = on;
     if (on) cursor = -1;
   }
@@ -201,46 +213,39 @@
     setLive(cursor >= history.length - 1);
     redraw();
   });
-  $("btn-live").addEventListener("click", () => setLive(true));
-  $("btn-live-link").addEventListener("click", (e) => { e.preventDefault(); setLive(true); });
-  $("btn-play").addEventListener("click", () => {
-    if (live) { cursor = history.length - 1; setLive(false); } else setLive(true);
+  $("btn-live").addEventListener("click", () => {
+    if (live) { if (!history.length) return; cursor = history.length - 1; setLive(false); } else setLive(true);
   });
 
-  // ---------- çizim ----------
+  // ---------- drawing ----------
   function redraw() {
     const f = shown();
     if (!f) return;
     view.update(f, live);
     const alt = -f.pos_ned_m[2];
-    $("hud-alt").textContent = alt.toFixed(1);
-    $("hud-vs").textContent = (-f.vel_ned_mps[2]).toFixed(1);
+    $("hud-alt").textContent = rep(f, "position") ? alt.toFixed(1) : "--";
+    $("hud-vs").textContent = rep(f, "position") ? (-f.vel_ned_mps[2]).toFixed(1) : "--";
     $("hud-hdg").textContent = String(Math.round(hdg(f.yaw_rad))).padStart(3, "0");
     renderProps(f);
     $("scrub-time").textContent = fmtTime(f.time_us);
-    // ağaç ve şerit
-    $("tree-vehicle-mode").textContent = MODE_LABEL[f.mode] || "";
-    for (const b of document.querySelectorAll("#mode-buttons .rbtn")) b.classList.toggle("active", b.dataset.mode === f.mode);
+    for (const b of document.querySelectorAll("#mode-buttons .rbtn")) b.classList.toggle("active", rep(f, "mode") && b.dataset.mode === f.mode);
     $("btn-arm").classList.toggle("active", f.armed);
-    $("st-gnss").className = "dot " + (f.gnss_sats >= 8 ? "ok" : "warn");
-    // durum çubuğu (her zaman en güncel kare)
+    $("st-gnss").className = "dot" + (rep(f, "gnss") ? (f.gnss_sats >= 8 ? " ok" : " warn") : "");
+    // status bar: always the latest frame
     const lf = history[history.length - 1];
     $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + lf.source;
     $("sb-link-dot").className = "dot " + (lf.link === "Connected" ? "ok" : lf.link === "Waiting" ? "warn" : "bad");
-    $("sb-mode").textContent = MODE_LABEL[lf.mode] || lf.mode;
+    $("sb-mode").textContent = rep(lf, "mode") ? MODE_LABEL[lf.mode] || lf.mode : "-";
     const arm = $("sb-arm");
-    arm.textContent = lf.armed ? "ARM" : "DISARM";
+    arm.textContent = lf.armed ? "ARMED" : "DISARMED";
     arm.className = lf.armed ? "armed" : "disarmed";
-    $("sb-phase").textContent = PHASE_LABEL[lf.phase] || lf.phase;
-    $("sb-batt").textContent = "%" + lf.battery_pct.toFixed(0) + " · " + lf.battery_v.toFixed(1) + " V";
-    $("sb-rc").textContent = lf.rc_ok ? "var" : "YOK";
-    $("sb-rc").style.color = lf.rc_ok ? "" : "var(--bad)";
+    $("sb-batt").textContent = rep(lf, "battery") ? lf.battery_pct.toFixed(0) + " % · " + lf.battery_v.toFixed(1) + " V" : "-";
     $("sb-runtime").textContent = "t = " + fmtTime(lf.time_us);
   }
 
   let pending = false;
   function onFrame(f) {
-    // Kaynak değişince zaman geri gidebilir: geçmişi sıfırla.
+    // Time can go back when the source changes: reset the history.
     if (lastFrame && (f.time_us < lastFrame.time_us || f.source !== lastFrame.source)) {
       history.length = 0; view.clearTrail(); setLive(true);
     }
@@ -249,23 +254,32 @@
     history.push(f);
     if (history.length > HISTORY_MAX) { history.shift(); if (cursor > 0) cursor--; }
     rateCount++;
+    vehicle.update(f);
+    mission.update(f);
     const scrub = $("scrub");
     scrub.max = String(history.length - 1);
     if (live) scrub.value = scrub.max;
     if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; redraw(); charts.draw(history, live ? null : history[cursor].time_us); }); }
   }
-  setInterval(() => { rateHz = rateCount; rateCount = 0; $("sb-rate").textContent = rateHz + " Hz"; }, 1000);
+  setInterval(() => { $("sb-rate").textContent = rateCount + " Hz"; rateCount = 0; }, 1000);
 
-  // ---------- şerit ----------
-  for (const t of document.querySelectorAll(".tab")) {
-    t.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x === t));
-      document.querySelectorAll(".ribbon-page").forEach((p) => p.classList.toggle("active", p.dataset.page === t.dataset.tab));
-    });
+  // ---------- tabs ----------
+  function selectTab(name) {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
+    document.querySelectorAll(".ribbon-page").forEach((p) => p.classList.toggle("active", p.dataset.page === name));
+    // SETTINGS changes the 3D scene, so it keeps the FLIGHT workspace.
+    const v = name === "settings" ? "flight" : name;
+    $("app").dataset.view = v;
+    document.querySelectorAll("main.view").forEach((m) => { m.hidden = m.dataset.view !== v; });
+    if (v === "mission") mission.shown();
+    if (v === "vehicle") vehicle.shown();
   }
+  for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => selectTab(t.dataset.tab));
+
+  // ---------- ribbon ----------
   async function send(cmd) {
     const err = await window.OxiBridge.command(cmd);
-    if (err && window.OxiBridge.kind === "tauri") console.warn(err); // olay günlüğüne arka uç yazar
+    if (err && window.OxiBridge.kind === "tauri") console.warn(err); // the back end logs refusals
   }
   $("btn-arm").addEventListener("click", () => send({ kind: "arm" }));
   $("btn-disarm").addEventListener("click", () => send({ kind: "disarm" }));
@@ -281,7 +295,6 @@
     const kind = $("source-select").value;
     const err = await window.OxiBridge.selectSource(kind, $("source-addr").value.trim());
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
-    else $("source-badge").textContent = kind === "serial" ? "MAVLINK USB" : "MAVLINK UDP";
   });
   $("source-select").addEventListener("change", (e) => {
     const v = e.target.value;
@@ -293,7 +306,6 @@
 
   $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });
   $("btn-clear-trail").addEventListener("click", () => view.clearTrail());
-  $("btn-fit").addEventListener("click", () => view.fit());
   $("view-home").addEventListener("click", () => view.home());
   for (const b of document.querySelectorAll("#navbar button")) {
     b.addEventListener("click", () => {
@@ -313,7 +325,7 @@
     view.setAccent(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
   });
 
-  // ---------- tarayıcı ağacı ----------
+  // ---------- browser tree ----------
   for (const n of document.querySelectorAll(".tree .node")) {
     n.addEventListener("click", () => {
       if (!n.classList.contains("leaf") && n.parentElement.querySelector("ul")) {
@@ -327,18 +339,17 @@
         renderProps(shown());
       }
     });
-    if (n.dataset.sel && n.dataset.sel.startsWith("mode:")) {
-      n.addEventListener("dblclick", () => send({ kind: "mode", mode: n.dataset.sel.slice(5) }));
-    }
   }
   document.querySelector('.tree .node[data-sel="vehicle"]').classList.add("sel");
 
-  // ---------- başlat ----------
-  if (window.OxiBridge.kind === "browser") {
-    $("source-badge").textContent = "BROWSER (no connection)";
-  }
+  // ---------- start ----------
+  if (window.OxiBridge.kind === "browser") $("source-badge").hidden = false;
   renderProps(null);
+  // Deep link for previews and screenshots: #mission, #vehicle, #mission/example.
+  const hash = location.hash.slice(1).split("/");
+  if (["flight", "mission", "vehicle", "settings"].includes(hash[0])) selectTab(hash[0]);
+  if (hash[1] === "example") mission.example();
   window.OxiBridge.init(onFrame, addEvents).catch((e) => {
-    addEvents([{ time_us: 0, kind: "Rejected", text: "Köprü başlatılamadı: " + e }]);
+    addEvents([{ time_us: 0, kind: "Rejected", text: "Bridge failed to start: " + e }]);
   });
 })();

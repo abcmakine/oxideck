@@ -123,9 +123,9 @@ window.OxiViewport = (function () {
     axes.add(axisLine(new T.Vector3(0, 0, -3), 0xd05050));
     axes.add(axisLine(new T.Vector3(3, 0, 0), 0x50b050));
     axes.add(axisLine(new T.Vector3(0, 3, 0), 0x5090e0));
-    const lk = textSprite("K", "#e07070", 0.6); lk.position.set(0, 0, -3.4);
-    const ld = textSprite("D", "#70c070", 0.6); ld.position.set(3.4, 0, 0);
-    const ly = textSprite("Y", "#70a0f0", 0.6); ly.position.set(0, 3.4, 0);
+    const lk = textSprite("N", "#e07070", 0.6); lk.position.set(0, 0, -3.4);
+    const ld = textSprite("E", "#70c070", 0.6); ld.position.set(3.4, 0, 0);
+    const ly = textSprite("U", "#70a0f0", 0.6); ly.position.set(0, 3.4, 0);
     axes.add(lk, ld, ly);
     axes.renderOrder = 2;
     scene.add(axes);
@@ -221,12 +221,12 @@ window.OxiViewport = (function () {
     // BoxGeometry yüz sırası: +X, -X, +Y, -Y, +Z, -Z.
     // Dünya: +X doğu = SAĞ, +Y = ÜST, -Z kuzey = ÖN (araç burnu kuzeye bakarken önü görürsün)
     const faces = [
-      { label: "SAĞ", theta: Math.PI / 2, phi: Math.PI / 2 },
-      { label: "SOL", theta: -Math.PI / 2, phi: Math.PI / 2 },
-      { label: "ÜST", theta: 0, phi: 0.0001 },
-      { label: "ALT", theta: 0, phi: Math.PI - 0.0001 },
-      { label: "ARKA", theta: 0, phi: Math.PI / 2 },
-      { label: "ÖN", theta: Math.PI, phi: Math.PI / 2 },
+      { label: "RIGHT", theta: Math.PI / 2, phi: Math.PI / 2 },
+      { label: "LEFT", theta: -Math.PI / 2, phi: Math.PI / 2 },
+      { label: "TOP", theta: 0, phi: 0.0001 },
+      { label: "BOTTOM", theta: 0, phi: Math.PI - 0.0001 },
+      { label: "BACK", theta: 0, phi: Math.PI / 2 },
+      { label: "FRONT", theta: Math.PI, phi: Math.PI / 2 },
     ];
     const faceMats = faces.map((f) => new T.MeshBasicMaterial({ map: faceTexture(f.label, false) }));
     const cube = new T.Mesh(new T.BoxGeometry(1.6, 1.6, 1.6), faceMats);
@@ -235,7 +235,7 @@ window.OxiViewport = (function () {
     // küpün altında pusula halkası
     const compass = new T.Mesh(new T.RingGeometry(1.25, 1.4, 48), new T.MeshBasicMaterial({ color: 0x5a5e66, side: T.DoubleSide }));
     compass.rotation.x = -Math.PI / 2; compass.position.y = -0.85; cubeScene.add(compass);
-    const nLbl = textSprite("K", "#e07070", 0.5); nLbl.position.set(0, -0.85, -1.6); cubeScene.add(nLbl);
+    const nLbl = textSprite("N", "#e07070", 0.5); nLbl.position.set(0, -0.85, -1.6); cubeScene.add(nLbl);
 
     const ray = new T.Raycaster();
     let hoverFace = -1;

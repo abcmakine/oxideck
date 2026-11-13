@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: Apache-2.0
+// VEHICLE tab: board and firmware, arming checks, failsafe chain, estimator,
+// core events, compliance.
+//
+// Only three things here are live: the STATUSTEXT lines Oxipilot firmware
+// rotates at 1 Hz (boot, reset cause, firmware CRC, parameter storage, baro,
+// loop timing), the vehicle's parameters, and OxiDeck's own state (link, GCS
+// log). Everything else is a design for data the controller does not send
+// over MAVLink yet, and says so.
+"use strict";
+
+window.OxiVehicle = (function () {
+  // STATUSTEXT kinds, by the start of the text (Oxipilot firmware, F15b..h).
+  const KINDS = [
+    ["boot", /^(Oxipilot |no board image|board image |imu )/],
+    ["firmware", /^(firmware |FIRMWARE )/],
+    ["params", /^params: /],
+    ["baro", /^baro/],
+    ["loop", /^loop us /],
+    ["est", /^est us /],
+    ["step", /^step max us /],
+  ];
+
+  function esc(t) {
+    return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  }
+  const NA = (why) => '<b class="na">' + esc(why || "not reported") + "</b>";
+  // An empty value is shown as "not reported", never as a blank or a zero.
+  const row = (k, v, cls) => '<div class="prow"><span>' + k + "</span>" +
+    (v === "" ? "<b></b>" : v.startsWith("<b") ? v : "<b" + (cls ? ' class="' + cls + '"' : "") + ">" + esc(v) + "</b>") + "</div>";
+  const head = (t) => '<div class="pgroup-head">' + t + "</div>";
+  const src = (t) => '<div class="src">' + t + "</div>";
+
+  function create() {
+    const $ = (id) => document.getElementById(id);
+    const lines = {};          // kind -> latest text
+    let params = {};           // name -> value
+    let frame = null;
+    let key = "";
+
+    function kindOf(t) {
+      for (const [k, re] of KINDS) if (re.test(t)) return k;
+      return "other";
+    }
+
+    function resetCause() {
+      const m = /reset: ([A-Za-z-]+)/.exec(lines.boot || "");
+      return m ? m[1] : null;
+    }
+
+    function board() {
+      const f = frame;
+      const linked = f && f.source !== "none" && f.link === "Connected";
+      let h = head("BOOT (F15b)");
+      h += row("Status", lines.boot ? lines.boot.replace(/, reset: .*/, "") : "", "").replace("<b></b>", NA(linked ? "waiting for the line" : "no link"));
+      const rc = resetCause();
+      h += rc ? row("Reset cause (F15d)", rc, /WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : row("Reset cause (F15d)", NA());
+      if (rc && /WATCHDOG|BROWNOUT/.test(rc)) h += src("Arming is refused (UnexpectedReset) until a deliberate restart.");
+      h += row("Heartbeat state", f && linked ? (f.vehicle_critical ? "CRITICAL" : "standby") : "", f && f.vehicle_critical ? "bad" : "").replace("<b></b>", NA());
+      h += head("FIRMWARE (F15h)");
+      const fw = lines.firmware;
+      h += fw ? row("Integrity stamp", fw.replace(/^firmware /i, ""), /MISMATCH/.test(fw) ? "bad" : /not stamped/.test(fw) ? "warn" : "good") : row("Integrity stamp", NA());
+      h += row("Version", NA("awaiting AUTOPILOT_VERSION"));
+      h += head("BOARD (F15a image)");
+      h += row("Board / MCU / UID", NA("awaiting a board-info message"));
+      h += src("The board image (pins, buses, sensors, motor timers) is on the board; it is not sent over MAVLink.");
+      h += row("Baro (F15f)", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", NA());
+      h += row("Parameter storage (F15g)", lines.params ? lines.params.replace(/^params: /, "") : "", lines.params && /FAILED|corrupt/.test(lines.params) ? "bad" : "").replace("<b></b>", NA());
+      h += head("CONTROL LOOP (1 kHz)");
+      const lp = /last (\d+) max (\d+) overruns (\d+)(?: imu err (\d+))?/.exec(lines.loop || "");
+      if (lp) {
+        h += row("Step last / worst", lp[1] + " / " + lp[2] + " µs", Number(lp[2]) > 1000 ? "bad" : Number(lp[2]) > 800 ? "warn" : "");
+        h += row("Overruns", lp[3], lp[3] !== "0" ? "bad" : "good");
+        if (lp[4] != null) h += row("IMU errors", lp[4], lp[4] !== "0" ? "warn" : "");
+        h += '<div class="bar"><i style="width:' + Math.min(100, Number(lp[2]) / 10) + "%;background:" +
+          (Number(lp[2]) > 800 ? "var(--warn)" : "var(--ok)") + '"></i></div>' + src("worst step against the 1000 µs period");
+      } else h += row("Step timing", NA());
+      if (lines.est) h += row("Estimator", lines.est.replace(/^est us /, ""));
+      if (lines.step) h += row("Worst step", lines.step.replace(/^step max us /, ""));
+      h += src("Source: STATUSTEXT lines the firmware rotates at 1 Hz. Watchdog: IWDG 50 ms, fed after each step (F15d).");
+      return h;
+    }
+
+    function armChecks() {
+      const f = frame;
+      const linked = f && f.source !== "none" && f.link === "Connected";
+      const rc = resetCause();
+      const item = (name, state, cls, note) => row(name, state, cls) + (note ? src(note) : "");
+      let h = head("OXIDECK");
+      h += item("Link to the vehicle", linked ? "up" : "down", linked ? "good" : "bad");
+      h += item("GCS log recording", f && f.logging ? "recording" : "not recording", f && f.logging ? "good" : "bad",
+        f && f.logging ? "" : "OxiDeck refuses to send Arm without its log.");
+      h += head("CONTROLLER (core order)");
+      h += item("1 · No unexpected reset", rc ? (/WATCHDOG|BROWNOUT/.test(rc) ? "blocking" : "clear") : "", rc ? (/WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : "",
+        rc ? "Read from the boot STATUSTEXT (reset cause)." : "").replace("<b></b>", NA());
+      h += item("2 · Estimator ready (attitude)", NA());
+      h += item("3 · Compliance (Remote ID, fence)", NA(), "", "Firmware requires Remote ID; without a transmitter the board cannot arm (bench profile planned).");
+      h += item("4 · RC present", NA(), "", "No RC input on the board yet (ELRS/CRSF planned).");
+      h += item("5 · Throttle low", NA());
+      h += '<div class="pnote">The core reports the first failing check as ArmRejected{reason}; over MAVLink OxiDeck only gets COMMAND_ACK DENIED. Awaiting controller support: a reason (e.g. STATUSTEXT per rejection) and a pre-arm status message.</div>';
+      return h;
+    }
+
+    function pv(name, unit) {
+      const v = params[name];
+      return v == null ? '<span class="pv na">' + name + " ?</span>" : '<span class="pv">' + name + " " + (+v.toFixed(2)) + " " + unit + "</span>";
+    }
+    function failsafe() {
+      const n = (title, body, extra) => '<div class="fs-node' + (extra || "") + '"><b>' + title + "</b><small>" + body + "</small></div>";
+      const a = (t) => '<div class="fs-arrow">' + t + "</div>";
+      let h = head("RC LOSS (F7, F10)") + '<div class="chain">';
+      h += n("RC lost", "no RC frames for " + pv("RC_TIMEOUT_T", "s"), " fs-trig");
+      h += a("immediately");
+      h += n("Hold", "holds position for " + pv("FS_HOLD_T", "s") + "; RC back in time → the previous mode returns");
+      h += a("hold time over, home and position known");
+      h += n("Return", "climbs at " + pv("RTL_CLIMB_VEL", "m/s") + " to " + pv("RTL_RETURN_ALT", "m") + ", flies home, loiters " + pv("RTL_LOITER_T", "s"));
+      h += a("no home or no position");
+      h += n("Land", "lands in place at " + pv("FS_DESCENT_VEL", "m/s"));
+      h += a("no height or attitude estimate");
+      h += n("Descend", "open-loop descent without position or height");
+      h += a("on the ground");
+      h += n("Disarm", "operator modes after " + pv("DISARM_IDLE_T", "s") + " idle; failsafe after 1 s");
+      h += "</div>" + head("OTHER TRIGGERS") + '<div class="fs-rows">';
+      h += row("Position lost (PositionHold)", "AltHold");
+      h += row("Height lost (AltHold)", "Stabilize");
+      h += row("Attitude lost", "Descend at once");
+      h += row("Position lost (Return, Mission)", "Land in place");
+      h += row("Geofence breach (F13)", "Return, else Land");
+      h += row("GCS link, low battery", NA("none in the core yet"));
+      h += "</div>";
+      const have = Object.keys(params).length > 0;
+      h += '<div class="pnote">' + (have ? "Values are the vehicle's parameters." : "Parameter values appear after FLIGHT → Parameters → Refresh.") +
+        " The active failsafe stage is not sent over MAVLink: awaiting controller support.</div>";
+      return h;
+    }
+
+    function estimator() {
+      const f = frame;
+      let h = head("INEKF FLAGS (core-types StateFlags)");
+      for (const k of ["Initialised", "Attitude", "Heading", "Vertical", "Horizontal velocity", "Horizontal position"]) h += row(k, NA());
+      h += head("SENSORS");
+      h += row("IMU", f && f.source !== "none" && /^Oxipilot /.test(lines.boot || "") ? "answered at boot" : "", "good").replace("<b></b>", NA());
+      h += row("Baro", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", NA());
+      h += row("GNSS", f && f.reported && f.reported.gnss ? f.gnss_sats + " satellites" : "", "").replace("<b></b>", NA("no GNSS driver on the board yet"));
+      h += row("Mag", NA());
+      h += '<div class="pnote">Awaiting controller support: StateFlags, innovation ratios and per-sensor health over MAVLink (e.g. ESTIMATOR_STATUS, SYS_STATUS sensor bits); oxi-mavlink has none of them yet.</div>';
+      return h;
+    }
+
+    function coreEvents() {
+      const cat = (cls, title, list) => '<div class="evcat ' + cls + '"><b>' + title + "</b><div>" + list.join(" · ") + "</div></div>";
+      let h = head("CATEGORIES (core-types Event::severity)");
+      h += cat("crit", "CRITICAL", ["SensorTimeout", "GeofenceBreach", "EstimatorDiverged", "LoopOverrun", "TimeRegression", "RcLost", "RemoteIdFailed"]);
+      h += cat("warn", "WARNING", ["ArmRejected", "CommandRejected", "SensorRejected", "ParamRejected", "ActuatorSaturated", "HeadingReset", "MissionRejected"]);
+      h += cat("info", "INFO", ["ModeChanged", "RcRestored", "GeofenceRestored", "MissionAccepted", "MissionItemStarted", "MissionFinished"]);
+      h += '<div class="pnote">Today only the mission events reach the GCS (as MISSION_ACK / MISSION_CURRENT). Proposed: each core event as a STATUSTEXT with its severity, so the event log can colour and filter by these categories.</div>';
+      return h;
+    }
+
+    function compliance() {
+      let h = head("GEOFENCE (controller: F13, SITL)");
+      h += row("Shape", "cylinder around home");
+      h += row("Defaults", "300 m · 120 m · 5 m margin");
+      h += row("Breach action", "Return, else Land");
+      h += row("Vehicle values", NA("awaiting FENCE_* over MAVLink"));
+      h += head("REMOTE ID (controller: F13 gate)");
+      h += row("Arming needs", "Broadcasting");
+      h += row("Transmitter state", NA("no transmitter on the board"));
+      h += head("İHATTYS");
+      h += row("Status", NA("planned: adapter in core-compliance, plan Phase 3"));
+      h += '<div class="pnote">Placeholder. Editing a fence or showing Remote ID needs MAVLink FENCE_* / OPEN_DRONE_ID_* in the controller first.</div>';
+      return h;
+    }
+
+    function render() {
+      const k = JSON.stringify([lines, params, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported]]);
+      if (k === key) return;
+      key = k;
+      const put = (id, html) => { $(id).innerHTML = html.split("<b></b>").join(NA()); };
+      put("vh-board", board());
+      put("vh-arm", armChecks());
+      put("vh-failsafe", failsafe());
+      put("vh-est", estimator());
+      put("vh-events", coreEvents());
+      put("vh-compliance", compliance());
+    }
+
+    render();
+    return {
+      update(f) {
+        if (frame && f.source !== frame.source) for (const k of Object.keys(lines)) delete lines[k];
+        frame = f;
+        if (f.status_text) lines[kindOf(f.status_text)] = f.status_text;
+        if (document.getElementById("vehicle-view").hidden) return;
+        render();
+      },
+      params(list) {
+        params = {};
+        for (const p of list) params[p.name] = Number(p.value);
+        render();
+      },
+      shown() { key = ""; render(); },
+    };
+  }
+
+  return { create };
+})();

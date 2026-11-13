@@ -21,8 +21,8 @@ window.OxiCharts = (function () {
     resize();
 
     const lanes = [
-      { title: "İrtifa (m)", series: [{ key: (f) => -f.pos_ned_m[2], color: "--c-alt" }], min: 0, max: 6 },
-      { title: "Dikey hız (m/s)", series: [{ key: (f) => -f.vel_ned_mps[2], color: "--c-vs" }], min: -1.5, max: 1.5, zero: true },
+      { title: "Height (m)", series: [{ key: (f) => -f.pos_ned_m[2], color: "--c-alt" }], min: 0, max: 6 },
+      { title: "Climb (m/s)", series: [{ key: (f) => -f.vel_ned_mps[2], color: "--c-vs" }], min: -1.5, max: 1.5, zero: true },
       { title: "Roll / pitch (°)", series: [
         { key: (f) => f.roll_rad * 57.2958, color: "--c-roll" },
         { key: (f) => f.pitch_rad * 57.2958, color: "--c-pitch" }], min: -10, max: 10, zero: true },

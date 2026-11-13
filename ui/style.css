@@ -228,3 +228,78 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .rbtn.link-ok span { color: var(--ok, #50be6e); }
 .rbtn.link-wait { background: rgba(230, 170, 60, .16); border-color: var(--warn, #e6aa3c); }
 .rbtn.link-wait span { color: var(--warn, #e6aa3c); }
+
+/* ---------- views per tab ---------- */
+/* FLIGHT keeps the timeline; MISSION and VEHICLE use its rows too. */
+#app:not([data-view="flight"]) { grid-template-rows: 30px 78px minmax(0, 1fr) 0 22px; }
+#app:not([data-view="flight"]) #timeline { display: none; }
+.view[hidden] { display: none !important; }
+.rgroup.planned .rlabel { display: flex; gap: 6px; align-items: center; justify-content: center; }
+
+/* Source chips: where a value comes from */
+.chip { font-size: 9px; letter-spacing: .06em; padding: 0 5px; border-radius: 2px; border: 1px solid var(--line);
+  color: var(--text-dim); margin-left: auto; white-space: nowrap; }
+.rlabel .chip { margin-left: 0; }
+.chip.live { color: var(--ok); border-color: rgba(76, 175, 80, .5); }
+.chip.part { color: var(--warn); border-color: rgba(224, 176, 48, .5); }
+.chip.plan { color: var(--text-faint); border-style: dashed; }
+
+/* ---------- MISSION ---------- */
+#mission-view { display: grid; grid-template-columns: 240px minmax(0, 1fr) 290px; min-height: 0; }
+.side-l { border-right: 1px solid var(--line); }
+.side-r { border-left: 1px solid var(--line); overflow: auto; }
+.mlist { list-style: none; margin: 0; padding: 4px 0; overflow: auto; counter-reset: mi; }
+.mlist li { display: grid; grid-template-columns: 22px 1fr auto; gap: 6px; align-items: center; height: 24px;
+  padding: 0 8px; cursor: pointer; counter-increment: mi; }
+.mlist li::before { content: counter(mi); color: var(--text-faint); font-family: var(--mono); text-align: right; }
+.mlist li:hover { background: var(--bg-3); }
+.mlist li.sel { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); }
+.mlist li small { color: var(--text-dim); font-family: var(--mono); }
+.mlist li.bad span { color: var(--bad); }
+.mcenter { display: grid; grid-template-rows: minmax(0, 1fr) 170px; min-width: 0; min-height: 0; }
+.mplan { position: relative; background: var(--bg-0); min-height: 0; }
+.mplan canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.mplan.adding canvas { cursor: crosshair; }
+.overlay { position: absolute; font-size: 10px; color: var(--text-dim); background: rgba(27, 28, 31, .7);
+  border: 1px solid var(--line-soft); padding: 2px 7px; border-radius: 3px; pointer-events: none; }
+.overlay.tl { left: 10px; top: 10px; letter-spacing: .06em; }
+.overlay.tr { right: 10px; top: 10px; font-family: var(--mono); }
+.overlay.bl { left: 10px; bottom: 10px; }
+.overlay:empty { display: none; }
+.mprofile { background: var(--bg-1); border-top: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.mprofile canvas { flex: 1; width: 100%; min-height: 0; display: block; }
+.prow input.mval, .prow select.mval { width: 96px; background: var(--bg-2); border: 1px solid var(--line);
+  border-radius: 3px; padding: 1px 4px; text-align: right; }
+.prow input.mval:focus, .prow select.mval:focus { outline: none; border-color: var(--accent); }
+.check { display: grid; grid-template-columns: 14px 1fr; gap: 4px; padding: 2px 10px 2px 14px; }
+.check i { width: 7px; height: 7px; border-radius: 50%; margin-top: 4px; background: var(--ok); }
+.check.warn i { background: var(--warn); } .check.bad i { background: var(--bad); }
+.check.bad { color: #f0a0a0; }
+.steps { padding: 2px 10px 4px 14px; }
+.step { display: grid; grid-template-columns: 14px 1fr; gap: 4px; color: var(--text-faint); padding: 1px 0; }
+.step i { width: 7px; height: 7px; border: 1px dashed var(--text-faint); border-radius: 50%; margin-top: 4px; }
+
+/* ---------- VEHICLE ---------- */
+#vehicle-view { overflow: auto; background: var(--bg-0); min-height: 0; }
+.cards { display: grid; grid-template-columns: repeat(3, minmax(280px, 1fr)); gap: 8px; padding: 8px; align-items: start; }
+.card { background: var(--bg-1); border: 1px solid var(--line); border-radius: 3px; min-width: 0; }
+.card.wide { grid-row: span 2; }
+.card-body { padding-bottom: 6px; }
+.card .pnote { padding: 6px 12px; }
+.prow b.na { color: var(--text-faint); font-family: var(--font); font-style: italic; }
+.src { font-size: 10px; color: var(--text-faint); padding: 0 10px 2px 16px; }
+.chain { display: flex; flex-direction: column; gap: 0; padding: 6px 12px; }
+.fs-node { border: 1px solid var(--line); border-radius: 3px; padding: 5px 8px; background: var(--bg-2); }
+.fs-node b { display: block; font-weight: 600; }
+.fs-node small { color: var(--text-dim); }
+.fs-node .pv { font-family: var(--mono); color: var(--accent); }
+.fs-node .pv.na { color: var(--text-faint); }
+.fs-arrow { color: var(--text-faint); font-size: 10px; padding: 2px 0 2px 14px; }
+.fs-arrow::before { content: "↓ "; color: var(--text-dim); }
+.fs-trig { border-left: 3px solid var(--bad); }
+.fs-rows { padding: 2px 12px 6px; }
+.fs-rows .prow { padding-left: 4px; padding-right: 0; }
+.evcat { padding: 2px 10px 4px 16px; }
+.evcat b { font-size: 10px; letter-spacing: .08em; font-weight: 400; }
+.evcat.info b { color: var(--c-alt); } .evcat.warn b { color: var(--warn); } .evcat.crit b { color: var(--bad); }
+.evcat div { color: var(--text-dim); font-family: var(--mono); font-size: 11px; line-height: 1.5; }
