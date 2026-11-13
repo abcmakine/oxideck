@@ -112,7 +112,10 @@ fn rotating_status_lines_are_logged_once_per_kind() {
     // Firmware rotation: the same kinds come back with new numbers.
     for round in 0..3 {
         let mut bytes = line(info, "Oxipilot ready, motors off, reset: power-on");
-        bytes.extend(line(info, &format!("loop us last {} max 869 overruns 0", 600 + round)));
+        bytes.extend(line(
+            info,
+            &format!("loop us last {} max 869 overruns 0", 600 + round),
+        ));
         bytes.extend(line(info, "params: loaded from flash"));
         s.apply_datagram(round, &bytes);
     }
@@ -123,10 +126,21 @@ fn rotating_status_lines_are_logged_once_per_kind() {
             .count()
     };
     assert_eq!(logged(&mut s), 3);
-    let end = s.frame().status_text.iter().position(|&b| b == 0).unwrap_or(50);
+    let end = s
+        .frame()
+        .status_text
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(50);
     assert_eq!(&s.frame().status_text[..end], b"params: loaded from flash");
     // A new kind, or the same words as an error, is logged.
-    s.apply_datagram(5, &line(MavSeverity::MAV_SEVERITY_CRITICAL, "params: loaded from flash"));
+    s.apply_datagram(
+        5,
+        &line(
+            MavSeverity::MAV_SEVERITY_CRITICAL,
+            "params: loaded from flash",
+        ),
+    );
     s.apply_datagram(6, &line(info, "firmware crc ok"));
     assert_eq!(logged(&mut s), 2);
 }

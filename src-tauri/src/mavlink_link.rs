@@ -183,7 +183,11 @@ impl MavlinkState {
                     && m != self.frame.mode
                 {
                     self.frame.mode = m;
-                    self.push(now_us, EventKind::ModeChange, format!("Mode: {}", m.label()));
+                    self.push(
+                        now_us,
+                        EventKind::ModeChange,
+                        format!("Mode: {}", m.label()),
+                    );
                 }
             }
             MavMessage::ATTITUDE(a) => {
