@@ -59,7 +59,7 @@ izinli_mi() {
 agac() {
     local kenar="$1" hedef
     for hedef in "${HEDEFLER[@]}"; do
-        cargo tree --manifest-path "$MANIFEST" -e "$kenar" --target "$hedef" \
+        cargo tree --color never --manifest-path "$MANIFEST" -e "$kenar" --target "$hedef" \
             --prefix none --format '{p}|{l}'
     done | grep -vE '\((/|[A-Za-z]:)' |
         sed -E 's/ \(\*\)$//; s/ \(proc-macro\)//; s/ v[0-9][^|]*\|/|/' | sort -u
@@ -82,7 +82,7 @@ done <<<"$calisma"
 
 while IFS='|' read -r ad lisans; do
     [[ -z "$ad" ]] && continue
-    grep -qx "$ad|$lisans" <<<"$calisma" && continue
+    grep -qxF "$ad|$lisans" <<<"$calisma" && continue
     if [[ -z "$lisans" ]]; then
         echo "HATA: lisansı belirtilmemiş (derleme anı): $ad"
         hata=1
