@@ -147,6 +147,10 @@ pub struct TelemetryFrame {
     pub vehicle_critical: bool,
     /// The GCS log is recording (arming needs it).
     pub logging: bool,
+    /// Parameters received from the vehicle so far.
+    pub params_received: u16,
+    /// Parameters the vehicle has (0: not known yet).
+    pub params_total: u16,
     /// Last STATUSTEXT from the vehicle (empty if none).
     #[serde(serialize_with = "text50")]
     pub status_text: [u8; 50],
@@ -178,6 +182,8 @@ impl TelemetryFrame {
             gnss_sats: 0,
             vehicle_critical: false,
             logging: false,
+            params_received: 0,
+            params_total: 0,
             status_text: [0; 50],
             reported: Reported::default(),
         }

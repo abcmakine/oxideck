@@ -316,4 +316,8 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 /* PORTS card */
 .ports .prow select { background: #2a2c30; color: inherit; border: 1px solid #44474d; border-radius: 4px; padding: 2px 6px; }
 .porthead { margin-top: 8px; display: flex; gap: 10px; align-items: center; font-size: 12px; }
-.porthead button[disabled] { opacity: 0.5; }
+.porthead .btn { background: var(--bg-1); color: var(--text); border: 1px solid var(--line);
+  border-radius: 3px; height: 22px; padding: 0 10px; cursor: pointer; font-size: 11px; }
+.porthead .btn:hover:not([disabled]) { border-color: var(--accent); }
+.porthead .btn.primary:not([disabled]) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.porthead .btn[disabled] { opacity: 0.45; cursor: default; }

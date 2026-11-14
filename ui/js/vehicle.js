@@ -185,8 +185,11 @@ window.OxiVehicle = (function () {
     function ports() {
       const n = [1, 2, 3, 4, 5, 6].filter((i) => params["SER" + i + "_ALLOW"] > 0);
       if (n.length === 0) {
-        return row("Ports", NA("no SERn_ALLOW from the vehicle yet")) +
-          '<div class="porthead"><button id="ports-load">Load parameters</button> <span>' + esc(portMsg) + "</span></div>";
+        const loading = frame && frame.params_total > 0 && frame.params_received < frame.params_total;
+        // Parameters are read on connect (as in Mission Planner / QGC).
+        return row("Ports", NA(loading ? "loading parameters " + frame.params_received + "/" + frame.params_total
+          : frame && frame.params_total > 0 ? "this vehicle reports no SERn_ALLOW"
+          : "waiting for the vehicle's parameters"));
       }
       let h = '<div class="ports">';
       for (const i of n) {
@@ -204,7 +207,7 @@ window.OxiVehicle = (function () {
       }
       h += "</div>";
       const dirty = Object.keys(pending).length > 0;
-      h += '<div class="porthead"><button id="ports-save"' + (dirty ? "" : " disabled") +
+      h += '<div class="porthead"><button class="btn primary" id="ports-save"' + (dirty ? "" : " disabled") +
         ">Save and reboot</button> <span>" + esc(portMsg) + "</span></div>";
       h += '<div class="pnote">Only the functions this port can carry are listed (pins on the board, inverter, MCU). Choices apply after the vehicle restarts; the vehicle is refused if it is armed. The vehicle reports the result as STATUSTEXT "ports ..." on the BOARD AND FIRMWARE card.</div>';
       return h;
@@ -234,9 +237,6 @@ window.OxiVehicle = (function () {
     });
     document.addEventListener("click", (e) => {
       if (e.target && e.target.id === "ports-save") savePorts();
-      if (e.target && e.target.id === "ports-load") {
-        window.OxiBridge.requestParams().then((err) => { portMsg = err || "requested"; render(); });
-      }
     });
 
     // CRSF/ExpressLRS default order (AETR) and the arm switch on AUX1, as
@@ -272,7 +272,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.params_received, frame.params_total]]);
       if (k === key) return;
       key = k;
       const put = (id, html) => { $(id).innerHTML = html.split("<b></b>").join(NA()); };
@@ -298,7 +298,6 @@ window.OxiVehicle = (function () {
       params(list) {
         params = {};
         for (const p of list) params[p.name] = Number(p.value);
-        if (portMsg === "requested") portMsg = "";
         render();
       },
       shown() { key = ""; render(); },

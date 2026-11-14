@@ -97,8 +97,10 @@ fn udp_session_records_received_and_sent_messages() {
     let logs = recorder::list_logs(&dir);
     assert_eq!(logs.len(), 1, "{logs:?}");
     let s = recorder::summarize(&dir.join(&logs[0].name)).unwrap();
-    // Vehicle heartbeat received + GCS heartbeat sent.
-    assert_eq!(s, vec![("HEARTBEAT".to_string(), 2)]);
+    // Vehicle heartbeat received + GCS heartbeat sent, and the parameter
+    // list asked for as soon as the vehicle was seen.
+    assert!(s.contains(&("HEARTBEAT".to_string(), 2)), "{s:?}");
+    assert!(s.contains(&("PARAM_REQUEST_LIST".to_string(), 1)), "{s:?}");
     let events =
         std::fs::read_to_string(dir.join(logs[0].name.replace(".tlog", ".events.txt"))).unwrap();
     assert!(events.contains("Link"), "{events}");
