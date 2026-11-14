@@ -62,8 +62,8 @@
     b.classList.toggle("link-wait", state === "Waiting" || state === "Disconnected" && f.source !== "none");
     b.querySelector("span").textContent =
       state === "Connected" ? "Connected" : state === "none" ? "Connect" : "Waiting";
-    b.title = state === "Connected" ? "Vehicle data is flowing; click to reconnect"
-      : state === "none" ? "Connect to the selected source" : "Port open, no vehicle data yet";
+    b.title = state === "Connected" ? "Vehicle data is flowing; click to disconnect"
+      : state === "none" ? "Connect to the selected source" : "Port open, no vehicle data yet; click to disconnect";
   }
 
   // Alerts that need action. Link state is not repeated here (Connect
@@ -292,7 +292,9 @@
     b.addEventListener("click", () => send({ kind: "mode", mode: b.dataset.mode }));
   }
   $("btn-connect").addEventListener("click", async () => {
-    const kind = $("source-select").value;
+    // Connected or waiting: the button closes the link (releases the port).
+    const open = lastFrame && lastFrame.source !== "none";
+    const kind = open ? "none" : $("source-select").value;
     const err = await window.OxiBridge.selectSource(kind, $("source-addr").value.trim());
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
   });

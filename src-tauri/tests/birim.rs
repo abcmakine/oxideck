@@ -320,5 +320,16 @@ mod hub {
         assert_eq!(SourceKind::parse("demo"), None);
         assert_eq!(SourceKind::parse("mavlink"), Some(SourceKind::MavlinkUdp));
         assert_eq!(SourceKind::parse("seri"), None);
+        assert_eq!(SourceKind::parse("none"), Some(SourceKind::Idle));
+    }
+
+    #[test]
+    fn disconnecting_releases_the_link_and_refuses_commands() {
+        let mut h = Hub::new();
+        h.select(SourceKind::MavlinkUdp, Some("127.0.0.1:0"))
+            .unwrap();
+        h.select(SourceKind::Idle, None).unwrap();
+        assert_eq!(h.tick(0.033).0.source, "none");
+        assert!(h.command(Command::RequestParams).is_err());
     }
 }

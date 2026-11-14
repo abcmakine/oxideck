@@ -15,6 +15,8 @@ pub enum SourceKind {
     MavlinkUdp,
     /// MAVLink 2 over a serial / USB COM port.
     MavlinkSerial,
+    /// No source: the link is closed (the port or socket is released).
+    Idle,
 }
 
 impl SourceKind {
@@ -23,6 +25,7 @@ impl SourceKind {
         match s {
             "mavlink" => Some(SourceKind::MavlinkUdp),
             "serial" => Some(SourceKind::MavlinkSerial),
+            "none" => Some(SourceKind::Idle),
             _ => None,
         }
     }
@@ -101,6 +104,7 @@ impl Hub {
     /// Kaynağı değiştirir. Başarısız olursa eski kaynak kalır.
     pub fn select(&mut self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
         let new: Box<dyn TelemetrySource> = match kind {
+            SourceKind::Idle => Box::new(IdleSource),
             SourceKind::MavlinkUdp => {
                 let addr = addr.filter(|a| !a.is_empty()).unwrap_or(DEFAULT_LISTEN);
                 Box::new(
