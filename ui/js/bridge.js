@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Veri köprüsü: Tauri içinde arka uç olaylarını/komutlarını kullanır,
 // opened as a plain web page it has no data source (MAVLink needs the app).
 // Uygulamanın geri kalanı yalnızca bu arayüzü görür.

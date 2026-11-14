@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // 3B görünüm: zemin ızgarası, eksen göstergesi, görünüm küpü, X-quad modeli,
 // iz ve irtifa çizgisi. three.js (MIT, vendor/three) üzerine kendi yörünge
 // kontrolümüz (sol: döndür, sağ/orta: kaydır, tekerlek: yakınlaştır).

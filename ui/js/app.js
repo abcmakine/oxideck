@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // UI glue: writes frames from the bridge into the history buffer, updates
 // the 3D view, charts, properties panel, event log and status bar, binds the
 // ribbon buttons to commands and switches the tab views.

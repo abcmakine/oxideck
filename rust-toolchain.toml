@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Oxipilot ile aynı derleyici (oxi-mavlink git bağımlılığı aynı sürümle derlensin).
 [toolchain]
 channel = "1.94.0"

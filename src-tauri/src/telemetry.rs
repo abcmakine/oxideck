@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Kaynaktan bağımsız telemetri tipleri ve kaynak sözleşmesi.
 //!
 //! The front end only sees these types (as JSON). Every data source (MAVLink
@@ -6,8 +6,8 @@
 //! sources plug in without changing the UI.
 //!
 //! Birimler alan adının son ekindedir (`_rad`, `_m`, `_mps`, `_v`), çerçeve de
-//! (`_ned`). Çekirdeğin `core-types`'ı GPL olduğu için burada bilinçli olarak
-//! ayrı, küçük bir tip kümesi tutulur (Apache crate GPL'e bağımlı olamaz).
+//! (`_ned`). Otopilotla sözleşme kod değil MAVLink 2 olduğu için çekirdeğin
+//! `core-types`'ı yerine burada ayrı, küçük bir tip kümesi tutulur.
 
 use serde::{Deserialize, Serialize};
 

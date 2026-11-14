@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Ground-station log: every MAVLink message received or sent, plus the
 //! GCS event log, written while a MAVLink source is open.
 //!

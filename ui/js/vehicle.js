@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 // VEHICLE tab: board and firmware, arming checks, failsafe chain, estimator,
 // core events, compliance.
 //

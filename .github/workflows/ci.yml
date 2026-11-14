@@ -1,6 +1,6 @@
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: GPL-3.0-or-later
 #
-# OxiDeck CI: format, lint, unit tests. Runs on Windows (MSVC);
+# OxiDeck CI: licence gate, format, lint, unit tests. Runs on Windows (MSVC);
 # WebView2 is preinstalled; on MSVC derle.sh only calls cargo.
 name: ci
 
@@ -32,8 +32,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+      - name: Third-party licences
+        run: bash tools/lisans-kapisi.sh
       - name: Format
-        run: cd src-tauri && cargo fmt --check
+        run: cd src-tauri && cargo fmt --all --check
       - name: Lint
         run: bash derle.sh clippy --all-targets -- -D warnings
       - name: Unit tests
