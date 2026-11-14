@@ -185,11 +185,8 @@ window.OxiVehicle = (function () {
     function ports() {
       const n = [1, 2, 3, 4, 5, 6].filter((i) => params["SER" + i + "_ALLOW"] > 0);
       if (n.length === 0) {
-        const loading = frame && frame.params_total > 0 && frame.params_received < frame.params_total;
-        // Parameters are read on connect (as in Mission Planner / QGC).
-        return row("Ports", NA(loading ? "loading parameters " + frame.params_received + "/" + frame.params_total
-          : frame && frame.params_total > 0 ? "this vehicle reports no SERn_ALLOW"
-          : "waiting for the vehicle's parameters"));
+        // Parameters are read on connect; progress is in the status bar.
+        return row("Ports", NA("no SERn_ALLOW from the vehicle (yet)"));
       }
       let h = '<div class="ports">';
       for (const i of n) {
@@ -272,7 +269,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.params_received, frame.params_total]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       const put = (id, html) => { $(id).innerHTML = html.split("<b></b>").join(NA()); };

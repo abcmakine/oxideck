@@ -207,6 +207,8 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .sb-spacer { flex: 1; }
 #sb-arm.armed { color: var(--accent); }
 #sb-arm.disarmed { color: var(--text-dim); }
+#sb-params.ok { color: var(--ok); }
+#sb-params.warn { color: var(--warn); }
 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--bg-3); border: 2px solid var(--bg-1); border-radius: 5px; }

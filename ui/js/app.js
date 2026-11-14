@@ -241,6 +241,11 @@
     arm.className = lf.armed ? "armed" : "disarmed";
     $("sb-batt").textContent = rep(lf, "battery") ? lf.battery_pct.toFixed(0) + " % · " + lf.battery_v.toFixed(1) + " V" : "-";
     $("sb-runtime").textContent = "t = " + fmtTime(lf.time_us);
+    // Parameter download on connect: commands wait until it is complete.
+    const pt = lf.params_total, pr = lf.params_received;
+    const sp = $("sb-params");
+    sp.textContent = pt > 0 ? (pr < pt ? "loading " + pr + "/" + pt : pt + " loaded") : lf.source === "none" ? "-" : "waiting";
+    sp.className = pt > 0 && pr >= pt ? "ok" : lf.source === "none" ? "" : "warn";
   }
 
   let pending = false;
