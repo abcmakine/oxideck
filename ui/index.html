@@ -270,10 +270,10 @@
       <button data-sec="summary" class="active">Summary</button>
       <button data-sec="ports">Ports</button>
       <button data-sec="radio">Radio</button>
+      <button data-sec="motors">Motors</button>
       <button data-sec="params">Parameters</button>
       <div class="vnav-head">PLANNED</div>
       <button disabled title="SmartAudio settings: planned">VTX</button>
-      <button disabled title="Motor order and direction test: planned">Motors</button>
       <button disabled title="Calibration: planned">Sensors</button>
     </nav>
     <div class="vsec" data-sec="summary">
@@ -318,9 +318,21 @@
           <div class="panel-head">RECEIVER <span class="chip live">RC_PROTO</span></div>
           <div class="card-body" id="vh-rcproto"></div>
         </section>
+        <section class="card" id="card-modes">
+          <div class="panel-head">ARM AND MODES <span class="chip live">RC_ARM_CH / RC_MODE_CH</span></div>
+          <div class="card-body" id="vh-modes"></div>
+        </section>
         <section class="card" id="card-rc">
           <div class="panel-head">RC INPUT <span class="chip live">RC_CHANNELS</span></div>
           <div class="card-body" id="vh-rc"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="motors" hidden>
+      <div class="cards single">
+        <section class="card" id="card-motors">
+          <div class="panel-head">MOTORS <span class="chip live">OUTn_FUNC / MOT_REV / DO_MOTOR_TEST</span></div>
+          <div class="card-body" id="vh-motors"></div>
         </section>
       </div>
     </div>

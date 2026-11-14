@@ -268,6 +268,17 @@ pub enum Command {
     /// (`MAV_CMD_PREFLIGHT_STORAGE`, param1 1); Oxipilot firmware restarts
     /// to write them, so choices that apply at boot take effect.
     SaveParams,
+    /// Spin one output while disarmed (`MAV_CMD_DO_MOTOR_TEST`, Oxipilot
+    /// ADR-0015); `percent` 0 stops it. The UI repeats it while the button
+    /// is held, so a lost link stops the motor within `timeout_s`.
+    MotorTest {
+        /// Output, 1-based in board order.
+        output: u8,
+        /// Throttle, percent.
+        percent: f32,
+        /// How long this command lasts, s (the vehicle caps it at 3 s).
+        timeout_s: f32,
+    },
     /// Change a parameter; the vehicle answers with the value in effect.
     SetParam {
         /// Name.

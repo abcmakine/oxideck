@@ -216,6 +216,174 @@ window.OxiVehicle = (function () {
       return h;
     }
 
+    // ---------- motors (Oxipilot ADR-0015) ----------
+    // Positions of the quad-X frame, as OUTn_FUNC codes 1..4, with where
+    // they sit in the picture and the spin the controller expects
+    // (props in: front right and rear left counter-clockwise).
+    const POSITIONS = [
+      [1, "Front right", 190, 50, "ccw"], [2, "Rear left", 70, 170, "ccw"],
+      [3, "Front left", 70, 50, "cw"], [4, "Rear right", 190, 170, "cw"]];
+    // OUTn_FUNC = -1: Betaflight's numbering (M1 rear right, M2 front right,
+    // M3 rear left, M4 front left), as the vehicle resolves it.
+    const DEFAULT_OUT = [4, 1, 2, 3, 0, 0, 0, 0];
+    let propsOff = false;     // the safety switch; reset when the section is left
+    let throttlePct = 5;
+    let spinning = 0;         // output being spun (1-based), 0 none
+    let spinTimer = null;
+    let motorMsg = "";
+
+    const val = (n) => (n in pending ? pending[n] : params[n]);
+    const outCode = (k) => { const v = val("OUT" + k + "_FUNC"); return v === -1 ? DEFAULT_OUT[k - 1] : v; };
+
+    function motorOutputs() {
+      const n = [1, 2, 3, 4, 5, 6, 7, 8].filter((k) => k <= 4 || params["OUT" + k + "_FUNC"] > 0);
+      return n.filter((k) => ("OUT" + k + "_FUNC") in params);
+    }
+
+    function frameSvg(byPos) {
+      let g = '<svg class="mframe" viewBox="0 0 260 220">';
+      g += '<line class="arm" x1="70" y1="50" x2="190" y2="170"/><line class="arm" x1="190" y1="50" x2="70" y2="170"/>';
+      g += '<rect class="body" x="105" y="85" width="50" height="50" rx="6"/><path class="nose" d="M130 72l-8 12h16z"/>';
+      g += '<text x="130" y="110" class="pos">FRONT</text>';
+      for (const [code, name, x, y, dir] of POSITIONS) {
+        const outs = byPos[code] || [];
+        const spin = outs.includes(spinning);
+        g += '<circle class="rotor' + (spin ? " spin" : "") + '" cx="' + x + '" cy="' + y + '" r="34"/>';
+        // Expected direction: an arc with an arrow head.
+        const sw = dir === "cw" ? 1 : 0;
+        const ex = dir === "cw" ? x + 24 : x - 24;
+        g += '<path class="dir" d="M' + x + " " + (y - 24) + " A24 24 0 0 " + sw + " " + ex + " " + y + '"/>';
+        g += '<path class="dir" d="M' + (ex - 5) + " " + (y - 6) + "L" + ex + " " + y + "L" + (ex + 5) + " " + (y - 6) + '"/>';
+        g += '<text x="' + x + '" y="' + (y - 2) + '">' + (outs.length ? outs.map((k) => "M" + k).join(" ") : "-") + "</text>";
+        g += '<text class="pos" x="' + x + '" y="' + (y + 14) + '">' + esc(name) + " " + dir.toUpperCase() + "</text>";
+      }
+      return g + "</svg>";
+    }
+
+    function motors() {
+      if (!("OUT1_FUNC" in params)) {
+        return row("Motors", NA("no OUTn_FUNC from the vehicle (firmware before ADR-0015, or parameters still loading)"));
+      }
+      const outs = motorOutputs();
+      const byPos = {};
+      for (const k of outs) { const c = outCode(k); (byPos[c] = byPos[c] || []).push(k); }
+      const bad = POSITIONS.filter(([c]) => (byPos[c] || []).length !== 1).map(([, n]) => n);
+      const rev = val("MOT_REV") || 0;
+      let h = '<div class="mwarn"><b>Remove the propellers.</b> The test spins one motor while the vehicle is disarmed, for as long as you hold its button. A motor with a propeller can cut you or throw the vehicle.' +
+        '<label><input type="checkbox" id="m-props"' + (propsOff ? " checked" : "") + "> Propellers are removed, I take responsibility</label></div>";
+      h += frameSvg(byPos);
+      if (bad.length) h += '<div class="mbad">Arming is refused: ' + esc(bad.join(", ")) + " must have exactly one output.</div>";
+      h += '<div class="mthr"><span>Test throttle</span><input type="range" id="m-thr" min="1" max="100" value="' + throttlePct +
+        '"' + (propsOff ? "" : " disabled") + '><b id="m-thr-v">' + throttlePct + " %</b></div>";
+      for (const k of outs) {
+        const name = "OUT" + k + "_FUNC";
+        const cur = val(name);
+        let opts = '<option value="-1"' + (cur === -1 ? " selected" : "") + ">Board default</option>" +
+          '<option value="0"' + (cur === 0 ? " selected" : "") + ">None</option>";
+        for (const [code, label] of POSITIONS) {
+          opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
+        }
+        h += '<div class="mrow"><b>M' + k + (name in pending ? " *" : "") + "</b>" +
+          '<button class="spinbtn' + (spinning === k ? " on" : "") + '" data-out="' + k + '"' + (propsOff ? "" : " disabled") + ">Hold to spin</button>" +
+          '<select class="portsel" data-name="' + name + '">' + opts + "</select>" +
+          '<label><input type="checkbox" class="revbox" data-bit="' + (k - 1) + '"' + (rev & (1 << (k - 1)) ? " checked" : "") + "> reversed</label></div>";
+      }
+      h += saveRow();
+      h += '<div class="pnote">Hold a motor\'s button and watch which motor turns: choose that position for the output, and tick "reversed" when it turns against the arrow. ' +
+        "The vehicle sends the direction to the ESCs itself (DShot), nothing is written into them. Changes apply after the vehicle restarts. " +
+        (motorMsg ? esc(motorMsg) : "") + "</div>";
+      return h;
+    }
+
+    async function spinSend() {
+      if (!spinning) return;
+      const err = await window.OxiBridge.motorTest(spinning, throttlePct, 0.5);
+      if (err) { motorMsg = err; stopSpin(); }
+    }
+    function startSpin(k) {
+      if (!propsOff || spinning) return;
+      spinning = k;
+      motorMsg = "";
+      spinSend();
+      // Repeated while held: a lost link ends the test within 0.5 s.
+      spinTimer = setInterval(spinSend, 250);
+      shownHtml["vh-motors"] = null;
+      render();
+    }
+    function stopSpin() {
+      if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
+      if (spinning) window.OxiBridge.motorTest(spinning, 0, 0.5);
+      spinning = 0;
+      key = "";
+      render();
+    }
+    document.addEventListener("pointerdown", (e) => {
+      const b = e.target.closest && e.target.closest(".spinbtn");
+      if (b && !b.disabled) { try { b.setPointerCapture(e.pointerId); } catch (x) { /* synthetic event */ } startSpin(Number(b.dataset.out)); }
+    });
+    ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, () => { if (spinning) stopSpin(); }));
+    window.addEventListener("blur", () => { if (spinning) stopSpin(); });
+    document.addEventListener("input", (e) => {
+      if (e.target.id === "m-thr") {
+        throttlePct = Number(e.target.value);
+        const lbl = document.getElementById("m-thr-v");
+        if (lbl) lbl.textContent = throttlePct + " %";
+      }
+    });
+    document.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.id === "m-props") { propsOff = t.checked; if (!propsOff) stopSpin(); key = ""; render(); }
+      if (t.classList && t.classList.contains("revbox")) {
+        const bit = 1 << Number(t.dataset.bit);
+        const cur = val("MOT_REV") || 0;
+        const v = t.checked ? cur | bit : cur & ~bit;
+        if (v === params.MOT_REV) delete pending.MOT_REV; else pending.MOT_REV = v;
+        key = "";
+        render();
+      }
+    });
+
+    // ---------- arm and mode switches (ADR-0015) ----------
+    const MODES = [[2, "Stabilize"], [3, "AltHold"], [4, "PositionHold"], [5, "Mission"], [6, "Return"]];
+    // Same bands as the vehicle: midpoints of the common six-position pulses.
+    const modePos = (us) => (us < 1230 ? 0 : us < 1360 ? 1 : us < 1490 ? 2 : us < 1620 ? 3 : us < 1750 ? 4 : 5);
+
+    function chanSelect(name, allowNone) {
+      const cur = val(name);
+      let o = allowNone ? '<option value="0"' + (cur === 0 ? " selected" : "") + ">None</option>" : "";
+      for (let c = 1; c <= 16; c++) o += '<option value="' + c + '"' + (cur === c ? " selected" : "") + ">Channel " + c + "</option>";
+      return '<select class="portsel" data-name="' + name + '">' + o + "</select>";
+    }
+
+    function modes() {
+      if (!("RC_ARM_CH" in params)) return row("Switches", NA("no RC_ARM_CH from the vehicle (firmware before ADR-0015)"));
+      const live = frame && frame.rc_count > 0;
+      const us = (ch) => (live && ch > 0 && frame.rc_channels[ch - 1] !== 65535 ? frame.rc_channels[ch - 1] : null);
+      const armUs = us(val("RC_ARM_CH"));
+      const modeUs = us(val("RC_MODE_CH"));
+      let h = '<div class="ports">';
+      h += '<div class="prow"><span>Arm switch' + ("RC_ARM_CH" in pending ? " *" : "") + "</span>" + chanSelect("RC_ARM_CH", true) + "</div>";
+      h += row("Arm switch now", armUs === null ? "" : armUs > 1700 ? "high (arm)" : armUs < 1300 ? "low (disarm)" : "middle");
+      h += '<div class="prow"><span>Mode switch' + ("RC_MODE_CH" in pending ? " *" : "") + "</span>" + chanSelect("RC_MODE_CH", true) + "</div>";
+      const pos = modeUs === null ? -1 : modePos(modeUs);
+      for (let i = 1; i <= 6; i++) {
+        const name = "RC_MODE" + i;
+        const cur = val(name);
+        let o = "";
+        for (const [code, label] of MODES) o += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + label + "</option>";
+        h += '<div class="modepos' + (pos === i - 1 ? " live" : "") + '"><span>Position ' + i + (name in pending ? " *" : "") +
+          '</span><select class="portsel" data-name="' + name + '">' + o + "</select></div>";
+      }
+      h += head("Stick channels");
+      for (const [n, label] of [["RC_MAP_ROLL", "Roll"], ["RC_MAP_PITCH", "Pitch"], ["RC_MAP_THR", "Throttle"], ["RC_MAP_YAW", "Yaw"]]) {
+        h += '<div class="prow"><span>' + label + (n in pending ? " *" : "") + "</span>" + chanSelect(n, false) + "</div>";
+      }
+      h += "</div>" + saveRow();
+      h += '<div class="pnote">The arm switch arms when it goes from low to high with the throttle at the bottom (a switch already high must be cycled), and disarms when low on the ground or at low throttle. ' +
+        "A 3-position mode switch lands on positions 1, 4 and 6. The highlighted position is the one the switch is in now. Defaults suit ExpressLRS/CRSF (AETR, AUX1 arm, AUX2 mode).</div>";
+      return h;
+    }
+
     function saveRow() {
       const dirty = Object.keys(pending).length > 0;
       return '<div class="porthead"><button class="btn primary ports-save"' + (dirty ? "" : " disabled") +
@@ -306,7 +474,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, propsOff, spinning, motorMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -320,6 +488,8 @@ window.OxiVehicle = (function () {
       put("vh-ports", ports());
       put("vh-rcproto", rcProtocol());
       put("vh-rc", rcInput());
+      put("vh-modes", modes());
+      put("vh-motors", motors());
       put("vh-arm", armChecks());
       put("vh-failsafe", failsafe());
       put("vh-est", estimator());
@@ -332,6 +502,8 @@ window.OxiVehicle = (function () {
     try { section = localStorage.getItem("oxideck.vehicle.section") || section; } catch (e) { /* optional */ }
     function showSection(name) {
       if (!document.querySelector('.vsec[data-sec="' + name + '"]')) name = "summary";
+      // The motor test's safety switch never outlives the section.
+      if (section === "motors" && name !== "motors") { propsOff = false; stopSpin(); }
       section = name;
       for (const b of document.querySelectorAll("#vnav button[data-sec]")) b.classList.toggle("active", b.dataset.sec === name);
       for (const d of document.querySelectorAll(".vsec")) d.hidden = d.dataset.sec !== name;

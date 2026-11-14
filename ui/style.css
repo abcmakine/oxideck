@@ -370,3 +370,28 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .porthead .btn:hover:not([disabled]) { border-color: var(--accent); }
 .porthead .btn.primary:not([disabled]) { background: var(--accent); border-color: var(--accent); color: #fff; }
 .porthead .btn[disabled] { opacity: 0.45; cursor: default; }
+
+/* Motors (Oxipilot ADR-0015) */
+.mwarn { border: 1px solid var(--warn, #d9a441); background: rgba(217, 164, 65, .12); padding: 8px 10px;
+  border-radius: 3px; font-size: 12px; line-height: 1.45; margin-bottom: 8px; }
+.mwarn label { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-weight: 600; cursor: pointer; }
+.mframe { display: block; width: 260px; height: 220px; margin: 4px auto 8px; }
+.mframe .arm { stroke: var(--line); stroke-width: 6; stroke-linecap: round; }
+.mframe .body { fill: var(--bg-3); stroke: var(--line); }
+.mframe .rotor { fill: none; stroke: var(--text-dim); stroke-width: 1.5; }
+.mframe .rotor.spin { stroke: var(--accent); stroke-width: 3; }
+.mframe .dir { fill: none; stroke: #6fa8dc; stroke-width: 2; }
+.mframe text { fill: var(--text); font-family: var(--mono); font-size: 13px; text-anchor: middle; dominant-baseline: middle; }
+.mframe text.pos { fill: var(--text-dim); font-size: 10px; }
+.mframe .nose { fill: var(--accent); }
+.mrow { display: grid; grid-template-columns: 44px 84px 1fr 96px; gap: 8px; align-items: center; padding: 4px 0;
+  border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.mrow .spinbtn { padding: 4px 6px; background: var(--bg-1); color: var(--text); border: 1px solid var(--line);
+  border-radius: 3px; cursor: pointer; user-select: none; touch-action: none; }
+.mrow .spinbtn:disabled { opacity: .4; cursor: default; }
+.mrow .spinbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mthr { display: flex; gap: 8px; align-items: center; font-size: 12px; margin: 6px 0; }
+.mthr input[type=range] { flex: 1; }
+.mbad { color: var(--bad, #e06c6c); font-size: 12px; margin: 6px 0; }
+.modepos { display: grid; grid-template-columns: 70px 1fr; gap: 6px; align-items: center; padding: 2px 4px; border-radius: 3px; }
+.modepos.live { background: var(--accent-soft); outline: 1px solid var(--accent); }
