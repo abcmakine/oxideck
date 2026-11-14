@@ -109,9 +109,6 @@
         ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null]]);
     } else if (s === "mag") {
       html += group("MAG", [["Heading", hdg(f.yaw_rad).toFixed(1) + "°"], ["Health", null]]);
-    } else if (s === "params") {
-      renderParams(body);
-      return;
     } else if (s === "wp:home") {
       html += group("HOME", [["Position", "origin (0, 0, 0)"], ["Distance to vehicle", pos ? num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m") : null]]);
       html += '<div class="pnote">The mission plan is edited in the MISSION tab.</div>';
@@ -120,45 +117,8 @@
   }
 
   // ---------- parameters ----------
-  // The list is re-rendered only when it changes and never while a value is
-  // being edited, so typing is not interrupted by the 30 Hz telemetry.
-  let paramList = [], paramKey = "", paramNote = "";
-
-  function renderParams(body) {
-    const editing = body.querySelector("input.pval:focus");
-    const key = JSON.stringify(paramList) + paramNote;
-    if (editing || (key === paramKey && body.querySelector(".params"))) return;
-    paramKey = key;
-    let html = '<div class="pgroup params"><div class="pgroup-head">PARAMETERS <button class="mini" id="btn-params">Refresh</button></div>';
-    if (!paramList.length) {
-      html += '<div class="pnote">No parameters yet. Connect over MAVLink and press Refresh.</div>';
-    }
-    for (const p of paramList) {
-      html += '<div class="prow"><span title="index ' + p.index + '">' + p.name + "</span>" +
-        '<input class="pval" data-name="' + p.name + '" value="' + Number(p.value).toPrecision(6).replace(/\.?0+$/, "") + '"></div>';
-    }
-    if (paramNote) html += '<div class="pnote">' + paramNote + "</div>";
-    html += '<div class="pnote">Saving to the board\'s flash (MAV_CMD_PREFLIGHT_STORAGE, controller F15g) is not wired yet: changes last until the next reset.</div>';
-    body.innerHTML = html + "</div>";
-    $("btn-params").addEventListener("click", refreshParams);
-    for (const inp of body.querySelectorAll("input.pval")) {
-      inp.addEventListener("keydown", async (e) => {
-        if (e.key !== "Enter") return;
-        const v = Number(inp.value);
-        if (!Number.isFinite(v)) { paramNote = inp.dataset.name + ": not a number"; inp.blur(); return; }
-        const err = await window.OxiBridge.setParam(inp.dataset.name, v);
-        paramNote = err ? err : inp.dataset.name + " sent; the vehicle answers with the value in effect";
-        inp.blur();
-      });
-      inp.addEventListener("blur", () => { paramKey = ""; });
-    }
-  }
-
-  async function refreshParams() {
-    const err = await window.OxiBridge.requestParams();
-    paramNote = err || "Requested";
-    paramKey = "";
-  }
+  // Read on connect; edited on VEHICLE > Parameters.
+  let paramList = [];
 
   // Parameters feed the editor, the failsafe chain and the mission's Return leg.
   let paramSig = "";

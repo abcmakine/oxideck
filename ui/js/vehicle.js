@@ -283,7 +283,74 @@ window.OxiVehicle = (function () {
       put("vh-compliance", compliance());
     }
 
-    render();
+    // ---------- sections ----------
+    let section = "summary";
+    try { section = localStorage.getItem("oxideck.vehicle.section") || section; } catch (e) { /* optional */ }
+    function showSection(name) {
+      if (!document.querySelector('.vsec[data-sec="' + name + '"]')) name = "summary";
+      section = name;
+      for (const b of document.querySelectorAll("#vnav button[data-sec]")) b.classList.toggle("active", b.dataset.sec === name);
+      for (const d of document.querySelectorAll(".vsec")) d.hidden = d.dataset.sec !== name;
+      try { localStorage.setItem("oxideck.vehicle.section", name); } catch (e) { /* optional */ }
+      key = "";
+      pkey = "";
+      render();
+    }
+    for (const b of document.querySelectorAll("#vnav button[data-sec]")) {
+      b.addEventListener("click", () => showSection(b.dataset.sec));
+    }
+
+    // ---------- parameters ----------
+    // Re-rendered only when the list or the filter changes, never while a
+    // value is being edited (Enter sends it, Escape restores it).
+    let plist = [];
+    let pkey = "";
+    function renderParams() {
+      const body = $("vh-params");
+      if (body.querySelector("input.pval:focus")) return;
+      const filter = $("vh-pfilter").value.trim().toUpperCase();
+      const k = JSON.stringify(plist) + "|" + filter;
+      if (k === pkey) return;
+      pkey = k;
+      const shown = plist.filter((p) => !filter || p.name.toUpperCase().includes(filter));
+      if (!plist.length) {
+        body.innerHTML = row("Parameters", NA("not read yet; they are read on connect (status bar: Params)"));
+        return;
+      }
+      let h = '<div class="ptable">';
+      for (const p of shown) {
+        h += '<div class="prow"><span title="index ' + p.index + '">' + esc(p.name) + "</span>" +
+          '<input class="pval" data-name="' + esc(p.name) + '" value="' + Number(p.value).toPrecision(6).replace(/\.?0+$/, "") + '"></div>';
+      }
+      h += "</div>";
+      h += '<div class="pnote">' + shown.length + " of " + plist.length + " shown. Enter sends a value; the vehicle answers with the value in effect. Save params (ribbon) keeps them across a restart.</div>";
+      body.innerHTML = h;
+    }
+    const pnote = (t) => { $("vh-pnote").textContent = t; };
+    $("vh-pfilter").addEventListener("input", renderParams);
+    $("vh-preload").addEventListener("click", async () => {
+      const err = await window.OxiBridge.requestParams();
+      pnote(err || "reading the list again");
+    });
+    $("btn-save-params").addEventListener("click", async () => {
+      const err = await window.OxiBridge.saveParams();
+      pnote(err || "saved; Oxipilot restarts to store them");
+    });
+    $("vh-params").addEventListener("keydown", async (e) => {
+      const inp = e.target;
+      if (!inp.classList.contains("pval")) return;
+      if (e.key === "Escape") { pkey = ""; inp.blur(); renderParams(); return; }
+      if (e.key !== "Enter") return;
+      const val = Number(inp.value);
+      if (!Number.isFinite(val)) { pnote(inp.dataset.name + ": not a number"); return; }
+      const err = await window.OxiBridge.setParam(inp.dataset.name, val);
+      pnote(err || inp.dataset.name + " sent");
+      inp.blur();
+      pkey = "";
+      renderParams();
+    });
+
+    showSection(section);
     return {
       update(f) {
         if (frame && f.source !== frame.source) for (const k of Object.keys(lines)) delete lines[k];
@@ -295,7 +362,9 @@ window.OxiVehicle = (function () {
       params(list) {
         params = {};
         for (const p of list) params[p.name] = Number(p.value);
+        plist = list;
         render();
+        renderParams();
       },
       shown() { key = ""; render(); },
     };

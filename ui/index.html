@@ -104,9 +104,14 @@
         </div>
         <div class="rlabel">FIRMWARE</div>
       </div>
+      <div class="rgroup">
+        <div class="rbtns">
+          <button class="rbtn" id="btn-save-params" title="Store the parameters in the vehicle's flash (MAV_CMD_PREFLIGHT_STORAGE, param1 = 1); Oxipilot restarts to write them, refused while armed"><i class="ic ic-download"></i><span>Save params</span></button>
+        </div>
+        <div class="rlabel">PARAMETERS</div>
+      </div>
       <div class="rgroup planned">
         <div class="rbtns">
-          <button class="rbtn" disabled title="Not wired: MAV_CMD_PREFLIGHT_STORAGE param1 = 1 saves the table to flash and resets the board (controller F15g; refused while armed)"><i class="ic ic-download"></i><span>Save params</span></button>
           <button class="rbtn" disabled title="Not wired: MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN param1 = 1 (a deliberate restart clears the unexpected-reset arming block, F15d)"><i class="ic ic-power"></i><span>Reboot</span></button>
           <button class="rbtn" disabled title="Planned: flash firmware and board image from OxiDeck (today: dfu-util outside the app)"><i class="ic ic-upload"></i><span>Flash</span></button>
         </div>
@@ -151,11 +156,6 @@
                 <li><div class="node leaf" data-sel="baro"><i class="ic ic-chip"></i>Baro <span class="dot" id="st-baro" title="Health not reported"></span></div></li>
                 <li><div class="node leaf" data-sel="gnss"><i class="ic ic-sat"></i>GNSS <span class="dot" id="st-gnss" title="Not reported"></span></div></li>
                 <li><div class="node leaf" data-sel="mag"><i class="ic ic-compass"></i>Mag <span class="dot" id="st-mag" title="Health not reported"></span></div></li>
-              </ul>
-            </li>
-            <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Parameters</div>
-              <ul>
-                <li><div class="node leaf" data-sel="params"><i class="ic ic-sliders"></i>Parameters</div></li>
               </ul>
             </li>
             <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Mission</div>
@@ -234,39 +234,75 @@
 
   <!-- VEHICLE: board and firmware, arming checks, failsafe chain, estimator, compliance -->
   <main id="vehicle-view" class="view" data-view="vehicle" hidden>
-    <div class="cards">
-      <section class="card" id="card-board">
-        <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
-        <div class="card-body" id="vh-board"></div>
-      </section>
-      <section class="card wide" id="card-ports">
-        <div class="panel-head">PORTS <span class="chip live">SERn_FUNC / SERn_ALLOW</span></div>
-        <div class="card-body" id="vh-ports"></div>
-      </section>
-      <section class="card wide" id="card-rc">
-        <div class="panel-head">RC INPUT <span class="chip live">RC_CHANNELS</span></div>
-        <div class="card-body" id="vh-rc"></div>
-      </section>
-      <section class="card" id="card-arm">
-        <div class="panel-head">ARMING CHECKS <span class="chip part">PARTIAL</span></div>
-        <div class="card-body" id="vh-arm"></div>
-      </section>
-      <section class="card wide" id="card-failsafe">
-        <div class="panel-head">FAILSAFE CHAIN <span class="chip part">PARAMETERS ONLY</span></div>
-        <div class="card-body" id="vh-failsafe"></div>
-      </section>
-      <section class="card" id="card-est">
-        <div class="panel-head">ESTIMATOR AND SENSORS <span class="chip plan">AWAITING CONTROLLER</span></div>
-        <div class="card-body" id="vh-est"></div>
-      </section>
-      <section class="card" id="card-events">
-        <div class="panel-head">CORE EVENTS <span class="chip plan">AWAITING CONTROLLER</span></div>
-        <div class="card-body" id="vh-events"></div>
-      </section>
-      <section class="card" id="card-compliance">
-        <div class="panel-head">COMPLIANCE <span class="chip plan">PLACEHOLDER</span></div>
-        <div class="card-body" id="vh-compliance"></div>
-      </section>
+    <!-- One topic at a time: the menu picks the section (setup pages will
+         keep coming: radio, VTX, motors, sensors...). -->
+    <nav id="vnav">
+      <div class="vnav-head">VEHICLE</div>
+      <button data-sec="summary" class="active">Summary</button>
+      <button data-sec="ports">Ports</button>
+      <button data-sec="radio">Radio</button>
+      <button data-sec="params">Parameters</button>
+      <div class="vnav-head">PLANNED</div>
+      <button disabled title="SmartAudio settings: planned">VTX</button>
+      <button disabled title="Motor order and direction test: planned">Motors</button>
+      <button disabled title="Calibration: planned">Sensors</button>
+    </nav>
+    <div class="vsec" data-sec="summary">
+      <div class="cards">
+        <section class="card" id="card-board">
+          <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
+          <div class="card-body" id="vh-board"></div>
+        </section>
+        <section class="card" id="card-arm">
+          <div class="panel-head">ARMING CHECKS <span class="chip part">PARTIAL</span></div>
+          <div class="card-body" id="vh-arm"></div>
+        </section>
+        <section class="card wide" id="card-failsafe">
+          <div class="panel-head">FAILSAFE CHAIN <span class="chip part">PARAMETERS ONLY</span></div>
+          <div class="card-body" id="vh-failsafe"></div>
+        </section>
+        <section class="card" id="card-est">
+          <div class="panel-head">ESTIMATOR AND SENSORS <span class="chip plan">AWAITING CONTROLLER</span></div>
+          <div class="card-body" id="vh-est"></div>
+        </section>
+        <section class="card" id="card-events">
+          <div class="panel-head">CORE EVENTS <span class="chip plan">AWAITING CONTROLLER</span></div>
+          <div class="card-body" id="vh-events"></div>
+        </section>
+        <section class="card" id="card-compliance">
+          <div class="panel-head">COMPLIANCE <span class="chip plan">PLACEHOLDER</span></div>
+          <div class="card-body" id="vh-compliance"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="ports" hidden>
+      <div class="cards single">
+        <section class="card" id="card-ports">
+          <div class="panel-head">PORTS <span class="chip live">SERn_FUNC / SERn_ALLOW</span></div>
+          <div class="card-body" id="vh-ports"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="radio" hidden>
+      <div class="cards single">
+        <section class="card" id="card-rc">
+          <div class="panel-head">RC INPUT <span class="chip live">RC_CHANNELS</span></div>
+          <div class="card-body" id="vh-rc"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="params" hidden>
+      <div class="cards single">
+        <section class="card" id="card-params">
+          <div class="panel-head">PARAMETERS <span class="chip live">PARAM_VALUE / PARAM_SET</span></div>
+          <div class="ptools">
+            <input id="vh-pfilter" placeholder="Search" spellcheck="false">
+            <button class="btn" id="vh-preload" title="Read the whole list from the vehicle again">Reload</button>
+            <span id="vh-pnote"></span>
+          </div>
+          <div class="card-body" id="vh-params"></div>
+        </section>
+      </div>
     </div>
   </main>
 
