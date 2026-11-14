@@ -210,6 +210,34 @@ impl MavlinkState {
                     f32::from(g.vz) * 0.01,
                 ];
             }
+            MavMessage::RC_CHANNELS(r) => {
+                f.reported.rc = true;
+                f.rc_channels = [
+                    r.chan1_raw,
+                    r.chan2_raw,
+                    r.chan3_raw,
+                    r.chan4_raw,
+                    r.chan5_raw,
+                    r.chan6_raw,
+                    r.chan7_raw,
+                    r.chan8_raw,
+                    r.chan9_raw,
+                    r.chan10_raw,
+                    r.chan11_raw,
+                    r.chan12_raw,
+                    r.chan13_raw,
+                    r.chan14_raw,
+                    r.chan15_raw,
+                    r.chan16_raw,
+                ];
+                f.rc_count = r.chancount;
+                // MAVLink rssi is 0..=254 (255 unknown); shown as percent.
+                f.rc_lq_pct = if r.rssi == 255 {
+                    255
+                } else {
+                    u8::try_from(u16::from(r.rssi) * 100 / 254).unwrap_or(100)
+                };
+            }
             MavMessage::SYS_STATUS(s) => {
                 if s.voltage_battery != u16::MAX {
                     f.battery_v = f32::from(s.voltage_battery) * 1e-3;
@@ -572,7 +600,11 @@ impl TelemetrySource for MavlinkSource {
         f.time_us = self.time_us;
         f.link = link;
         f.phase = FlightPhase::Unknown;
-        f.rc_ok = link == LinkState::Connected;
+        f.rc_ok = if f.reported.rc {
+            link == LinkState::Connected && f.rc_count > 0
+        } else {
+            link == LinkState::Connected
+        };
         f.logging = self.rec.is_some();
         f
     }

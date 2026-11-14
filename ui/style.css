@@ -303,3 +303,12 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .evcat b { font-size: 10px; letter-spacing: .08em; font-weight: 400; }
 .evcat.info b { color: var(--c-alt); } .evcat.warn b { color: var(--warn); } .evcat.crit b { color: var(--bad); }
 .evcat div { color: var(--text-dim); font-family: var(--mono); font-size: 11px; line-height: 1.5; }
+
+/* RC INPUT card: one bar per channel */
+.rcbars { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px 16px; margin-top: 6px; }
+.rcbar { display: grid; grid-template-columns: 120px 1fr 44px; align-items: center; gap: 8px; font-size: 12px; }
+.rcbar .rcn { color: var(--muted, #9aa0a6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rcbar .rct { height: 8px; background: rgba(255, 255, 255, 0.08); border-radius: 4px; overflow: hidden; }
+.rcbar .rct i { display: block; height: 100%; background: #4caf50; }
+.rcbar b { text-align: right; font-variant-numeric: tabular-nums; }
+.rcbar.off { opacity: 0.4; }

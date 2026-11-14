@@ -172,12 +172,45 @@ window.OxiVehicle = (function () {
       return h;
     }
 
+    // CRSF/ExpressLRS default order (AETR) and the arm switch on AUX1, as
+    // the board had it in Betaflight.
+    const RC_NAMES = ["Roll", "Pitch", "Throttle", "Yaw", "AUX1 (arm)", "AUX2 (mode)", "AUX3", "AUX4"];
+
+    function rcInput() {
+      if (!frame || !frame.reported || !frame.reported.rc) {
+        return row("Receiver", NA("vehicle sends no RC_CHANNELS")) +
+          '<div class="pnote">Oxipilot firmware sends RC_CHANNELS from F15 on; the simulator does not.</div>';
+      }
+      let h = "";
+      if (frame.rc_count === 0) {
+        h += row("Receiver", "no channel frames (not bound, or the link is down)", "warn");
+      } else {
+        h += row("Receiver", frame.rc_count + " channels");
+        h += row("Link quality", frame.rc_lq_pct === 255 ? "" : frame.rc_lq_pct + " %");
+      }
+      h += '<div class="rcbars">';
+      for (let i = 0; i < 16; i++) {
+        const us = frame.rc_channels[i];
+        const live = frame.rc_count > 0 && us !== 65535;
+        // 1000..2000 us shown as 0..100 %, clamped (CRSF spans ~988..2012).
+        const pct = live ? Math.max(0, Math.min(100, (us - 1000) / 10)) : 0;
+        const name = RC_NAMES[i] || "AUX" + (i - 3);
+        h += '<div class="rcbar' + (live ? "" : " off") + '"><span class="rcn">CH' + (i + 1) +
+          " " + esc(name) + '</span><span class="rct"><i style="width:' + pct.toFixed(0) +
+          '%"></i></span><b>' + (live ? us : "-") + "</b></div>";
+      }
+      h += "</div>";
+      h += '<div class="pnote">Shown as the vehicle receives them. The core does not use RC yet: no arming from the radio until the next step.</div>';
+      return h;
+    }
+
     function render() {
-      const k = JSON.stringify([lines, params, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported]]);
+      const k = JSON.stringify([lines, params, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       const put = (id, html) => { $(id).innerHTML = html.split("<b></b>").join(NA()); };
       put("vh-board", board());
+      put("vh-rc", rcInput());
       put("vh-arm", armChecks());
       put("vh-failsafe", failsafe());
       put("vh-est", estimator());

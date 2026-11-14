@@ -98,6 +98,8 @@ pub struct Reported {
     pub position: bool,
     /// GPS_RAW_INT arrived.
     pub gnss: bool,
+    /// RC_CHANNELS arrived (the vehicle reports its receiver).
+    pub rc: bool,
 }
 
 /// One telemetry frame, sent to the front end at about 30 Hz.
@@ -129,9 +131,15 @@ pub struct TelemetryFrame {
     pub battery_v: f32,
     /// Kalan pil yüzdesi (0..100).
     pub battery_pct: f32,
-    /// Link to the vehicle is up. No source reports the RC receiver yet
-    /// (RC_CHANNELS is not handled), so this is *not* RC health.
+    /// RC receiver delivering channels (from RC_CHANNELS). Until a vehicle
+    /// reports RC_CHANNELS this follows the link, as before.
     pub rc_ok: bool,
+    /// RC channels, us, as the vehicle sees them (`u16::MAX`: unused).
+    pub rc_channels: [u16; 16],
+    /// Channels the receiver delivers (0: no RC).
+    pub rc_count: u8,
+    /// RC link quality 0..=100 percent (255: unknown).
+    pub rc_lq_pct: u8,
     /// GNSS uydu sayısı.
     pub gnss_sats: u8,
     /// The vehicle reports a critical state (MAVLink `MAV_STATE_CRITICAL`,
@@ -164,6 +172,9 @@ impl TelemetryFrame {
             battery_v: 0.0,
             battery_pct: 0.0,
             rc_ok: false,
+            rc_channels: [u16::MAX; 16],
+            rc_count: 0,
+            rc_lq_pct: 255,
             gnss_sats: 0,
             vehicle_critical: false,
             logging: false,
