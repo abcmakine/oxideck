@@ -372,26 +372,36 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .porthead .btn[disabled] { opacity: 0.45; cursor: default; }
 
 /* Motors (Oxipilot ADR-0015) */
-.mwarn { border: 1px solid var(--warn, #d9a441); background: rgba(217, 164, 65, .12); padding: 8px 10px;
+.mwarn { border: 1px solid #d9a441; background: rgba(217, 164, 65, .12); padding: 8px 10px;
   border-radius: 3px; font-size: 12px; line-height: 1.45; margin-bottom: 8px; }
 .mwarn label { display: flex; gap: 8px; align-items: center; margin-top: 6px; font-weight: 600; cursor: pointer; }
-.mframe { display: block; width: 260px; height: 220px; margin: 4px auto 8px; }
-.mframe .arm { stroke: var(--line); stroke-width: 6; stroke-linecap: round; }
-.mframe .body { fill: var(--bg-3); stroke: var(--line); }
-.mframe .rotor { fill: none; stroke: var(--text-dim); stroke-width: 1.5; }
-.mframe .rotor.spin { stroke: var(--accent); stroke-width: 3; }
-.mframe .dir { fill: none; stroke: #6fa8dc; stroke-width: 2; }
-.mframe text { fill: var(--text); font-family: var(--mono); font-size: 13px; text-anchor: middle; dominant-baseline: middle; }
-.mframe text.pos { fill: var(--text-dim); font-size: 10px; }
+.msteps { margin: 4px 0 4px 18px; padding: 0; font-size: 12px; line-height: 1.6; color: var(--text-dim); }
+.msteps b { color: var(--accent); }
+.mframe { display: block; width: 100%; max-width: 360px; height: auto; margin: 2px auto 6px; }
+.mframe .arm { stroke: #3a3d43; stroke-width: 8; stroke-linecap: round; }
+.mframe .body { fill: #2a2c30; stroke: #44474d; }
 .mframe .nose { fill: var(--accent); }
-.mrow { display: grid; grid-template-columns: 44px 84px 1fr 96px; gap: 8px; align-items: center; padding: 4px 0;
-  border-bottom: 1px solid var(--line-soft); font-size: 12px; }
-.mrow .spinbtn { padding: 4px 6px; background: var(--bg-1); color: var(--text); border: 1px solid var(--line);
-  border-radius: 3px; cursor: pointer; user-select: none; touch-action: none; }
+.mframe .rotor { fill: rgba(255, 255, 255, .03); stroke: #5a5e66; stroke-width: 1.5; }
+.mframe .rotor.spin { stroke: var(--accent); stroke-width: 3; fill: rgba(240, 138, 36, .12); }
+.mframe .dir, .mframe .dirhead { fill: none; stroke: #6fa8dc; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+.mframe text { font-family: var(--mono); text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+.mframe text.out { fill: var(--text); font-size: 15px; font-weight: 600; }
+.mframe text.lbl { fill: var(--text-dim); font-size: 11px; }
+.mframe .mpos.pick { cursor: pointer; }
+.mframe .mpos.pick:hover .rotor { stroke: var(--accent); fill: rgba(240, 138, 36, .18); }
+.mrow { display: grid; grid-template-columns: 48px 104px minmax(120px, 1fr) 100px; gap: 10px; align-items: center;
+  padding: 5px 4px; border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.mrow.mhead { color: var(--text-dim); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; padding-top: 2px; padding-bottom: 2px; }
+.mrow.last { background: var(--accent-soft); }
+.mrow .spinbtn { padding: 5px 8px; background: #2a2c30; color: var(--text); border: 1px solid #44474d;
+  border-radius: 4px; cursor: pointer; user-select: none; touch-action: none; }
 .mrow .spinbtn:disabled { opacity: .4; cursor: default; }
 .mrow .spinbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.mrow select, .modepos select { background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; padding: 3px 6px; }
+.mrow select option, .modepos select option, .ports .prow select option { background: #2a2c30; color: var(--text); }
+.mrev { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .mthr { display: flex; gap: 8px; align-items: center; font-size: 12px; margin: 6px 0; }
-.mthr input[type=range] { flex: 1; }
-.mbad { color: var(--bad, #e06c6c); font-size: 12px; margin: 6px 0; }
-.modepos { display: grid; grid-template-columns: 70px 1fr; gap: 6px; align-items: center; padding: 2px 4px; border-radius: 3px; }
+.mthr input[type=range] { flex: 1; accent-color: var(--accent); }
+.mbad { color: #e06c6c; font-size: 12px; margin: 6px 0; }
+.modepos { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 2px 10px 2px 16px; border-radius: 3px; }
 .modepos.live { background: var(--accent-soft); outline: 1px solid var(--accent); }
