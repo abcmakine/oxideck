@@ -22,7 +22,7 @@
   let live = true, cursor = -1, selection = "vehicle";
   let rateCount = 0, lastFrame = null;
 
-  const view = window.OxiViewport.create($("scene"), $("viewcube"));
+  const view = window.OxiViewport.create($("scene"), $("viewcube"), { arrow: $("offscreen"), scale: $("gridscale") });
   const charts = window.OxiCharts.create($("charts"));
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
@@ -35,6 +35,8 @@
     return String(m).padStart(2, "0") + ":" + (s - m * 60).toFixed(1).padStart(4, "0");
   };
   const deg = (r) => (r * RAD2DEG).toFixed(1) + "°";
+  const COMPASS_PX = 4; // compass tape: pixels per degree
+  const store = (k, val) => { try { localStorage.setItem(k, val); } catch (e) { /* storage off */ } };
   const hdg = (r) => { let d = r * RAD2DEG; d = ((d % 360) + 360) % 360; return d; };
   const num = (v, d, u) => v.toFixed(d) + (u ? " " + u : "");
   const shown = () => (live || cursor < 0 ? history[history.length - 1] : history[cursor]);
@@ -186,6 +188,15 @@
     $("hud-alt").textContent = rep(f, "position") ? alt.toFixed(1) : "--";
     $("hud-vs").textContent = rep(f, "position") ? (-f.vel_ned_mps[2]).toFixed(1) : "--";
     $("hud-hdg").textContent = String(Math.round(hdg(f.yaw_rad))).padStart(3, "0");
+    $("hud-gs").textContent = rep(f, "position") ? Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]).toFixed(1) : "--";
+    // Home is the origin of the local frame: distance, and the bearing to fly back.
+    const homeD = Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1]);
+    $("hud-home").textContent = rep(f, "position") ? homeD.toFixed(homeD < 100 ? 1 : 0) : "--";
+    $("hud-homedir").textContent = rep(f, "position") && homeD > 1
+      ? "m " + String(Math.round(hdg(Math.atan2(-f.pos_ned_m[1], -f.pos_ned_m[0])))).padStart(3, "0") + "°" : "m";
+    $("compass-tape").style.transform = "translateX(" + (140 - (hdg(f.yaw_rad) + 180) * COMPASS_PX).toFixed(1) + "px)";
+    $("hz-roll").setAttribute("transform", "rotate(" + (-f.roll_rad * RAD2DEG).toFixed(1) + ")");
+    $("hz-pitch").setAttribute("transform", "translate(0," + (Math.max(-40, Math.min(40, f.pitch_rad * RAD2DEG)) * 1.2).toFixed(1) + ")");
     renderProps(f);
     $("scrub-time").textContent = fmtTime(f.time_us);
     for (const b of document.querySelectorAll("#mode-buttons .rbtn")) b.classList.toggle("active", rep(f, "mode") && b.dataset.mode === f.mode);
@@ -235,6 +246,7 @@
     // SETTINGS changes the 3D scene, so it keeps the FLIGHT workspace.
     const v = name === "settings" ? "flight" : name;
     $("app").dataset.view = v;
+    if (v === "flight") view.setMission(mission.route());
     document.querySelectorAll("main.view").forEach((m) => { m.hidden = m.dataset.view !== v; });
     if (v === "mission") mission.shown();
     if (v === "vehicle") vehicle.shown();
@@ -301,19 +313,66 @@
   $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });
   $("btn-clear-trail").addEventListener("click", () => view.clearTrail());
   $("view-home").addEventListener("click", () => view.home());
-  for (const b of document.querySelectorAll("#navbar button")) {
+  // ---------- 3D view: camera modes, layers, instruments ----------
+  const camButtons = document.querySelectorAll("#navbar [data-cam]");
+  const markCam = (m) => camButtons.forEach((x) => x.classList.toggle("active", x.dataset.cam === m));
+  view.onCameraChange = (m) => { markCam(m); store("oxideck.view.camera", m); };
+  camButtons.forEach((b) => b.addEventListener("click", () => view.setCamera(b.dataset.cam)));
+  for (const b of document.querySelectorAll("#navbar [data-nav]")) {
     b.addEventListener("click", () => {
       const n = b.dataset.nav;
-      if (n === "orbit" || n === "pan") {
-        view.setNavMode(n);
-        document.querySelectorAll('#navbar [data-nav="orbit"], #navbar [data-nav="pan"]').forEach((x) => x.classList.toggle("active", x === b));
-      } else if (n === "zoom-in") view.zoom(0.8);
+      if (n === "zoom-in") view.zoom(0.8);
       else if (n === "zoom-out") view.zoom(1.25);
       else if (n === "fit") view.fit();
     });
   }
-  const sceneOpts = () => view.show({ grid: $("opt-grid").checked, trail: $("opt-trail").checked, dropline: $("opt-dropline").checked });
-  ["opt-grid", "opt-trail", "opt-dropline"].forEach((id) => $(id).addEventListener("change", sceneOpts));
+  $("btn-layers").addEventListener("click", (e) => { e.stopPropagation(); $("layers").hidden = !$("layers").hidden; });
+  $("layers").addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", () => { $("layers").hidden = true; });
+  const LAYERS = ["grid", "rings", "trail", "dropline", "mission", "hud", "compass", "horizon"];
+  const sceneOpts = () => {
+    const o = {};
+    for (const k of LAYERS) o[k] = $("opt-" + k).checked;
+    view.show(o);
+    $("hud").hidden = !o.hud; $("compass").hidden = !o.compass; $("horizon").hidden = !o.horizon;
+    store("oxideck.view.layers", JSON.stringify(o));
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem("oxideck.view.layers") || "{}");
+    for (const k of LAYERS) if (typeof saved[k] === "boolean") $("opt-" + k).checked = saved[k];
+  } catch (e) { /* storage off or damaged: defaults */ }
+  LAYERS.forEach((k) => $("opt-" + k).addEventListener("change", sceneOpts));
+  // Compass tape: a tick every 10 degrees, a label every 30, two turns wide
+  // so any heading has tape on both sides.
+  {
+    let t = "";
+    for (let d = -180; d <= 540; d += 10) {
+      const x = (d + 180) * COMPASS_PX, n = ((d % 360) + 360) % 360;
+      t += '<em' + (n % 30 === 0 ? ' class="big"' : "") + ' style="left:' + x + 'px"></em>';
+      if (n % 30 === 0) {
+        const card = { 0: "N", 90: "E", 180: "S", 270: "W" }[n];
+        t += '<span' + (card ? ' class="card"' : "") + ' style="left:' + x + 'px">' + (card || String(n).padStart(3, "0")) + "</span>";
+      }
+    }
+    $("compass-tape").innerHTML = t;
+    $("compass-tape").style.transform = "translateX(" + (140 - 180 * COMPASS_PX) + "px)";
+  }
+  window.addEventListener("keydown", (e) => {
+    const t = e.target.tagName;
+    if (t === "INPUT" || t === "SELECT" || t === "TEXTAREA" || e.ctrlKey || e.altKey || e.metaKey) return;
+    if ($("workspace").hidden) return;
+    if (e.key === "1") view.setCamera("chase");
+    else if (e.key === "2") view.setCamera("top");
+    else if (e.key === "3") view.setCamera("free");
+    else if (e.key === "f" || e.key === "F") view.fit();
+    else if (e.key === "h" || e.key === "H") view.home();
+  });
+  sceneOpts();
+  view.setMission(mission.route());
+  try {
+    const m = localStorage.getItem("oxideck.view.camera");
+    if (m === "chase" || m === "top") view.setCamera(m);
+  } catch (e) { /* storage off: free camera */ }
   $("opt-accent").addEventListener("change", (e) => {
     document.documentElement.dataset.accent = e.target.value;
     view.setAccent(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());

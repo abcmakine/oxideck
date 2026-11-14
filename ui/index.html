@@ -123,9 +123,7 @@
     <div class="ribbon-page" data-page="settings">
       <div class="rgroup">
         <div class="rbtns">
-          <label class="rfield"><input type="checkbox" id="opt-grid" checked> Grid</label>
-          <label class="rfield"><input type="checkbox" id="opt-trail" checked> Trail</label>
-          <label class="rfield"><input type="checkbox" id="opt-dropline" checked> Height line</label>
+          <span class="rfield">Layers and instruments: the Layers button in the 3D view</span>
         </div>
         <div class="rlabel">SCENE</div>
       </div>
@@ -175,14 +173,45 @@
       <div id="hud">
         <div class="hud-row"><span>ALT</span><b id="hud-alt">0.0</b><small>m</small></div>
         <div class="hud-row"><span>V/S</span><b id="hud-vs">0.0</b><small>m/s</small></div>
+        <div class="hud-row"><span>G/S</span><b id="hud-gs">0.0</b><small>m/s</small></div>
         <div class="hud-row"><span>HDG</span><b id="hud-hdg">000</b><small>°</small></div>
+        <div class="hud-row" title="Distance and bearing from the vehicle to home"><span>HOME</span><b id="hud-home">0</b><small id="hud-homedir">m</small></div>
+      </div>
+      <div id="compass" title="Heading"><div id="compass-tape"></div><i></i></div>
+      <svg id="horizon" viewBox="-50 -50 100 100" aria-label="Attitude">
+        <defs><clipPath id="hz-clip"><circle r="46"/></clipPath></defs>
+        <g clip-path="url(#hz-clip)"><g id="hz-roll"><g id="hz-pitch">
+          <rect x="-300" y="-300" width="600" height="300" class="hz-sky"/>
+          <rect x="-300" y="0" width="600" height="300" class="hz-gnd"/>
+          <line x1="-300" x2="300" y1="0" y2="0" class="hz-line"/>
+        </g></g></g>
+        <circle r="46" class="hz-rim"/>
+        <path d="M-30 0h20M10 0h20M0 -4v8" class="hz-plane"/>
+      </svg>
+      <div id="offscreen" hidden title="The vehicle is outside the view: double-click to return">➤</div>
+      <div id="gridscale"></div>
+      <div id="layers" hidden>
+        <div class="lhead">SCENE</div>
+        <label><input type="checkbox" id="opt-grid" checked> Grid</label>
+        <label><input type="checkbox" id="opt-rings" checked> Range rings from home</label>
+        <label><input type="checkbox" id="opt-trail" checked> Trail</label>
+        <label><input type="checkbox" id="opt-dropline" checked> Height line</label>
+        <label><input type="checkbox" id="opt-mission" checked> Mission plan</label>
+        <div class="lhead">INSTRUMENTS</div>
+        <label><input type="checkbox" id="opt-hud" checked> Numbers</label>
+        <label><input type="checkbox" id="opt-compass" checked> Compass</label>
+        <label><input type="checkbox" id="opt-horizon" checked> Horizon</label>
       </div>
       <div id="navbar">
-        <button data-nav="orbit" class="active" title="Orbit (left drag)">⟲</button>
-        <button data-nav="pan" title="Pan (right/middle drag)">✥</button>
+        <button data-cam="chase" class="wide" title="Chase: behind the vehicle, turns with it (1)">Chase</button>
+        <button data-cam="top" class="wide" title="Top: map view, north up (2)">Top</button>
+        <button data-cam="free" class="wide active" title="Free: left drag turns, right drag moves (3)">Free</button>
+        <span class="sep"></span>
         <button data-nav="zoom-in" title="Zoom in (wheel)">＋</button>
         <button data-nav="zoom-out" title="Zoom out">－</button>
-        <button data-nav="fit" title="Fit">⛶</button>
+        <button data-nav="fit" title="Fit vehicle, trail and home (F)">⛶</button>
+        <span class="sep"></span>
+        <button id="btn-layers" class="wide" title="What the view shows">Layers</button>
       </div>
       <div id="replay-banner" hidden>VIEWING HISTORY: press LIVE to return</div>
     </section>
