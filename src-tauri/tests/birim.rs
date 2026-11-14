@@ -97,6 +97,28 @@ mod mavlink_link {
     }
 
     #[test]
+    fn rc_channels_show_the_receiver_and_its_link_quality() {
+        use mavlink::dialects::common::RC_CHANNELS_DATA;
+        let bytes = vehicle_frame(&MavMessage::RC_CHANNELS(RC_CHANNELS_DATA {
+            chan1_raw: 1500,
+            chan3_raw: 988,
+            chan5_raw: 2012,
+            chancount: 16,
+            rssi: 254,
+            ..RC_CHANNELS_DATA::DEFAULT
+        }));
+        let mut s = MavlinkState::new();
+        assert_eq!(s.apply_datagram(10, &bytes), 1);
+        let f = s.frame();
+        assert!(f.reported.rc);
+        assert_eq!(
+            (f.rc_channels[0], f.rc_channels[2], f.rc_channels[4]),
+            (1500, 988, 2012)
+        );
+        assert_eq!((f.rc_count, f.rc_lq_pct), (16, 100));
+    }
+
+    #[test]
     fn datagramdaki_birden_fazla_ileti_kareye_islenir() {
         let mut bytes = vehicle_frame(&armed_heartbeat(3));
         bytes.extend(vehicle_frame(&MavMessage::ATTITUDE(ATTITUDE_DATA {
