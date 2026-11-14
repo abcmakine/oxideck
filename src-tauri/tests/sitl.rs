@@ -197,9 +197,18 @@ fn set_param_reaches_the_vehicle_with_its_name() {
         .set_read_timeout(Some(Duration::from_secs(2)))
         .unwrap();
     let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
-    vehicle
-        .send_to(&frame(&heartbeat()), src.local_addr().unwrap())
-        .unwrap();
+    // Commands wait for the parameter list: the vehicle has one parameter.
+    let mut pkt = frame(&heartbeat());
+    pkt.extend(frame(&MavMessage::PARAM_VALUE(
+        mavlink::dialects::common::PARAM_VALUE_DATA {
+            param_value: 30.0,
+            param_count: 1,
+            param_index: 0,
+            param_id: "RTL_RETURN_ALT".into(),
+            param_type: mavlink::dialects::common::MavParamType::MAV_PARAM_TYPE_REAL32,
+        },
+    )));
+    vehicle.send_to(&pkt, src.local_addr().unwrap()).unwrap();
     std::thread::sleep(Duration::from_millis(50));
     let _ = src.step(0.01);
     src.command(Command::SetParam {

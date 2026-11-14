@@ -62,8 +62,8 @@
     b.classList.toggle("link-wait", state === "Waiting" || state === "Disconnected" && f.source !== "none");
     b.querySelector("span").textContent =
       state === "Connected" ? "Connected" : state === "none" ? "Connect" : "Waiting";
-    b.title = state === "Connected" ? "Vehicle data is flowing; click to reconnect"
-      : state === "none" ? "Connect to the selected source" : "Port open, no vehicle data yet";
+    b.title = state === "Connected" ? "Vehicle data is flowing; click to disconnect"
+      : state === "none" ? "Connect to the selected source" : "Port open, no vehicle data yet; click to disconnect";
   }
 
   // Alerts that need action. Link state is not repeated here (Connect
@@ -109,9 +109,6 @@
         ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null]]);
     } else if (s === "mag") {
       html += group("MAG", [["Heading", hdg(f.yaw_rad).toFixed(1) + "°"], ["Health", null]]);
-    } else if (s === "params") {
-      renderParams(body);
-      return;
     } else if (s === "wp:home") {
       html += group("HOME", [["Position", "origin (0, 0, 0)"], ["Distance to vehicle", pos ? num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m") : null]]);
       html += '<div class="pnote">The mission plan is edited in the MISSION tab.</div>';
@@ -120,45 +117,8 @@
   }
 
   // ---------- parameters ----------
-  // The list is re-rendered only when it changes and never while a value is
-  // being edited, so typing is not interrupted by the 30 Hz telemetry.
-  let paramList = [], paramKey = "", paramNote = "";
-
-  function renderParams(body) {
-    const editing = body.querySelector("input.pval:focus");
-    const key = JSON.stringify(paramList) + paramNote;
-    if (editing || (key === paramKey && body.querySelector(".params"))) return;
-    paramKey = key;
-    let html = '<div class="pgroup params"><div class="pgroup-head">PARAMETERS <button class="mini" id="btn-params">Refresh</button></div>';
-    if (!paramList.length) {
-      html += '<div class="pnote">No parameters yet. Connect over MAVLink and press Refresh.</div>';
-    }
-    for (const p of paramList) {
-      html += '<div class="prow"><span title="index ' + p.index + '">' + p.name + "</span>" +
-        '<input class="pval" data-name="' + p.name + '" value="' + Number(p.value).toPrecision(6).replace(/\.?0+$/, "") + '"></div>';
-    }
-    if (paramNote) html += '<div class="pnote">' + paramNote + "</div>";
-    html += '<div class="pnote">Saving to the board\'s flash (MAV_CMD_PREFLIGHT_STORAGE, controller F15g) is not wired yet: changes last until the next reset.</div>';
-    body.innerHTML = html + "</div>";
-    $("btn-params").addEventListener("click", refreshParams);
-    for (const inp of body.querySelectorAll("input.pval")) {
-      inp.addEventListener("keydown", async (e) => {
-        if (e.key !== "Enter") return;
-        const v = Number(inp.value);
-        if (!Number.isFinite(v)) { paramNote = inp.dataset.name + ": not a number"; inp.blur(); return; }
-        const err = await window.OxiBridge.setParam(inp.dataset.name, v);
-        paramNote = err ? err : inp.dataset.name + " sent; the vehicle answers with the value in effect";
-        inp.blur();
-      });
-      inp.addEventListener("blur", () => { paramKey = ""; });
-    }
-  }
-
-  async function refreshParams() {
-    const err = await window.OxiBridge.requestParams();
-    paramNote = err || "Requested";
-    paramKey = "";
-  }
+  // Read on connect; edited on VEHICLE > Parameters.
+  let paramList = [];
 
   // Parameters feed the editor, the failsafe chain and the mission's Return leg.
   let paramSig = "";
@@ -241,6 +201,11 @@
     arm.className = lf.armed ? "armed" : "disarmed";
     $("sb-batt").textContent = rep(lf, "battery") ? lf.battery_pct.toFixed(0) + " % · " + lf.battery_v.toFixed(1) + " V" : "-";
     $("sb-runtime").textContent = "t = " + fmtTime(lf.time_us);
+    // Parameter download on connect: commands wait until it is complete.
+    const pt = lf.params_total, pr = lf.params_received;
+    const sp = $("sb-params");
+    sp.textContent = pt > 0 ? (pr < pt ? "loading " + pr + "/" + pt : pt + " loaded") : lf.source === "none" ? "-" : "waiting";
+    sp.className = pt > 0 && pr >= pt ? "ok" : lf.source === "none" ? "" : "warn";
   }
 
   let pending = false;
@@ -292,16 +257,45 @@
     b.addEventListener("click", () => send({ kind: "mode", mode: b.dataset.mode }));
   }
   $("btn-connect").addEventListener("click", async () => {
-    const kind = $("source-select").value;
-    const err = await window.OxiBridge.selectSource(kind, $("source-addr").value.trim());
+    // Connected or waiting: the button closes the link (releases the port).
+    const open = lastFrame && lastFrame.source !== "none";
+    const kind = open ? "none" : $("source-select").value;
+    const addr = kind === "serial" ? $("source-port").value : $("source-addr").value.trim();
+    if (kind === "serial" && !addr && !open) {
+      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No serial port found; plug in the flight controller" }]);
+      return;
+    }
+    if (kind === "serial" && addr) { try { localStorage.setItem("oxideck.port", addr); } catch (e) { /* optional */ } }
+    const err = await window.OxiBridge.selectSource(kind, addr);
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
   });
+  // Serial port picker: the list follows plugging and unplugging; the last
+  // port used is chosen again when present, else a newly appeared one.
+  let knownPorts = [];
+  async function refreshPorts() {
+    const list = await window.OxiBridge.serialPorts();
+    const sel = $("source-port");
+    if (JSON.stringify(list) === JSON.stringify(knownPorts)) return;
+    const fresh = list.find((p) => !knownPorts.includes(p));
+    let want = sel.value;
+    let saved = null;
+    try { saved = localStorage.getItem("oxideck.port"); } catch (e) { /* optional */ }
+    if (!list.includes(want)) want = list.includes(saved) ? saved : fresh || list[0] || "";
+    else if (knownPorts.length > 0 && fresh) want = fresh;
+    knownPorts = list;
+    sel.innerHTML = list.length ? list.map((p) => '<option value="' + p + '">' + p + "</option>").join("")
+      : '<option value="">no port found</option>';
+    sel.value = want;
+  }
+  refreshPorts();
+  setInterval(() => { if ($("source-select").value === "serial") refreshPorts(); }, 1500);
+  $("source-port").addEventListener("mousedown", refreshPorts);
+
   $("source-select").addEventListener("change", (e) => {
-    const v = e.target.value;
-    const addr = $("source-addr");
-    // Sensible default per transport; keep what the user typed otherwise.
-    if (v === "serial" && addr.value.includes(":")) addr.value = "COM6";
-    if (v === "mavlink" && !addr.value.includes(":")) addr.value = "0.0.0.0:14550";
+    const serial = e.target.value === "serial";
+    $("field-port").hidden = !serial;
+    $("field-addr").hidden = serial;
+    if (serial) refreshPorts();
   });
 
   $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });

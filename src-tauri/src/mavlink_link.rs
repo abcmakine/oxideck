@@ -17,8 +17,12 @@
 //! 5 Mission, 6 Return, 7 Land, 8 SafetyOverride. Mode changes are sent as
 //! `MAV_CMD_DO_SET_MODE` (param1 = custom mode enabled, param2 = number).
 //!
-//! **Parameters:** `PARAM_REQUEST_LIST` on request, every `PARAM_VALUE` is
-//! kept by index; `PARAM_SET` is answered by the vehicle with the value in
+//! **Parameters:** as soon as the vehicle's HEARTBEAT is seen the whole list
+//! is requested (`PARAM_REQUEST_LIST`), as Mission Planner and QGroundControl
+//! do; indices still missing after a pause are asked one by one
+//! (`PARAM_REQUEST_READ`). Commands that act on the vehicle wait until the
+//! list is complete; disarm and the bootloader reboot never wait. Every
+//! `PARAM_VALUE` is kept by index; `PARAM_SET` is answered by the vehicle with the value in
 //! effect, which replaces the stored one.
 
 use crate::telemetry::{
@@ -27,7 +31,7 @@ use crate::telemetry::{
 };
 use mavlink::dialects::common::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavParamType,
-    MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_SET_DATA,
+    MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
 };
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
@@ -42,6 +46,10 @@ pub const LINK_TIMEOUT_US: u64 = 2_000_000;
 pub const GCS_SYSTEM_ID: u8 = 255;
 const GCS_COMPONENT_ID: u8 = 190; // MAV_COMP_ID_MISSIONPLANNER aralığı: genel GCS
 const HEARTBEAT_PERIOD_US: u64 = 1_000_000;
+/// No new parameter for this long: ask again (list, or the missing ones).
+const PARAM_RETRY_US: u64 = 1_500_000;
+/// Missing parameters asked for at once.
+const PARAM_READ_BATCH: usize = 16;
 
 /// `custom_mode` -> mode shown in the UI (Oxipilot contract; modes the UI
 /// does not show are `None`).
@@ -339,6 +347,34 @@ impl MavlinkState {
         core::mem::take(&mut self.events)
     }
 
+    /// (received, total) of the vehicle's parameter list; total is 0 until
+    /// the first `PARAM_VALUE`.
+    pub fn param_progress(&self) -> (u16, u16) {
+        let total = self
+            .params
+            .values()
+            .map(|(e, _)| e.count)
+            .max()
+            .unwrap_or(0);
+        let got = self.params.keys().filter(|&&i| i < total).count();
+        (u16::try_from(got).unwrap_or(u16::MAX), total)
+    }
+
+    /// The whole list has arrived.
+    pub fn params_complete(&self) -> bool {
+        let (got, total) = self.param_progress();
+        total > 0 && got >= total
+    }
+
+    /// Indices not received yet, at most `n`.
+    pub fn missing_params(&self, n: usize) -> Vec<u16> {
+        let (_, total) = self.param_progress();
+        (0..total)
+            .filter(|i| !self.params.contains_key(i))
+            .take(n)
+            .collect()
+    }
+
     /// Parameters received so far, by index.
     pub fn params(&self) -> Vec<ParamEntry> {
         self.params.values().map(|(e, _)| e.clone()).collect()
@@ -372,6 +408,50 @@ pub fn reboot_to_bootloader(target: (u8, u8)) -> MavMessage {
     MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
         param1: 3.0,
         command: MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
+/// Serial ports present on this computer, in natural order (COM3 before
+/// COM10), for the connection picker.
+pub fn serial_ports() -> Vec<String> {
+    let names = serial2::SerialPort::available_ports()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    sort_ports(names)
+}
+
+/// Sorts port names by their text, then by their trailing number.
+pub fn sort_ports(mut names: Vec<String>) -> Vec<String> {
+    let key = |s: &String| {
+        let digits = s.len() - s.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        let (head, num) = s.split_at(s.len() - digits);
+        (head.to_string(), num.parse::<u32>().unwrap_or(0))
+    };
+    names.sort_by_key(key);
+    names.dedup();
+    names
+}
+
+/// PARAM_REQUEST_READ for one parameter by index.
+pub fn param_read(system: u8, component: u8, index: u16) -> MavMessage {
+    MavMessage::PARAM_REQUEST_READ(PARAM_REQUEST_READ_DATA {
+        param_index: i16::try_from(index).unwrap_or(-1),
+        target_system: system,
+        target_component: component,
+        param_id: "".into(),
+    })
+}
+
+/// COMMAND_LONG that stores the parameters in the vehicle's flash.
+pub fn save_params(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: 1.0,
+        command: MavCmd::MAV_CMD_PREFLIGHT_STORAGE,
         target_system: target.0,
         target_component: target.1,
         ..COMMAND_LONG_DATA::DEFAULT
@@ -436,6 +516,9 @@ pub struct MavlinkSource {
     last_link: LinkState,
     /// GCS log of this connection (`None` if it could not be opened).
     rec: Option<crate::recorder::Recorder>,
+    /// Parameter download: time of the last request or progress, and how
+    /// many had arrived then (`None`: not started).
+    param_sync: Option<(u64, u16)>,
 }
 
 /// The UDP flavour keeps its old name for callers and tests.
@@ -491,6 +574,39 @@ impl MavlinkSource {
             last_hb_us: None,
             seq: 0,
             last_link: LinkState::Waiting,
+            param_sync: None,
+        }
+    }
+
+    /// Downloads the parameter list once the vehicle is known: the whole
+    /// list first, then the missing indices whenever arrivals stall.
+    fn sync_params(&mut self) {
+        let Some((s, c)) = self.state.target() else {
+            return;
+        };
+        if self.state.params_complete() {
+            return;
+        }
+        let (got, _) = self.state.param_progress();
+        let now = self.time_us;
+        match self.param_sync {
+            Some((_, n)) if n != got => self.param_sync = Some((now, got)),
+            Some((t, _)) if now.saturating_sub(t) < PARAM_RETRY_US => {}
+            _ => {
+                let first = self.param_sync.is_none();
+                self.param_sync = Some((now, got));
+                let missing = self.state.missing_params(PARAM_READ_BATCH);
+                if first || missing.is_empty() {
+                    let _ = self.send(&MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
+                        target_system: s,
+                        target_component: c,
+                    }));
+                } else {
+                    for i in missing {
+                        let _ = self.send(&param_read(s, c, i));
+                    }
+                }
+            }
         }
     }
 
@@ -596,6 +712,7 @@ impl TelemetrySource for MavlinkSource {
             self.last_hb_us = Some(self.time_us);
             let _ = self.send(&gcs_heartbeat());
         }
+        self.sync_params();
         let mut f = *self.state.frame();
         f.time_us = self.time_us;
         f.link = link;
@@ -606,6 +723,7 @@ impl TelemetrySource for MavlinkSource {
             link == LinkState::Connected
         };
         f.logging = self.rec.is_some();
+        (f.params_received, f.params_total) = self.state.param_progress();
         f
     }
 
@@ -630,6 +748,17 @@ impl TelemetrySource for MavlinkSource {
             Command::Arm if self.rec.is_none() => Err(
                 "arming blocked: the GCS log is not recording (see the log folder event)".into(),
             ),
+            // Like Mission Planner / QGroundControl: act on the vehicle only
+            // once its parameters are known. Disarm and the bootloader
+            // reboot never wait.
+            Command::Arm | Command::SetMode(_) | Command::SetParam { .. } | Command::SaveParams
+                if self.state.target().is_some() && !self.state.params_complete() =>
+            {
+                let (got, total) = self.state.param_progress();
+                Err(format!(
+                    "parameters still loading ({got}/{total}); commands wait for the full list"
+                ))
+            }
             Command::Arm | Command::Disarm => match self.state.target() {
                 Some(t) => self.send(&arm_command(t, cmd == Command::Arm)),
                 None => Err("Araç HEARTBEAT'i alınmadı".into()),
@@ -640,6 +769,10 @@ impl TelemetrySource for MavlinkSource {
             },
             Command::RebootToBootloader => match self.state.target() {
                 Some(t) => self.send(&reboot_to_bootloader(t)),
+                None => Err("Araç HEARTBEAT'i alınmadı".into()),
+            },
+            Command::SaveParams => match self.state.target() {
+                Some(t) => self.send(&save_params(t)),
                 None => Err("Araç HEARTBEAT'i alınmadı".into()),
             },
             Command::RequestParams => match self.state.target() {

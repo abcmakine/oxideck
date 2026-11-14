@@ -19,6 +19,7 @@ window.OxiVehicle = (function () {
     ["loop", /^loop us /],
     ["est", /^est us /],
     ["step", /^step max us /],
+    ["ports", /^(ports|port \d)/],
   ];
 
   function esc(t) {
@@ -65,6 +66,7 @@ window.OxiVehicle = (function () {
       h += row("Board / MCU / UID", NA("awaiting a board-info message"));
       h += src("The board image (pins, buses, sensors, motor timers) is on the board; it is not sent over MAVLink.");
       h += row("Baro (F15f)", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", NA());
+      h += lines.ports ? row("Serial ports (ADR-0014)", lines.ports, /^port \d/.test(lines.ports) ? "bad" : "") : row("Serial ports (ADR-0014)", NA());
       h += row("Parameter storage (F15g)", lines.params ? lines.params.replace(/^params: /, "") : "", lines.params && /FAILED|corrupt/.test(lines.params) ? "bad" : "").replace("<b></b>", NA());
       h += head("CONTROL LOOP (1 kHz)");
       const lp = /last (\d+) max (\d+) overruns (\d+)(?: imu err (\d+))?/.exec(lines.loop || "");
@@ -172,6 +174,68 @@ window.OxiVehicle = (function () {
       return h;
     }
 
+    // ADR-0014: what each UART can carry comes from the vehicle (SERn_ALLOW,
+    // a bit per function code); the user's choice is SERn_FUNC, applied at
+    // the vehicle's next boot. Only what the port can do is offered.
+    const FUNCS = [[0, "None"], [1, "MAVLink 2"], [2, "RC receiver (CRSF / ExpressLRS)"],
+      [3, "RC receiver (SBUS)"], [4, "GPS (u-blox UBX)"], [5, "VTX control (SmartAudio)"]];
+    const pending = {};       // SERn_FUNC -> chosen value, not yet sent
+    let portMsg = "";
+
+    function ports() {
+      const n = [1, 2, 3, 4, 5, 6].filter((i) => params["SER" + i + "_ALLOW"] > 0);
+      if (n.length === 0) {
+        // Parameters are read on connect; progress is in the status bar.
+        return row("Ports", NA("no SERn_ALLOW from the vehicle (yet)"));
+      }
+      let h = '<div class="ports">';
+      for (const i of n) {
+        const name = "SER" + i + "_FUNC";
+        const allow = params["SER" + i + "_ALLOW"];
+        const cur = name in pending ? pending[name] : params[name];
+        let opts = '<option value="-1"' + (cur === -1 ? " selected" : "") + ">Board default</option>";
+        for (const [code, label] of FUNCS) {
+          if (allow & (1 << code)) {
+            opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
+          }
+        }
+        h += '<div class="prow"><span>UART' + i + (name in pending ? " *" : "") +
+          '</span><select class="portsel" data-name="' + name + '">' + opts + "</select></div>";
+      }
+      h += "</div>";
+      const dirty = Object.keys(pending).length > 0;
+      h += '<div class="porthead"><button class="btn primary" id="ports-save"' + (dirty ? "" : " disabled") +
+        ">Save and reboot</button> <span>" + esc(portMsg) + "</span></div>";
+      h += '<div class="pnote">Only the functions this port can carry are listed (pins on the board, inverter, MCU). Choices apply after the vehicle restarts; the vehicle is refused if it is armed. The vehicle reports the result as STATUSTEXT "ports ..." on the BOARD AND FIRMWARE card.</div>';
+      return h;
+    }
+
+    async function savePorts() {
+      portMsg = "sending...";
+      render();
+      for (const [name, v] of Object.entries(pending)) {
+        const err = await window.OxiBridge.setParam(name, v);
+        if (err) { portMsg = err; render(); return; }
+      }
+      const err = await window.OxiBridge.saveParams();
+      portMsg = err || "saved; the vehicle restarts and applies them";
+      for (const k of Object.keys(pending)) delete pending[k];
+      render();
+    }
+
+    document.addEventListener("change", (e) => {
+      const s = e.target;
+      if (!s.classList || !s.classList.contains("portsel")) return;
+      const v = Number(s.value);
+      if (v === params[s.dataset.name]) delete pending[s.dataset.name];
+      else pending[s.dataset.name] = v;
+      key = "";
+      render();
+    });
+    document.addEventListener("click", (e) => {
+      if (e.target && e.target.id === "ports-save") savePorts();
+    });
+
     // CRSF/ExpressLRS default order (AETR) and the arm switch on AUX1, as
     // the board had it in Betaflight.
     const RC_NAMES = ["Roll", "Pitch", "Throttle", "Yaw", "AUX1 (arm)", "AUX2 (mode)", "AUX3", "AUX4"];
@@ -205,11 +269,12 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       const put = (id, html) => { $(id).innerHTML = html.split("<b></b>").join(NA()); };
       put("vh-board", board());
+      put("vh-ports", ports());
       put("vh-rc", rcInput());
       put("vh-arm", armChecks());
       put("vh-failsafe", failsafe());
@@ -218,7 +283,74 @@ window.OxiVehicle = (function () {
       put("vh-compliance", compliance());
     }
 
-    render();
+    // ---------- sections ----------
+    let section = "summary";
+    try { section = localStorage.getItem("oxideck.vehicle.section") || section; } catch (e) { /* optional */ }
+    function showSection(name) {
+      if (!document.querySelector('.vsec[data-sec="' + name + '"]')) name = "summary";
+      section = name;
+      for (const b of document.querySelectorAll("#vnav button[data-sec]")) b.classList.toggle("active", b.dataset.sec === name);
+      for (const d of document.querySelectorAll(".vsec")) d.hidden = d.dataset.sec !== name;
+      try { localStorage.setItem("oxideck.vehicle.section", name); } catch (e) { /* optional */ }
+      key = "";
+      pkey = "";
+      render();
+    }
+    for (const b of document.querySelectorAll("#vnav button[data-sec]")) {
+      b.addEventListener("click", () => showSection(b.dataset.sec));
+    }
+
+    // ---------- parameters ----------
+    // Re-rendered only when the list or the filter changes, never while a
+    // value is being edited (Enter sends it, Escape restores it).
+    let plist = [];
+    let pkey = "";
+    function renderParams() {
+      const body = $("vh-params");
+      if (body.querySelector("input.pval:focus")) return;
+      const filter = $("vh-pfilter").value.trim().toUpperCase();
+      const k = JSON.stringify(plist) + "|" + filter;
+      if (k === pkey) return;
+      pkey = k;
+      const shown = plist.filter((p) => !filter || p.name.toUpperCase().includes(filter));
+      if (!plist.length) {
+        body.innerHTML = row("Parameters", NA("not read yet; they are read on connect (status bar: Params)"));
+        return;
+      }
+      let h = '<div class="ptable">';
+      for (const p of shown) {
+        h += '<div class="prow"><span title="index ' + p.index + '">' + esc(p.name) + "</span>" +
+          '<input class="pval" data-name="' + esc(p.name) + '" value="' + Number(p.value).toPrecision(6).replace(/\.?0+$/, "") + '"></div>';
+      }
+      h += "</div>";
+      h += '<div class="pnote">' + shown.length + " of " + plist.length + " shown. Enter sends a value; the vehicle answers with the value in effect. Save params (ribbon) keeps them across a restart.</div>";
+      body.innerHTML = h;
+    }
+    const pnote = (t) => { $("vh-pnote").textContent = t; };
+    $("vh-pfilter").addEventListener("input", renderParams);
+    $("vh-preload").addEventListener("click", async () => {
+      const err = await window.OxiBridge.requestParams();
+      pnote(err || "reading the list again");
+    });
+    $("btn-save-params").addEventListener("click", async () => {
+      const err = await window.OxiBridge.saveParams();
+      pnote(err || "saved; Oxipilot restarts to store them");
+    });
+    $("vh-params").addEventListener("keydown", async (e) => {
+      const inp = e.target;
+      if (!inp.classList.contains("pval")) return;
+      if (e.key === "Escape") { pkey = ""; inp.blur(); renderParams(); return; }
+      if (e.key !== "Enter") return;
+      const val = Number(inp.value);
+      if (!Number.isFinite(val)) { pnote(inp.dataset.name + ": not a number"); return; }
+      const err = await window.OxiBridge.setParam(inp.dataset.name, val);
+      pnote(err || inp.dataset.name + " sent");
+      inp.blur();
+      pkey = "";
+      renderParams();
+    });
+
+    showSection(section);
     return {
       update(f) {
         if (frame && f.source !== frame.source) for (const k of Object.keys(lines)) delete lines[k];
@@ -230,7 +362,9 @@ window.OxiVehicle = (function () {
       params(list) {
         params = {};
         for (const p of list) params[p.name] = Number(p.value);
+        plist = list;
         render();
+        renderParams();
       },
       shown() { key = ""; render(); },
     };

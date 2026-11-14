@@ -68,6 +68,7 @@ button, input, select { font: inherit; color: inherit; }
 .rbtn.active { background: var(--accent-soft); border-color: var(--accent); }
 .rbtn.danger.active { background: rgba(224, 80, 80, .18); border-color: var(--bad); }
 .rfield { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--text-dim); margin-right: 6px; }
+.rfield[hidden] { display: none; }
 .rfield:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 5px; font-size: 11px; color: var(--text); }
 .rfield select, .rfield input:not([type=checkbox]) { background: var(--bg-1); border: 1px solid var(--line);
   border-radius: 2px; padding: 3px 5px; min-width: 120px; }
@@ -207,6 +208,8 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .sb-spacer { flex: 1; }
 #sb-arm.armed { color: var(--accent); }
 #sb-arm.disarmed { color: var(--text-dim); }
+#sb-params.ok { color: var(--ok); }
+#sb-params.warn { color: var(--warn); }
 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--bg-3); border: 2px solid var(--bg-1); border-radius: 5px; }
@@ -280,7 +283,25 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .step i { width: 7px; height: 7px; border: 1px dashed var(--text-faint); border-radius: 50%; margin-top: 4px; }
 
 /* ---------- VEHICLE ---------- */
-#vehicle-view { overflow: auto; background: var(--bg-0); min-height: 0; }
+#vehicle-view { display: grid; grid-template-columns: 170px minmax(0, 1fr); background: var(--bg-0); min-height: 0; }
+#vnav { background: var(--bg-1); border-right: 1px solid var(--line); padding: 6px 0; overflow: auto; }
+#vnav .vnav-head { font-size: 10px; color: var(--text-faint); padding: 8px 12px 4px; letter-spacing: .08em; }
+#vnav button { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 2px solid transparent;
+  padding: 6px 12px; color: var(--text-dim); cursor: pointer; font-size: 12px; }
+#vnav button:hover:not([disabled]) { color: var(--text); background: var(--bg-2); }
+#vnav button.active { color: var(--text); border-left-color: var(--accent); background: var(--accent-soft); }
+#vnav button[disabled] { color: var(--text-faint); cursor: default; }
+.vsec { overflow: auto; min-height: 0; }
+.vsec[hidden] { display: none; }
+.cards.single { grid-template-columns: minmax(280px, 720px); }
+.ptools { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--text-dim); }
+.ptools input { background: var(--bg-0); border: 1px solid var(--line); border-radius: 3px; color: var(--text); padding: 2px 6px; width: 180px; }
+.ptools .btn, .porthead .btn { background: var(--bg-1); color: var(--text); border: 1px solid var(--line);
+  border-radius: 3px; height: 22px; padding: 0 10px; cursor: pointer; font-size: 11px; }
+.ptools .btn:hover { border-color: var(--accent); }
+.ptable .prow input.pval { width: 110px; background: var(--bg-0); border: 1px solid var(--line); border-radius: 3px;
+  color: var(--text); padding: 1px 4px; text-align: right; }
+.ptable .prow input.pval:focus { outline: none; border-color: var(--accent); }
 .cards { display: grid; grid-template-columns: repeat(3, minmax(280px, 1fr)); gap: 8px; padding: 8px; align-items: start; }
 .card { background: var(--bg-1); border: 1px solid var(--line); border-radius: 3px; min-width: 0; }
 .card.wide { grid-row: span 2; }
@@ -312,3 +333,10 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .rcbar .rct i { display: block; height: 100%; background: #4caf50; }
 .rcbar b { text-align: right; font-variant-numeric: tabular-nums; }
 .rcbar.off { opacity: 0.4; }
+
+/* PORTS card */
+.ports .prow select { background: #2a2c30; color: inherit; border: 1px solid #44474d; border-radius: 4px; padding: 2px 6px; }
+.porthead { margin-top: 8px; display: flex; gap: 10px; align-items: center; font-size: 12px; }
+.porthead .btn:hover:not([disabled]) { border-color: var(--accent); }
+.porthead .btn.primary:not([disabled]) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.porthead .btn[disabled] { opacity: 0.45; cursor: default; }

@@ -96,6 +96,93 @@ mod mavlink_link {
         })
     }
 
+    fn param_value(index: u16, count: u16) -> MavMessage {
+        MavMessage::PARAM_VALUE(mavlink::dialects::common::PARAM_VALUE_DATA {
+            param_value: 1.0,
+            param_count: count,
+            param_index: index,
+            param_id: format!("P{index}").as_str().into(),
+            param_type: mavlink::dialects::common::MavParamType::MAV_PARAM_TYPE_INT32,
+        })
+    }
+
+    #[test]
+    fn serial_ports_are_listed_in_natural_order() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            sort_ports(v(&["COM10", "COM3", "COM7", "COM3"])),
+            v(&["COM3", "COM7", "COM10"])
+        );
+        assert_eq!(
+            sort_ports(v(&["/dev/ttyUSB0", "/dev/ttyACM1", "/dev/ttyACM0"])),
+            v(&["/dev/ttyACM0", "/dev/ttyACM1", "/dev/ttyUSB0"])
+        );
+    }
+
+    #[test]
+    fn parameter_progress_names_what_is_missing() {
+        let mut s = MavlinkState::new();
+        assert_eq!(s.param_progress(), (0, 0));
+        assert!(!s.params_complete());
+        for i in [0, 2] {
+            s.apply_datagram(10, &vehicle_frame(&param_value(i, 4)));
+        }
+        assert_eq!(s.param_progress(), (2, 4));
+        assert_eq!(s.missing_params(8), vec![1, 3]);
+        for i in [1, 3] {
+            s.apply_datagram(10, &vehicle_frame(&param_value(i, 4)));
+        }
+        assert!(s.params_complete());
+        assert!(s.missing_params(8).is_empty());
+    }
+
+    #[test]
+    fn commands_wait_for_the_parameter_list_but_disarm_does_not() {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        vehicle
+            .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+            .unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        let to = src.local_addr().unwrap();
+        let mut pkt = vehicle_frame(&armed_heartbeat(3));
+        pkt.extend(vehicle_frame(&param_value(0, 3)));
+        vehicle.send_to(&pkt, to).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let f = src.step(0.01);
+        assert_eq!((f.params_received, f.params_total), (1, 3));
+        let e = src.command(Command::SetMode(FlightMode::Land)).unwrap_err();
+        assert!(e.contains("parameters still loading (1/3)"), "{e}");
+        assert!(src.command(Command::Disarm).is_ok());
+        // Arrivals stall: the missing indices are asked one by one.
+        let _ = src.step(0.5);
+        let _ = src.step(0.5);
+        let _ = src.step(0.5);
+        let _ = src.step(0.5);
+        let mut buf = [0u8; 2048];
+        let mut reads = Vec::new();
+        while let Ok(n) = vehicle.recv(&mut buf) {
+            let mut r = MavlinkReader::new(&buf[..n]);
+            while let Ok((_, m)) = r.read_any_message::<MavMessage>() {
+                if let MavMessage::PARAM_REQUEST_READ(q) = m {
+                    reads.push(q.param_index);
+                }
+            }
+        }
+        assert_eq!(reads, vec![1, 2]);
+    }
+
+    #[test]
+    fn save_params_asks_the_vehicle_to_store_its_parameters() {
+        match save_params((1, 1)) {
+            MavMessage::COMMAND_LONG(c) => {
+                assert_eq!(c.command, MavCmd::MAV_CMD_PREFLIGHT_STORAGE);
+                assert_eq!(c.param1, 1.0);
+                assert_eq!((c.target_system, c.target_component), (1, 1));
+            }
+            m => panic!("{m:?}"),
+        }
+    }
+
     #[test]
     fn rc_channels_show_the_receiver_and_its_link_quality() {
         use mavlink::dialects::common::RC_CHANNELS_DATA;
@@ -308,5 +395,16 @@ mod hub {
         assert_eq!(SourceKind::parse("demo"), None);
         assert_eq!(SourceKind::parse("mavlink"), Some(SourceKind::MavlinkUdp));
         assert_eq!(SourceKind::parse("seri"), None);
+        assert_eq!(SourceKind::parse("none"), Some(SourceKind::Idle));
+    }
+
+    #[test]
+    fn disconnecting_releases_the_link_and_refuses_commands() {
+        let mut h = Hub::new();
+        h.select(SourceKind::MavlinkUdp, Some("127.0.0.1:0"))
+            .unwrap();
+        h.select(SourceKind::Idle, None).unwrap();
+        assert_eq!(h.tick(0.033).0.source, "none");
+        assert!(h.command(Command::RequestParams).is_err());
     }
 }
