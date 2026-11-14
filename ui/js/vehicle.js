@@ -185,7 +185,8 @@ window.OxiVehicle = (function () {
     function ports() {
       const n = [1, 2, 3, 4, 5, 6].filter((i) => params["SER" + i + "_ALLOW"] > 0);
       if (n.length === 0) {
-        return row("Ports", NA("vehicle reports no SERn_ALLOW (connect, then load parameters)"));
+        return row("Ports", NA("no SERn_ALLOW from the vehicle yet")) +
+          '<div class="porthead"><button id="ports-load">Load parameters</button> <span>' + esc(portMsg) + "</span></div>";
       }
       let h = '<div class="ports">';
       for (const i of n) {
@@ -233,6 +234,9 @@ window.OxiVehicle = (function () {
     });
     document.addEventListener("click", (e) => {
       if (e.target && e.target.id === "ports-save") savePorts();
+      if (e.target && e.target.id === "ports-load") {
+        window.OxiBridge.requestParams().then((err) => { portMsg = err || "requested"; render(); });
+      }
     });
 
     // CRSF/ExpressLRS default order (AETR) and the arm switch on AUX1, as
@@ -294,6 +298,7 @@ window.OxiVehicle = (function () {
       params(list) {
         params = {};
         for (const p of list) params[p.name] = Number(p.value);
+        if (portMsg === "requested") portMsg = "";
         render();
       },
       shown() { key = ""; render(); },
