@@ -33,8 +33,11 @@
               <option value="serial" selected>MAVLink USB / serial</option>
             </select>
           </label>
-          <label class="rfield">Address
-            <input id="source-addr" value="COM7" spellcheck="false">
+          <label class="rfield" id="field-port">Port
+            <select id="source-port" title="Serial ports on this computer; the list follows plugging and unplugging"></select>
+          </label>
+          <label class="rfield" id="field-addr" hidden>Address
+            <input id="source-addr" value="0.0.0.0:14550" spellcheck="false">
           </label>
           <button class="rbtn" id="btn-connect" title="Connect to the selected source"><i class="ic ic-link"></i><span>Connect</span></button>
         </div>

@@ -107,6 +107,19 @@ mod mavlink_link {
     }
 
     #[test]
+    fn serial_ports_are_listed_in_natural_order() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            sort_ports(v(&["COM10", "COM3", "COM7", "COM3"])),
+            v(&["COM3", "COM7", "COM10"])
+        );
+        assert_eq!(
+            sort_ports(v(&["/dev/ttyUSB0", "/dev/ttyACM1", "/dev/ttyACM0"])),
+            v(&["/dev/ttyACM0", "/dev/ttyACM1", "/dev/ttyUSB0"])
+        );
+    }
+
+    #[test]
     fn parameter_progress_names_what_is_missing() {
         let mut s = MavlinkState::new();
         assert_eq!(s.param_progress(), (0, 0));

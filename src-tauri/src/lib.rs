@@ -75,6 +75,11 @@ fn reboot_bootloader(state: tauri::State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn serial_ports() -> Vec<String> {
+    mavlink_link::serial_ports()
+}
+
+#[tauri::command]
 fn save_params(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().command(Command::SaveParams)
 }
@@ -232,6 +237,7 @@ pub fn run() {
             disarm,
             set_mode,
             select_source,
+            serial_ports,
             reboot_bootloader,
             request_params,
             save_params,

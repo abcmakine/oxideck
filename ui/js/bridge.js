@@ -49,6 +49,10 @@ window.OxiBridge = (function () {
       if (!hasTauri) return [];
       try { return await tauri.core.invoke("params"); } catch (e) { return []; }
     },
+    async serialPorts() {
+      if (!hasTauri) return [];
+      try { return await tauri.core.invoke("serial_ports"); } catch (e) { return []; }
+    },
     async saveParams() {
       if (!hasTauri) return "No vehicle in the browser page";
       try { await tauri.core.invoke("save_params"); return null; } catch (e) { return String(e); }

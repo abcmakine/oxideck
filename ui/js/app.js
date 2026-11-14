@@ -300,15 +300,42 @@
     // Connected or waiting: the button closes the link (releases the port).
     const open = lastFrame && lastFrame.source !== "none";
     const kind = open ? "none" : $("source-select").value;
-    const err = await window.OxiBridge.selectSource(kind, $("source-addr").value.trim());
+    const addr = kind === "serial" ? $("source-port").value : $("source-addr").value.trim();
+    if (kind === "serial" && !addr && !open) {
+      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No serial port found; plug in the flight controller" }]);
+      return;
+    }
+    if (kind === "serial" && addr) { try { localStorage.setItem("oxideck.port", addr); } catch (e) { /* optional */ } }
+    const err = await window.OxiBridge.selectSource(kind, addr);
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
   });
+  // Serial port picker: the list follows plugging and unplugging; the last
+  // port used is chosen again when present, else a newly appeared one.
+  let knownPorts = [];
+  async function refreshPorts() {
+    const list = await window.OxiBridge.serialPorts();
+    const sel = $("source-port");
+    if (JSON.stringify(list) === JSON.stringify(knownPorts)) return;
+    const fresh = list.find((p) => !knownPorts.includes(p));
+    let want = sel.value;
+    let saved = null;
+    try { saved = localStorage.getItem("oxideck.port"); } catch (e) { /* optional */ }
+    if (!list.includes(want)) want = list.includes(saved) ? saved : fresh || list[0] || "";
+    else if (knownPorts.length > 0 && fresh) want = fresh;
+    knownPorts = list;
+    sel.innerHTML = list.length ? list.map((p) => '<option value="' + p + '">' + p + "</option>").join("")
+      : '<option value="">no port found</option>';
+    sel.value = want;
+  }
+  refreshPorts();
+  setInterval(() => { if ($("source-select").value === "serial") refreshPorts(); }, 1500);
+  $("source-port").addEventListener("mousedown", refreshPorts);
+
   $("source-select").addEventListener("change", (e) => {
-    const v = e.target.value;
-    const addr = $("source-addr");
-    // Sensible default per transport; keep what the user typed otherwise.
-    if (v === "serial" && addr.value.includes(":")) addr.value = "COM6";
-    if (v === "mavlink" && !addr.value.includes(":")) addr.value = "0.0.0.0:14550";
+    const serial = e.target.value === "serial";
+    $("field-port").hidden = !serial;
+    $("field-addr").hidden = serial;
+    if (serial) refreshPorts();
   });
 
   $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });

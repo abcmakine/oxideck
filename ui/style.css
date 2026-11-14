@@ -68,6 +68,7 @@ button, input, select { font: inherit; color: inherit; }
 .rbtn.active { background: var(--accent-soft); border-color: var(--accent); }
 .rbtn.danger.active { background: rgba(224, 80, 80, .18); border-color: var(--bad); }
 .rfield { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--text-dim); margin-right: 6px; }
+.rfield[hidden] { display: none; }
 .rfield:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 5px; font-size: 11px; color: var(--text); }
 .rfield select, .rfield input:not([type=checkbox]) { background: var(--bg-1); border: 1px solid var(--line);
   border-radius: 2px; padding: 3px 5px; min-width: 120px; }

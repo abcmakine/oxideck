@@ -414,6 +414,29 @@ pub fn reboot_to_bootloader(target: (u8, u8)) -> MavMessage {
     })
 }
 
+/// Serial ports present on this computer, in natural order (COM3 before
+/// COM10), for the connection picker.
+pub fn serial_ports() -> Vec<String> {
+    let names = serial2::SerialPort::available_ports()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    sort_ports(names)
+}
+
+/// Sorts port names by their text, then by their trailing number.
+pub fn sort_ports(mut names: Vec<String>) -> Vec<String> {
+    let key = |s: &String| {
+        let digits = s.len() - s.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        let (head, num) = s.split_at(s.len() - digits);
+        (head.to_string(), num.parse::<u32>().unwrap_or(0))
+    };
+    names.sort_by_key(key);
+    names.dedup();
+    names
+}
+
 /// PARAM_REQUEST_READ for one parameter by index.
 pub fn param_read(system: u8, component: u8, index: u16) -> MavMessage {
     MavMessage::PARAM_REQUEST_READ(PARAM_REQUEST_READ_DATA {
