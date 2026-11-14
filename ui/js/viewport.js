@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 3B görünüm: zemin ızgarası, eksen göstergesi, görünüm küpü, X-quad modeli,
-// iz ve irtifa çizgisi. three.js (MIT, vendor/three) üzerine kendi yörünge
-// kontrolümüz (sol: döndür, sağ/orta: kaydır, tekerlek: yakınlaştır).
+// 3D view: ground grid, axes, view cube, X-quad model, trail, height line,
+// range rings from home and the mission plan. three.js (MIT, vendor/three)
+// with our own orbit control.
+//
+// Camera modes (setCamera):
+//   chase  behind the vehicle, turns with its heading
+//   top    straight down, north up, like a map; dragging moves the view
+//   free   left drag turns, right/middle (or shift) drag moves
+// In every mode the wheel zooms and a double click returns to the vehicle.
+// The grid follows the view and changes its cell (1, 10, 100 m) with the
+// zoom; the model keeps a minimum size on screen.
 //
 // Koordinatlar: telemetri NED (kuzey, doğu, aşağı). three.js Y-yukarı:
 //   three.x = doğu, three.y = yukarı (-aşağı), three.z = -kuzey.
@@ -11,6 +19,8 @@ window.OxiViewport = (function () {
   const T = window.THREE;
   const MODEL_SCALE = 4; // 450 mm'lik çerçeve 5 m'de görünür olsun diye görsel büyütme
   const TRAIL_MAX = 4000;
+  const RADIUS_MAX = 3000;
+  const CHASE_PHI = 1.13; // camera 25 degrees above the horizon
 
   const nedToThree = (n) => new T.Vector3(n[1], -n[2], -n[0]);
 
@@ -96,11 +106,12 @@ window.OxiViewport = (function () {
     return new T.CanvasTexture(c);
   }
 
-  function create(canvas, cubeCanvas) {
+  // `ui`: { arrow, scale } - the off-screen arrow and the grid size label.
+  function create(canvas, cubeCanvas, ui) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     const scene = new T.Scene();
-    const camera = new T.PerspectiveCamera(45, 1, 0.05, 2000);
+    const camera = new T.PerspectiveCamera(45, 1, 0.05, 30000);
 
     scene.add(new T.HemisphereLight(0xdfe6f0, 0x2a2b30, 0.9));
     const sun = new T.DirectionalLight(0xffffff, 1.1);
@@ -134,6 +145,26 @@ window.OxiViewport = (function () {
     const home = new T.Mesh(new T.RingGeometry(0.5, 0.56, 48), new T.MeshBasicMaterial({ color: 0x8d9199, side: T.DoubleSide }));
     home.rotation.x = -Math.PI / 2; home.position.y = 0.004; scene.add(home);
     const hLabel = textSprite("H", "#8d9199", 0.5); hLabel.position.set(0.8, 0.05, 0.8); scene.add(hLabel);
+
+    // Range rings around home, labelled on the north side.
+    const rings = new T.Group();
+    for (const r of [10, 25, 50, 100, 250, 500, 1000]) {
+      const pts = [];
+      for (let i = 0; i < 128; i++) {
+        const a = (i / 128) * 2 * Math.PI;
+        pts.push(new T.Vector3(r * Math.sin(a), 0.006, -r * Math.cos(a)));
+      }
+      rings.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(pts),
+        new T.LineBasicMaterial({ color: 0x565b64, transparent: true, opacity: 0.8 })));
+      const l = textSprite(r + " m", "#8d9199", Math.max(0.5, r * 0.05));
+      l.position.set(0, Math.max(0.3, r * 0.02), -r);
+      rings.add(l);
+    }
+    scene.add(rings);
+
+    // Mission plan: the route at its heights, a marker and number per item.
+    const missionGroup = new T.Group();
+    scene.add(missionGroup);
 
     const accent = new T.Color(css("--accent") || "#f08a24");
     const quad = buildQuad(accent);
@@ -178,12 +209,20 @@ window.OxiViewport = (function () {
         to: { theta: orbit.theta + d, phi, radius: radius || orbit.radius, target: target ? target.clone() : orbit.target.clone() } };
     }
 
-    let navMode = "orbit";
+    let cam = "free";
+    let lastYaw = 0;
+    let gridCell = 0;
+    const shortest = (d) => { while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d; };
+    const leaveChase = () => {
+      if (cam !== "chase") return;
+      cam = "free";
+      api.onCameraChange && api.onCameraChange(cam);
+    };
     let drag = null;
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     canvas.addEventListener("pointerdown", (e) => {
       canvas.setPointerCapture(e.pointerId);
-      const pan = e.button === 1 || e.button === 2 || (e.button === 0 && (navMode === "pan" || e.shiftKey));
+      const pan = e.button === 1 || e.button === 2 || e.shiftKey || cam === "top";
       drag = { x: e.clientX, y: e.clientY, pan };
       canvas.classList.add("dragging");
       anim = null;
@@ -197,9 +236,11 @@ window.OxiViewport = (function () {
         const right = new T.Vector3().setFromMatrixColumn(camera.matrix, 0);
         const up = new T.Vector3().setFromMatrixColumn(camera.matrix, 1);
         orbit.target.addScaledVector(right, -dx * s).addScaledVector(up, dy * s);
+        leaveChase();
         api.follow = false;
         api.onFollowChange && api.onFollowChange(false);
       } else {
+        leaveChase();
         orbit.theta -= dx * 0.008;
         orbit.phi = Math.min(Math.PI - 0.01, Math.max(0.01, orbit.phi - dy * 0.008));
       }
@@ -209,8 +250,12 @@ window.OxiViewport = (function () {
     canvas.addEventListener("pointercancel", end);
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
-      orbit.radius = Math.min(300, Math.max(1.5, orbit.radius * Math.exp(e.deltaY * 0.001)));
+      orbit.radius = Math.min(RADIUS_MAX, Math.max(1.5, orbit.radius * Math.exp(e.deltaY * 0.001)));
     }, { passive: false });
+    canvas.addEventListener("dblclick", () => {
+      api.follow = true;
+      api.onFollowChange && api.onFollowChange(true);
+    });
 
     // --- görünüm küpü ---
     const cubeRenderer = new T.WebGLRenderer({ canvas: cubeCanvas, antialias: true, alpha: true });
@@ -274,8 +319,38 @@ window.OxiViewport = (function () {
     const api = {
       follow: true,
       onFollowChange: null,
-      setNavMode(m) { navMode = m; },
-      zoom(f) { orbit.radius = Math.min(300, Math.max(1.5, orbit.radius * f)); },
+      onCameraChange: null,
+      camera() { return cam; },
+      setCamera(m) {
+        cam = m;
+        if (m === "chase") {
+          api.follow = true;
+          animateTo(-lastYaw, CHASE_PHI, Math.min(orbit.radius, 25), lastPos || orbit.target);
+        } else if (m === "top") {
+          api.follow = true;
+          animateTo(0, 0.0001, Math.max(orbit.radius, 20), lastPos || orbit.target);
+        }
+        api.onFollowChange && api.onFollowChange(api.follow);
+        api.onCameraChange && api.onCameraChange(cam);
+      },
+      // points: [{ n, e, alt }] in the local frame (home at the origin).
+      setMission(points) {
+        missionGroup.clear();
+        if (!points || points.length === 0) return;
+        const at = points.map((p) => new T.Vector3(p.e, p.alt, -p.n));
+        missionGroup.add(new T.Line(new T.BufferGeometry().setFromPoints(at),
+          new T.LineBasicMaterial({ color: 0x6fa8dc })));
+        at.forEach((p, i) => {
+          const m = new T.Mesh(new T.OctahedronGeometry(0.35), new T.MeshBasicMaterial({ color: 0x6fa8dc }));
+          m.position.copy(p);
+          const l = textSprite(String(i + 1), "#9cc4ea", 0.7);
+          l.position.set(p.x, p.y + 0.9, p.z);
+          const stem = new T.Line(new T.BufferGeometry().setFromPoints([p, new T.Vector3(p.x, 0, p.z)]),
+            new T.LineBasicMaterial({ color: 0x6fa8dc, transparent: true, opacity: 0.35 }));
+          missionGroup.add(m, l, stem);
+        });
+      },
+      zoom(f) { orbit.radius = Math.min(RADIUS_MAX, Math.max(1.5, orbit.radius * f)); },
       home() { animateTo(Math.PI * 0.25, Math.PI * 0.36, 14, lastPos || new T.Vector3(0, 2, 0)); },
       fit() {
         // izi ve aracı kapsayan küre
@@ -293,12 +368,15 @@ window.OxiViewport = (function () {
       },
       show(opts) {
         gridGroup.visible = opts.grid; trail.visible = opts.trail;
+        rings.visible = opts.rings; missionGroup.visible = opts.mission;
+        if (ui && ui.scale) ui.scale.hidden = !opts.grid;
         drop.visible = opts.dropline; shadow.visible = opts.dropline;
       },
       clearTrail() { trailN = 0; trailGeo.setDrawRange(0, 0); },
       // Kareyi sahneye uygular. live=false ise iz büyütülmez (geçmişi gezinme).
       update(f, live) {
         const p = nedToThree(f.pos_ned_m);
+        lastYaw = f.yaw_rad;
         quad.position.copy(p);
         quad.position.y += 0.06 * MODEL_SCALE;
         // three Euler 'YXZ' = sapma, yunuslama, yatış (bkz. dosya başı eşlemesi)
@@ -334,8 +412,38 @@ window.OxiViewport = (function () {
         if (anim.t >= 1) anim = null;
       } else if (api.follow && lastPos) {
         orbit.target.lerp(new T.Vector3(lastPos.x, Math.max(lastPos.y, 1), lastPos.z), 0.08);
+        if (cam === "chase") orbit.theta += shortest(-lastYaw - orbit.theta) * 0.06;
       }
       applyCamera();
+      // The grid follows the view; its cell grows with the distance.
+      const cell = orbit.radius < 60 ? 1 : orbit.radius < 600 ? 10 : 100;
+      if (cell !== gridCell) {
+        gridCell = cell;
+        gridGroup.scale.set(cell, 1, cell);
+        if (ui && ui.scale) ui.scale.textContent = "grid " + cell + " m / " + 5 * cell + " m";
+      }
+      const snap = 5 * cell;
+      gridGroup.position.set(Math.round(orbit.target.x / snap) * snap, 0, Math.round(orbit.target.z / snap) * snap);
+      // The model keeps a minimum size on screen.
+      quad.scale.setScalar(Math.max(MODEL_SCALE, orbit.radius * 0.28));
+      // An arrow at the edge when the vehicle is outside the view.
+      if (ui && ui.arrow) {
+        let off = false;
+        if (lastPos) {
+          const q = lastPos.clone().project(camera);
+          const behind = q.z > 1;
+          if (behind || Math.abs(q.x) > 1 || Math.abs(q.y) > 1) {
+            off = true;
+            let x = behind ? -q.x : q.x, y = behind ? -q.y : q.y;
+            const k = 0.92 / Math.max(Math.abs(x), Math.abs(y), 1e-6);
+            x *= k; y *= k;
+            ui.arrow.style.left = ((x + 1) / 2 * 100) + "%";
+            ui.arrow.style.top = ((1 - y) / 2 * 100) + "%";
+            ui.arrow.style.transform = "rotate(" + Math.atan2(-y, x) + "rad)";
+          }
+        }
+        ui.arrow.hidden = !off;
+      }
       renderer.render(scene, camera);
       // küp kamerası ana kameranın yönünü izler
       const dir = new T.Vector3().subVectors(camera.position, orbit.target).normalize();

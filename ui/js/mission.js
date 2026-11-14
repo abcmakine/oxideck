@@ -398,6 +398,15 @@ window.OxiMission = (function () {
         if (v !== rtlAlt) { rtlAlt = v; render(true); }
       },
       shown() { resize(); if (!fitted) { fitted = true; fit(); } },
+      // The planned route for the 3D view: take-off point and waypoints.
+      route() {
+        const out = [];
+        for (const it of items) {
+          if (it.type === "takeoff") out.push({ n: 0, e: 0, alt: it.alt });
+          else if (it.type === "wp") out.push({ n: it.n, e: it.e, alt: it.alt });
+        }
+        return out;
+      },
     };
   }
 

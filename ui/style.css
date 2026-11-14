@@ -137,16 +137,46 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 #view-home:hover { color: var(--text); border-color: var(--accent); }
 #hud { position: absolute; left: 12px; top: 10px; font-family: var(--mono); color: var(--text-dim);
   background: rgba(27, 28, 31, .65); border: 1px solid var(--line-soft); padding: 6px 10px; border-radius: 3px; }
-.hud-row { display: grid; grid-template-columns: 34px 64px 28px; align-items: baseline; }
+.hud-row { display: grid; grid-template-columns: 40px 64px 34px; align-items: baseline; }
 .hud-row b { color: var(--text); font-size: 16px; text-align: right; font-weight: 500; }
 .hud-row small { padding-left: 4px; }
 #navbar { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); display: flex;
   background: rgba(43, 45, 49, .92); border: 1px solid var(--line); border-radius: 3px; padding: 2px; gap: 1px; }
 #navbar button { width: 30px; height: 26px; background: none; border: 1px solid transparent; border-radius: 2px;
   color: var(--text-dim); cursor: pointer; font-size: 14px; }
+#navbar button.wide { width: auto; padding: 0 9px; font-size: 12px; }
+#navbar .sep { width: 1px; background: var(--line); margin: 3px 3px; }
+#layers { position: absolute; bottom: 46px; left: 50%; transform: translateX(-50%); display: grid; gap: 3px;
+  background: rgba(43, 45, 49, .96); border: 1px solid var(--line); border-radius: 3px; padding: 8px 12px;
+  font-size: 12px; min-width: 190px; z-index: 3; }
+#layers[hidden] { display: none; }
+#layers .lhead { color: var(--text-dim); font-size: 10px; letter-spacing: .08em; margin-top: 4px; }
+#layers label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+#compass { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); width: 280px; height: 30px;
+  overflow: hidden; background: rgba(27, 28, 31, .65); border: 1px solid var(--line-soft); border-radius: 3px;
+  font-family: var(--mono); }
+#compass-tape { position: absolute; top: 0; left: 0; height: 100%; will-change: transform; }
+#compass-tape span { position: absolute; top: 12px; transform: translateX(-50%); font-size: 11px; color: var(--text-dim); }
+#compass-tape span.card { color: var(--text); font-weight: 600; }
+#compass-tape em { position: absolute; top: 0; width: 1px; height: 6px; background: var(--text-dim); }
+#compass-tape em.big { height: 10px; background: var(--text); }
+#compass > i { position: absolute; left: 50%; top: 0; width: 0; height: 0; margin-left: -5px;
+  border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 7px solid var(--accent); }
+#horizon { position: absolute; left: 12px; bottom: 12px; width: 96px; height: 96px; }
+.hz-sky { fill: #3b6ea5; } .hz-gnd { fill: #6b4f2e; }
+.hz-line { stroke: #e8e8e8; stroke-width: 1; }
+.hz-rim { fill: none; stroke: var(--line); stroke-width: 2; }
+.hz-plane { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; }
+#offscreen { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; display: grid; place-items: center;
+  color: var(--accent); font-size: 20px; pointer-events: none; z-index: 2; }
+#offscreen[hidden] { display: none; }
+#gridscale { position: absolute; right: 12px; bottom: 12px; font-family: var(--mono); font-size: 11px;
+  color: var(--text-dim); background: rgba(27, 28, 31, .65); border: 1px solid var(--line-soft);
+  padding: 2px 8px; border-radius: 3px; }
+#hud[hidden], #compass[hidden], #horizon[hidden] { display: none; }
 #navbar button:hover { color: var(--text); background: var(--bg-3); }
 #navbar button.active { color: var(--text); border-color: var(--accent); }
-#replay-banner { position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+#replay-banner { position: absolute; top: 48px; left: 50%; transform: translateX(-50%);
   background: var(--accent-soft); border: 1px solid var(--accent); padding: 3px 10px; border-radius: 3px; }
 #replay-banner a { color: var(--accent); }
 
