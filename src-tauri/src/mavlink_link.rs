@@ -378,6 +378,17 @@ pub fn reboot_to_bootloader(target: (u8, u8)) -> MavMessage {
     })
 }
 
+/// COMMAND_LONG that stores the parameters in the vehicle's flash.
+pub fn save_params(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: 1.0,
+        command: MavCmd::MAV_CMD_PREFLIGHT_STORAGE,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
 /// Arm/disarm için COMMAND_LONG iletisi.
 pub fn arm_command(target: (u8, u8), arm: bool) -> MavMessage {
     MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
@@ -640,6 +651,10 @@ impl TelemetrySource for MavlinkSource {
             },
             Command::RebootToBootloader => match self.state.target() {
                 Some(t) => self.send(&reboot_to_bootloader(t)),
+                None => Err("Araç HEARTBEAT'i alınmadı".into()),
+            },
+            Command::SaveParams => match self.state.target() {
+                Some(t) => self.send(&save_params(t)),
                 None => Err("Araç HEARTBEAT'i alınmadı".into()),
             },
             Command::RequestParams => match self.state.target() {

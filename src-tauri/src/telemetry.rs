@@ -258,6 +258,10 @@ pub enum Command {
     RebootToBootloader,
     /// Ask the vehicle for all parameters.
     RequestParams,
+    /// Store the vehicle's parameters in its flash
+    /// (`MAV_CMD_PREFLIGHT_STORAGE`, param1 1); Oxipilot firmware restarts
+    /// to write them, so choices that apply at boot take effect.
+    SaveParams,
     /// Change a parameter; the vehicle answers with the value in effect.
     SetParam {
         /// Name.

@@ -97,6 +97,18 @@ mod mavlink_link {
     }
 
     #[test]
+    fn save_params_asks_the_vehicle_to_store_its_parameters() {
+        match save_params((1, 1)) {
+            MavMessage::COMMAND_LONG(c) => {
+                assert_eq!(c.command, MavCmd::MAV_CMD_PREFLIGHT_STORAGE);
+                assert_eq!(c.param1, 1.0);
+                assert_eq!((c.target_system, c.target_component), (1, 1));
+            }
+            m => panic!("{m:?}"),
+        }
+    }
+
+    #[test]
     fn rc_channels_show_the_receiver_and_its_link_quality() {
         use mavlink::dialects::common::RC_CHANNELS_DATA;
         let bytes = vehicle_frame(&MavMessage::RC_CHANNELS(RC_CHANNELS_DATA {

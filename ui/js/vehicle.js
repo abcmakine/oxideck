@@ -19,6 +19,7 @@ window.OxiVehicle = (function () {
     ["loop", /^loop us /],
     ["est", /^est us /],
     ["step", /^step max us /],
+    ["ports", /^(ports|port \d)/],
   ];
 
   function esc(t) {
@@ -65,6 +66,7 @@ window.OxiVehicle = (function () {
       h += row("Board / MCU / UID", NA("awaiting a board-info message"));
       h += src("The board image (pins, buses, sensors, motor timers) is on the board; it is not sent over MAVLink.");
       h += row("Baro (F15f)", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", NA());
+      h += lines.ports ? row("Serial ports (ADR-0014)", lines.ports, /^port \d/.test(lines.ports) ? "bad" : "") : row("Serial ports (ADR-0014)", NA());
       h += row("Parameter storage (F15g)", lines.params ? lines.params.replace(/^params: /, "") : "", lines.params && /FAILED|corrupt/.test(lines.params) ? "bad" : "").replace("<b></b>", NA());
       h += head("CONTROL LOOP (1 kHz)");
       const lp = /last (\d+) max (\d+) overruns (\d+)(?: imu err (\d+))?/.exec(lines.loop || "");
@@ -172,6 +174,67 @@ window.OxiVehicle = (function () {
       return h;
     }
 
+    // ADR-0014: what each UART can carry comes from the vehicle (SERn_ALLOW,
+    // a bit per function code); the user's choice is SERn_FUNC, applied at
+    // the vehicle's next boot. Only what the port can do is offered.
+    const FUNCS = [[0, "None"], [1, "MAVLink 2"], [2, "RC receiver (CRSF / ExpressLRS)"],
+      [3, "RC receiver (SBUS)"], [4, "GPS (u-blox UBX)"], [5, "VTX control (SmartAudio)"]];
+    const pending = {};       // SERn_FUNC -> chosen value, not yet sent
+    let portMsg = "";
+
+    function ports() {
+      const n = [1, 2, 3, 4, 5, 6].filter((i) => params["SER" + i + "_ALLOW"] > 0);
+      if (n.length === 0) {
+        return row("Ports", NA("vehicle reports no SERn_ALLOW (connect, then load parameters)"));
+      }
+      let h = '<div class="ports">';
+      for (const i of n) {
+        const name = "SER" + i + "_FUNC";
+        const allow = params["SER" + i + "_ALLOW"];
+        const cur = name in pending ? pending[name] : params[name];
+        let opts = '<option value="-1"' + (cur === -1 ? " selected" : "") + ">Board default</option>";
+        for (const [code, label] of FUNCS) {
+          if (allow & (1 << code)) {
+            opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
+          }
+        }
+        h += '<div class="prow"><span>UART' + i + (name in pending ? " *" : "") +
+          '</span><select class="portsel" data-name="' + name + '">' + opts + "</select></div>";
+      }
+      h += "</div>";
+      const dirty = Object.keys(pending).length > 0;
+      h += '<div class="porthead"><button id="ports-save"' + (dirty ? "" : " disabled") +
+        ">Save and reboot</button> <span>" + esc(portMsg) + "</span></div>";
+      h += '<div class="pnote">Only the functions this port can carry are listed (pins on the board, inverter, MCU). Choices apply after the vehicle restarts; the vehicle is refused if it is armed. The vehicle reports the result as STATUSTEXT "ports ..." on the BOARD AND FIRMWARE card.</div>';
+      return h;
+    }
+
+    async function savePorts() {
+      portMsg = "sending...";
+      render();
+      for (const [name, v] of Object.entries(pending)) {
+        const err = await window.OxiBridge.setParam(name, v);
+        if (err) { portMsg = err; render(); return; }
+      }
+      const err = await window.OxiBridge.saveParams();
+      portMsg = err || "saved; the vehicle restarts and applies them";
+      for (const k of Object.keys(pending)) delete pending[k];
+      render();
+    }
+
+    document.addEventListener("change", (e) => {
+      const s = e.target;
+      if (!s.classList || !s.classList.contains("portsel")) return;
+      const v = Number(s.value);
+      if (v === params[s.dataset.name]) delete pending[s.dataset.name];
+      else pending[s.dataset.name] = v;
+      key = "";
+      render();
+    });
+    document.addEventListener("click", (e) => {
+      if (e.target && e.target.id === "ports-save") savePorts();
+    });
+
     // CRSF/ExpressLRS default order (AETR) and the arm switch on AUX1, as
     // the board had it in Betaflight.
     const RC_NAMES = ["Roll", "Pitch", "Throttle", "Yaw", "AUX1 (arm)", "AUX2 (mode)", "AUX3", "AUX4"];
@@ -205,11 +268,12 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       const put = (id, html) => { $(id).innerHTML = html.split("<b></b>").join(NA()); };
       put("vh-board", board());
+      put("vh-ports", ports());
       put("vh-rc", rcInput());
       put("vh-arm", armChecks());
       put("vh-failsafe", failsafe());

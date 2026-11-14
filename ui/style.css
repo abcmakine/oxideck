@@ -312,3 +312,8 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .rcbar .rct i { display: block; height: 100%; background: #4caf50; }
 .rcbar b { text-align: right; font-variant-numeric: tabular-nums; }
 .rcbar.off { opacity: 0.4; }
+
+/* PORTS card */
+.ports .prow select { background: #2a2c30; color: inherit; border: 1px solid #44474d; border-radius: 4px; padding: 2px 6px; }
+.porthead { margin-top: 8px; display: flex; gap: 10px; align-items: center; font-size: 12px; }
+.porthead button[disabled] { opacity: 0.5; }
