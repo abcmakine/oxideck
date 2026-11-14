@@ -38,6 +38,7 @@ window.OxiVehicle = (function () {
     let params = {};           // name -> value
     let frame = null;
     let key = "";
+    const shownHtml = {};     // card id -> html last written
 
     function kindOf(t) {
       for (const [k, re] of KINDS) if (re.test(t)) return k;
@@ -174,12 +175,19 @@ window.OxiVehicle = (function () {
       return h;
     }
 
-    // ADR-0014: what each UART can carry comes from the vehicle (SERn_ALLOW,
-    // a bit per function code); the user's choice is SERn_FUNC, applied at
-    // the vehicle's next boot. Only what the port can do is offered.
-    const FUNCS = [[0, "None"], [1, "MAVLink 2"], [2, "RC receiver (CRSF / ExpressLRS)"],
-      [3, "RC receiver (SBUS)"], [4, "GPS (u-blox UBX)"], [5, "VTX control (SmartAudio)"]];
-    const pending = {};       // SERn_FUNC -> chosen value, not yet sent
+    // ADR-0014: the user gives each UART a role (SERn_FUNC); the protocol is
+    // a setting of the device (RC_PROTO, in the Radio section). What a UART
+    // can carry comes from the vehicle (SERn_ALLOW, a bit per protocol:
+    // 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio); a role is offered
+    // when one of its protocols fits. Applied at the vehicle's next boot.
+    const RC_ROLE = 2;
+    const RC_BITS = (1 << 2) | (1 << 3);
+    // [SERn_FUNC code, label, SERn_ALLOW bits of the role's protocols]
+    const ROLES = [[0, "None", 1], [1, "Telemetry (MAVLink 2)", 1 << 1],
+      [RC_ROLE, "RC receiver", RC_BITS], [3, "GPS", 1 << 4], [4, "VTX control", 1 << 5]];
+    // [RC_PROTO code, label, SERn_ALLOW bit]
+    const RC_PROTOS = [[1, "CRSF / ExpressLRS", 1 << 2], [2, "SBUS", 1 << 3]];
+    const pending = {};       // parameter name -> chosen value, not yet sent
     let portMsg = "";
 
     function ports() {
@@ -194,8 +202,8 @@ window.OxiVehicle = (function () {
         const allow = params["SER" + i + "_ALLOW"];
         const cur = name in pending ? pending[name] : params[name];
         let opts = '<option value="-1"' + (cur === -1 ? " selected" : "") + ">Board default</option>";
-        for (const [code, label] of FUNCS) {
-          if (allow & (1 << code)) {
+        for (const [code, label, bits] of ROLES) {
+          if (allow & bits) {
             opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
           }
         }
@@ -203,11 +211,40 @@ window.OxiVehicle = (function () {
           '</span><select class="portsel" data-name="' + name + '">' + opts + "</select></div>";
       }
       h += "</div>";
-      const dirty = Object.keys(pending).length > 0;
-      h += '<div class="porthead"><button class="btn primary" id="ports-save"' + (dirty ? "" : " disabled") +
-        ">Save and reboot</button> <span>" + esc(portMsg) + "</span></div>";
-      h += '<div class="pnote">Only the functions this port can carry are listed (pins on the board, inverter, MCU). Choices apply after the vehicle restarts; the vehicle is refused if it is armed. The vehicle reports the result as STATUSTEXT "ports ..." on the BOARD AND FIRMWARE card.</div>';
+      h += saveRow();
+      h += '<div class="pnote">Choose what is plugged into each port; only what the port can carry is listed (pins on the board, inverter, MCU). The receiver protocol is in the Radio section. Choices apply after the vehicle restarts; the vehicle is refused if it is armed. The vehicle reports the result as STATUSTEXT "ports ..." on the BOARD AND FIRMWARE card.</div>';
       return h;
+    }
+
+    function saveRow() {
+      const dirty = Object.keys(pending).length > 0;
+      return '<div class="porthead"><button class="btn primary ports-save"' + (dirty ? "" : " disabled") +
+        ">Save and reboot</button> <span>" + esc(portMsg) + "</span></div>";
+    }
+
+    // The receiver protocol, limited to what the port with the RC role can
+    // carry (every port, while the role is still the board's default: the
+    // ground station does not know the board file).
+    function rcProtocol() {
+      if (!("RC_PROTO" in params)) return row("Protocol", NA("no RC_PROTO from the vehicle (yet)"));
+      const val = (n) => (n in pending ? pending[n] : params[n]);
+      let allow = 0, any = 0;
+      for (let i = 1; i <= 6; i++) {
+        const a = params["SER" + i + "_ALLOW"] || 0;
+        any |= a;
+        if (val("SER" + i + "_FUNC") === RC_ROLE) allow |= a;
+      }
+      if (allow === 0) allow = any;
+      const cur = val("RC_PROTO");
+      let opts = '<option value="0"' + (cur === 0 ? " selected" : "") + ">Board default</option>";
+      for (const [code, label, bit] of RC_PROTOS) {
+        if (allow & bit || cur === code) {
+          opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
+        }
+      }
+      return '<div class="ports"><div class="prow"><span>Protocol' + ("RC_PROTO" in pending ? " *" : "") +
+        '</span><select class="portsel" data-name="RC_PROTO">' + opts + "</select></div></div>" + saveRow() +
+        '<div class="pnote">Which port the receiver is on is chosen in the Ports section. Only protocols that port can carry are listed (SBUS needs an inverted input). Applies after the vehicle restarts.</div>';
     }
 
     async function savePorts() {
@@ -233,7 +270,7 @@ window.OxiVehicle = (function () {
       render();
     });
     document.addEventListener("click", (e) => {
-      if (e.target && e.target.id === "ports-save") savePorts();
+      if (e.target && e.target.classList && e.target.classList.contains("ports-save")) savePorts();
     });
 
     // CRSF/ExpressLRS default order (AETR) and the arm switch on AUX1, as
@@ -272,9 +309,16 @@ window.OxiVehicle = (function () {
       const k = JSON.stringify([lines, params, pending, portMsg, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
-      const put = (id, html) => { $(id).innerHTML = html.split("<b></b>").join(NA()); };
+      // Only touch a card whose content changed: live RC bars must not
+      // rebuild (and close) a select the user has open in another card.
+      const put = (id, html) => {
+        if (shownHtml[id] === html) return;
+        shownHtml[id] = html;
+        $(id).innerHTML = html.split("<b></b>").join(NA());
+      };
       put("vh-board", board());
       put("vh-ports", ports());
+      put("vh-rcproto", rcProtocol());
       put("vh-rc", rcInput());
       put("vh-arm", armChecks());
       put("vh-failsafe", failsafe());
