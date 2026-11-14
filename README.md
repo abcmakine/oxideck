@@ -23,12 +23,12 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 |---|---|
 | Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **SETTINGS** (grid / trail / height line, accent orange/blue) |
 | Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), address, Connect · MOTORS: Arm, Disarm · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
-| Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Parameters, Mission (Home) |
+| Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Mission (Home) |
 | Centre: 3D view | Ground grid (1 m / 5 m), world axes (N, E, U), home ring (H), X-quad model, trail, dashed height line, ALT/V-S/HDG top left, **view cube** top right (click a face, ⌂ = home view), navigation bar at the bottom |
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
 | Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
-| VEHICLE tab (design) | Board and firmware (from STATUSTEXT), arming checks, failsafe chain, estimator, core events, compliance. `docs/screenshots/vehicle.png` |
+| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, arming checks, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Parameters**; VTX, Motors and Sensors are planned. `docs/screenshots/vehicle.png` |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -201,12 +201,29 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
 - **Modes** use the Oxipilot `custom_mode` contract (ADR-0011 in the
   Oxipilot repository): 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission,
   6 Return, 7 Land; mode buttons send `MAV_CMD_DO_SET_MODE`.
-- **Parameters:** select *Parameters* in the browser tree, press *Refresh*
-  (`PARAM_REQUEST_LIST`), edit a value and press Enter (`PARAM_SET`). The
-  vehicle answers with the value in effect, so a refused change shows the
-  old value again.
-- **Board over USB:** choose *MAVLink USB / serial* and the COM port
-  (e.g. `COM6`). Oxipilot firmware reports its boot status as STATUSTEXT
+- **Parameters are read on connect** (`src-tauri/src/mavlink_link.rs`,
+  `sync_params`): the first vehicle HEARTBEAT starts `PARAM_REQUEST_LIST`;
+  indices still missing after 1.5 s are asked one by one
+  (`PARAM_REQUEST_READ`). Arm, mode, parameter and save commands are
+  refused until the list is complete (disarm and the bootloader reboot
+  never wait). The list is dropped when the link times out and read again
+  when the vehicle is back, so a reboot never leaves stale values. Progress
+  is in the status bar.
+- **Editing parameters:** VEHICLE → *Parameters*: search, edit a value and
+  press Enter (`PARAM_SET`; Escape restores). The vehicle answers with the
+  value in effect, so a refused change shows the old value again. *Save
+  params* in the ribbon sends `MAV_CMD_PREFLIGHT_STORAGE`.
+- **Serial ports** (ADR-0014 in the Oxipilot repository), two questions in
+  two places. VEHICLE → *Ports*: what is plugged into each UART, a role
+  (`SERn_FUNC`: board default, none, telemetry, RC receiver, GPS, VTX).
+  VEHICLE → *Radio*: which protocol the receiver speaks (`RC_PROTO`: board
+  default, CRSF / ExpressLRS, SBUS) and the live channels. The vehicle
+  says what each port can carry (`SERn_ALLOW`, a bit per protocol), so only
+  roles and protocols that fit are offered; OxiDeck has no copy of the
+  board file. *Save and reboot* sends the changes and stores them; they
+  apply at the vehicle's next boot.
+- **Board over USB:** choose *MAVLink USB / serial* and pick the COM port
+  from the list (refreshed while disconnected). Oxipilot firmware reports its boot status as STATUSTEXT
   (shown under *Vehicle message*; a failed boot check also raises a
   CRITICAL alert). *Bootloader* reboots the board into USB DFU for
   flashing (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 3). Serial I/O
@@ -219,7 +236,8 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   remains. **Arming is refused while the GCS log is not recording**
   (disarm is never blocked); a red alert shows it.
 - **Connect button** shows the link: grey *Connect* (no source), amber
-  *Waiting* (port open, no vehicle data), green *Connected*.
+  *Waiting* (port open, no vehicle data), green *Connected*. Pressing it
+  while a source is open disconnects.
 - **AI interface (MCP, read-only):** `http://127.0.0.1:7845/mcp`
   (Streamable HTTP, JSON responses; `OXIDECK_MCP_PORT` overrides). Tools:
   `get_vehicle_status`, `get_events`, `get_parameters`, `list_logs`,
