@@ -21,7 +21,9 @@
 //! is requested (`PARAM_REQUEST_LIST`), as Mission Planner and QGroundControl
 //! do; indices still missing after a pause are asked one by one
 //! (`PARAM_REQUEST_READ`). Commands that act on the vehicle wait until the
-//! list is complete; disarm and the bootloader reboot never wait. Every
+//! list is complete; disarm and the bootloader reboot never wait. When the
+//! link goes silent the list is dropped and read again on return, because
+//! the vehicle may have restarted with other values. Every
 //! `PARAM_VALUE` is kept by index; `PARAM_SET` is answered by the vehicle with the value in
 //! effect, which replaces the stored one.
 
@@ -358,6 +360,11 @@ impl MavlinkState {
             .unwrap_or(0);
         let got = self.params.keys().filter(|&&i| i < total).count();
         (u16::try_from(got).unwrap_or(u16::MAX), total)
+    }
+
+    /// Drops the parameters received so far (the link was lost).
+    pub fn forget_params(&mut self) {
+        self.params.clear();
     }
 
     /// The whole list has arrived.
@@ -703,6 +710,13 @@ impl TelemetrySource for MavlinkSource {
                 _ => "MAVLink verisi kesildi (2 s)",
             };
             self.state.push(self.time_us, EventKind::Link, t.into());
+            if link != LinkState::Connected {
+                // The vehicle may come back restarted (Save and reboot, a
+                // watchdog reset, new firmware): what it has is read again
+                // rather than trusted from before the silence.
+                self.state.forget_params();
+                self.param_sync = None;
+            }
             self.last_link = link;
         }
         let due = self
@@ -712,7 +726,9 @@ impl TelemetrySource for MavlinkSource {
             self.last_hb_us = Some(self.time_us);
             let _ = self.send(&gcs_heartbeat());
         }
-        self.sync_params();
+        if link == LinkState::Connected {
+            self.sync_params();
+        }
         let mut f = *self.state.frame();
         f.time_us = self.time_us;
         f.link = link;

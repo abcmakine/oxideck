@@ -172,6 +172,44 @@ mod mavlink_link {
     }
 
     #[test]
+    fn parameters_are_read_again_after_the_link_was_silent() {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        let to = src.local_addr().unwrap();
+        let mut pkt = vehicle_frame(&armed_heartbeat(3));
+        pkt.extend(vehicle_frame(&param_value(0, 1)));
+        vehicle.send_to(&pkt, to).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let f = src.step(0.01);
+        assert_eq!((f.params_received, f.params_total), (1, 1));
+        // More than the 2 s link timeout without a message.
+        for _ in 0..6 {
+            let _ = src.step(0.5);
+        }
+        let f = src.step(0.01);
+        assert_eq!((f.params_received, f.params_total), (0, 0));
+        assert!(src.params().is_empty());
+        // The vehicle is back: the list is asked for again.
+        vehicle.set_nonblocking(true).unwrap();
+        let mut buf = [0u8; 2048];
+        while vehicle.recv(&mut buf).is_ok() {}
+        vehicle
+            .send_to(&vehicle_frame(&armed_heartbeat(3)), to)
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let _ = src.step(0.01);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let mut asked = false;
+        while let Ok(n) = vehicle.recv(&mut buf) {
+            let mut r = MavlinkReader::new(&buf[..n]);
+            while let Ok((_, m)) = r.read_any_message::<MavMessage>() {
+                asked |= matches!(m, MavMessage::PARAM_REQUEST_LIST(_));
+            }
+        }
+        assert!(asked);
+    }
+
+    #[test]
     fn save_params_asks_the_vehicle_to_store_its_parameters() {
         match save_params((1, 1)) {
             MavMessage::COMMAND_LONG(c) => {
