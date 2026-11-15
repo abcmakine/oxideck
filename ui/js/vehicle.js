@@ -216,16 +216,38 @@ window.OxiVehicle = (function () {
       return h;
     }
 
-    // ---------- motors (Oxipilot ADR-0015) ----------
-    // Positions of the quad-X frame, as OUTn_FUNC codes 1..4, with where
-    // they sit in the picture and the spin the controller expects
-    // (props in: front right and rear left counter-clockwise).
-    const POSITIONS = [
-      [1, "Front right", 240, 80, "ccw"], [2, "Rear left", 80, 220, "ccw"],
-      [3, "Front left", 80, 80, "cw"], [4, "Rear right", 240, 220, "cw"]];
-    // OUTn_FUNC = -1: Betaflight's numbering (M1 rear right, M2 front right,
-    // M3 rear left, M4 front left), as the vehicle resolves it.
-    const DEFAULT_OUT = [4, 1, 2, 3, 0, 0, 0, 0];
+    // ---------- motors (Oxipilot ADR-0015, frames ADR-0016) ----------
+    // Each frame (FRAME_TYPE): its motors in the vehicle's order, as
+    // [name, forward, right, spin]; spin "ccw" = yaw sign +1. The same
+    // tables as core_vehicle::Frame::geometry.
+    const H = Math.SQRT1_2, C30 = 0.8660254, C22 = 0.9238795, S22 = 0.3826834;
+    const FRAMES = [
+      ["Quad X", [["Front right", H, H, "ccw"], ["Rear left", -H, -H, "ccw"], ["Front left", H, -H, "cw"], ["Rear right", -H, H, "cw"]]],
+      ["Quad +", [["Rear", -1, 0, "cw"], ["Right", 0, 1, "ccw"], ["Left", 0, -1, "ccw"], ["Front", 1, 0, "cw"]]],
+      ["Hexa X", [["Rear right", -C30, 0.5, "ccw"], ["Front right", C30, 0.5, "ccw"], ["Rear left", -C30, -0.5, "cw"],
+        ["Front left", C30, -0.5, "cw"], ["Right", 0, 1, "cw"], ["Left", 0, -1, "ccw"]]],
+      ["Hexa +", [["Rear right", -0.5, C30, "ccw"], ["Front right", 0.5, C30, "cw"], ["Rear left", -0.5, -C30, "ccw"],
+        ["Front left", 0.5, -C30, "cw"], ["Front", 1, 0, "ccw"], ["Rear", -1, 0, "cw"]]],
+      ["Octo X", [["Mid-front left", S22, -C22, "ccw"], ["Front right", C22, S22, "ccw"], ["Mid-rear right", -S22, C22, "ccw"],
+        ["Rear left", -C22, -S22, "ccw"], ["Front left", C22, -S22, "cw"], ["Mid-front right", S22, C22, "cw"],
+        ["Rear right", -C22, S22, "cw"], ["Mid-rear left", -S22, -C22, "cw"]]],
+      ["Octo +", [["Front left", H, -H, "ccw"], ["Front right", H, H, "ccw"], ["Rear right", -H, H, "ccw"], ["Rear left", -H, -H, "ccw"],
+        ["Front", 1, 0, "cw"], ["Right", 0, 1, "cw"], ["Rear", -1, 0, "cw"], ["Left", 0, -1, "cw"]]],
+    ];
+    // The frame the vehicle flies: FRAME_TYPE as stored (a change applies
+    // after the restart that saving causes).
+    const frameCode = () => { const f = params.FRAME_TYPE; return f >= 0 && f < FRAMES.length ? f : 0; };
+    // [code 1.., name, x, y, spin] for the picture.
+    function positions() {
+      const motors = FRAMES[frameCode()][1];
+      const R = motors.length > 4 ? 105 : 95;
+      return motors.map(([name, fwd, right, dir], i) => [i + 1, name, 160 + right * R, 150 - fwd * R, dir]);
+    }
+    // OUTn_FUNC = -1 as the vehicle resolves it: quad X follows Betaflight's
+    // printed numbering (M1 rear right, M2 front right, M3 rear left, M4
+    // front left); the other frames list their motors in Betaflight's order,
+    // so output n drives motor n.
+    const defaultOut = (k) => (frameCode() === 0 ? [4, 1, 2, 3][k - 1] || 0 : k <= FRAMES[frameCode()][1].length ? k : 0);
     let propsOff = false;     // the safety switch; reset when the section is left
     let throttlePct = 5;
     let spinning = 0;         // output being spun (1-based), 0 none
@@ -234,10 +256,11 @@ window.OxiVehicle = (function () {
     let motorMsg = "";
 
     const val = (n) => (n in pending ? pending[n] : params[n]);
-    const outCode = (k) => { const v = val("OUT" + k + "_FUNC"); return v === -1 ? DEFAULT_OUT[k - 1] : v; };
+    const outCode = (k) => { const v = val("OUT" + k + "_FUNC"); return v === -1 ? defaultOut(k) : v; };
 
     function motorOutputs() {
-      const n = [1, 2, 3, 4, 5, 6, 7, 8].filter((k) => k <= 4 || params["OUT" + k + "_FUNC"] > 0);
+      const m = Math.max(4, FRAMES[frameCode()][1].length);
+      const n = [1, 2, 3, 4, 5, 6, 7, 8].filter((k) => k <= m || params["OUT" + k + "_FUNC"] > 0);
       return n.filter((k) => ("OUT" + k + "_FUNC") in params);
     }
 
@@ -246,23 +269,25 @@ window.OxiVehicle = (function () {
     // After a test, the rotors are buttons: click the one that turned.
     function frameSvg(byPos) {
       const pick = lastSpun && propsOff;
-      let g = '<svg class="mframe" viewBox="0 0 320 300">';
-      g += '<line class="arm" x1="80" y1="80" x2="240" y2="220"/><line class="arm" x1="240" y1="80" x2="80" y2="220"/>';
+      const pos = positions();
+      const rr = pos.length > 6 ? 24 : pos.length > 4 ? 30 : 40;
+      let g = '<svg class="mframe" viewBox="-10 -10 340 320">';
+      for (const [, , x, y] of pos) g += '<line class="arm" x1="160" y1="150" x2="' + x + '" y2="' + y + '"/>';
       g += '<rect class="body" x="132" y="122" width="56" height="56" rx="8"/>';
       g += '<path class="nose" d="M160 104l-10 14h20z"/><text class="lbl" x="160" y="150">FRONT</text>';
-      for (const [code, name, x, y, dir] of POSITIONS) {
+      for (const [code, name, x, y, dir] of pos) {
         const outs = byPos[code] || [];
         const spin = outs.includes(spinning);
         g += '<g class="mpos' + (pick ? " pick" : "") + '" data-pos="' + code + '">';
-        g += '<circle class="rotor' + (spin ? " spin" : "") + '" cx="' + x + '" cy="' + y + '" r="40"/>';
+        g += '<circle class="rotor' + (spin ? " spin" : "") + '" cx="' + x + '" cy="' + y + '" r="' + rr + '"/>';
         // Expected spin: three quarters of a circle with an arrow head.
         const cw = dir === "cw";
-        const r = 22, sx = x, sy = y - r, ex = cw ? x - r : x + r, ey = y;
+        const r = Math.round(rr * 0.55), sx = x, sy = y - r, ex = cw ? x - r : x + r, ey = y;
         g += '<path class="dir" d="M' + sx + " " + sy + " A" + r + " " + r + " 0 1 " + (cw ? 1 : 0) + " " + ex + " " + ey + '"/>';
         // Both arcs end on the side moving upwards: an upward arrow head.
         g += '<path class="dirhead" d="M' + (ex - 6) + " " + (ey + 8) + "L" + ex + " " + ey + "L" + (ex + 6) + " " + (ey + 8) + '"/>';
-        g += '<text class="out" x="' + x + '" y="' + (y - 52) + '">' + (outs.length ? outs.map((k) => "M" + k).join(" + ") : "no output") + "</text>";
-        g += '<text class="lbl" x="' + x + '" y="' + (y + 54) + '">' + esc(name) + " · " + (cw ? "CW" : "CCW") + "</text>";
+        g += '<text class="out" x="' + x + '" y="' + (y - rr - 10) + '">' + (outs.length ? outs.map((k) => "M" + k).join(" + ") : "no output") + "</text>";
+        g += '<text class="lbl" x="' + x + '" y="' + (y + rr + 12) + '">' + esc(name) + " · " + (cw ? "CW" : "CCW") + "</text>";
         g += "</g>";
       }
       return g + "</svg>";
@@ -275,10 +300,16 @@ window.OxiVehicle = (function () {
       const outs = motorOutputs();
       const byPos = {};
       for (const k of outs) { const c = outCode(k); (byPos[c] = byPos[c] || []).push(k); }
-      const bad = POSITIONS.filter(([c]) => (byPos[c] || []).length !== 1).map(([, n]) => n);
+      const pos = positions();
+      const bad = pos.filter(([c]) => (byPos[c] || []).length !== 1).map(([, n]) => n);
       const rev = val("MOT_REV") || 0;
       let h = '<div class="mwarn"><b>Remove the propellers.</b> The test spins one motor while the vehicle is disarmed, for as long as you hold its button. A motor with a propeller can cut you or throw the vehicle.' +
         '<label><input type="checkbox" id="m-props"' + (propsOff ? " checked" : "") + "> Propellers are removed, I take responsibility</label></div>";
+      const fcur = val("FRAME_TYPE") >= 0 ? val("FRAME_TYPE") : 0;
+      let fopts = "";
+      FRAMES.forEach(([name], i) => { fopts += '<option value="' + i + '"' + (fcur === i ? " selected" : "") + ">" + name + "</option>"; });
+      h += '<div class="mthr"><span>Frame</span><select id="m-frame" class="mselect-frame">' + fopts + "</select>" +
+        (unsaved.has("FRAME_TYPE") ? "<span>applies after <i>Save to the vehicle</i> (the vehicle restarts)</span>" : "") + "</div>";
       h += '<ol class="msteps"><li>Hold an output\'s button below and watch which motor turns.</li>' +
         "<li>Click that motor in the picture" + (lastSpun ? " (now: <b>M" + lastSpun + "</b>)" : "") + ".</li>" +
         "<li>If it turned against the arrow, tick <i>reversed</i>. Then save and reboot.</li></ol>";
@@ -291,7 +322,7 @@ window.OxiVehicle = (function () {
         const name = "OUT" + k + "_FUNC";
         const cur = outCode(k);
         let opts = '<option value="0"' + (cur === 0 ? " selected" : "") + ">No motor</option>";
-        for (const [code, label] of POSITIONS) {
+        for (const [code, label] of pos) {
           opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
         }
         h += '<div class="mrow' + (lastSpun === k ? " last" : "") + '"><b>M' + k + (unsaved.has(name) ? " *" : "") + "</b>" +
@@ -380,6 +411,7 @@ window.OxiVehicle = (function () {
     document.addEventListener("change", (e) => {
       const t = e.target;
       if (t.id === "m-props") { propsOff = t.checked; if (!propsOff) { stopSpin(); lastSpun = 0; } key = ""; render(); }
+      if (t.id === "m-frame") { sendLive("FRAME_TYPE", Number(t.value)); key = ""; render(); }
       if (t.classList && t.classList.contains("mselect")) assignMotor(Number(t.dataset.name.slice(3, 4)), Number(t.value));
       if (t.classList && t.classList.contains("revbox")) {
         const bit = 1 << Number(t.dataset.bit);

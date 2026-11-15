@@ -3,6 +3,9 @@
 //! (simge + uygulama manifesti) derleme anında üretir.
 
 fn main() {
+    // tauri-build does not watch the icons: without this a new icon.ico
+    // never reaches the .exe (the old Windows resource is reused).
+    println!("cargo:rerun-if-changed=icons");
     tauri_build::build();
 
     // Test ikilileri de Common-Controls v6 manifestini taşımalı; yoksa
