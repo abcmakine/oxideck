@@ -239,16 +239,26 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   The frame tables are a copy of the vehicle's
   (`core_vehicle::Frame::geometry`); a self-check at start disables the
   section if a table is not a balanced frame.
-- **Arm and mode switches**, VEHICLE → *Radio* → ARM AND MODES: arm
-  channel (`RC_ARM_CH`), mode channel (`RC_MODE_CH`) and the mode of each
-  of its six positions (`RC_MODE1..6`, the live position highlighted),
-  stick channels (`RC_MAP_*`). Two functions on one channel are flagged:
-  the vehicle refuses to arm.
-- **Video transmitter**, VEHICLE → *VTX*: what the transmitter reports
-  (SmartAudio version, channel, frequency, power) and its settings: band
-  and channel (`VTX_BAND`, `VTX_CHANNEL`; "leave as it is" keeps the
-  transmitter's own), power when armed (`VTX_POWER`), lowest power while
-  disarmed (`VTX_LOW_DISARM`). Live, then *Save to the vehicle*.
+- **Switches and flight modes** (Oxipilot ADR-0015, ADR-0017), VEHICLE →
+  *Radio*, as in QGroundControl: each function (Arm, Flight mode, Return,
+  Kill) and each stick has a channel; press *Detect* and move the switch
+  or stick on the transmitter and the channel that moved is taken
+  (`detectStep` in `ui/js/vehicle.js`: the first channel that changes by
+  more than 300 us). The flight-mode switch has six slots (`RC_MODE1..6`)
+  with their pulse ranges; the slot the switch is in is highlighted. Two
+  functions on one channel are flagged: the vehicle refuses to arm.
+  Changes are live; *Save to the vehicle* stores them.
+- **Video transmitter** (ADR-0017), VEHICLE → *VTX*: what the transmitter
+  reports (protocol, channel, frequency, power level, pit mode) and its
+  settings: protocol (`VTX_PROTO`: SmartAudio or IRC Tramp), band and
+  channel, power level (`VTX_LEVEL`, the levels the transmitter itself
+  reports) or a power limit (`VTX_POWER`), lowest power and pit mode while
+  disarmed. The **VTX table** (band names, frequencies, power labels) lives
+  in OxiDeck (`localStorage`), not in the vehicle: the standard five bands,
+  or *Import a Betaflight VTX table* (the `.json` files published for
+  nearly every transmitter). A band of the standard table is sent as band
+  and channel number, any other as a frequency (`VTX_FREQ`).
+- **Ports** lists every UART the board has, used or free.
 - **Arm, Disarm and the mode buttons** work with the board firmware as
   well as SITL; the vehicle's answer (armed, or refused and why) arrives
   as a vehicle message.

@@ -20,6 +20,7 @@ window.OxiVehicle = (function () {
     ["est", /^est us /],
     ["step", /^step max us /],
     ["ports", /^(ports|port \d)/],
+    ["vtxlv", /^vtx levels/],
     ["vtx", /^vtx/],
   ];
 
@@ -179,13 +180,13 @@ window.OxiVehicle = (function () {
     // ADR-0014: the user gives each UART a role (SERn_FUNC); the protocol is
     // a setting of the device (RC_PROTO, in the Radio section). What a UART
     // can carry comes from the vehicle (SERn_ALLOW, a bit per protocol:
-    // 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio); a role is offered
+    // 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio, 6 Tramp); a role is offered
     // when one of its protocols fits. Applied at the vehicle's next boot.
     const RC_ROLE = 2;
     const RC_BITS = (1 << 2) | (1 << 3);
     // [SERn_FUNC code, label, SERn_ALLOW bits of the role's protocols]
     const ROLES = [[0, "None", 1], [1, "Telemetry (MAVLink 2)", 1 << 1],
-      [RC_ROLE, "RC receiver", RC_BITS], [3, "GPS", 1 << 4], [4, "VTX control", 1 << 5]];
+      [RC_ROLE, "RC receiver", RC_BITS], [3, "GPS", 1 << 4], [4, "VTX control", (1 << 5) | (1 << 6)]];
     // [RC_PROTO code, label, SERn_ALLOW bit]
     const RC_PROTOS = [[1, "CRSF / ExpressLRS", 1 << 2], [2, "SBUS", 1 << 3]];
     const pending = {};       // parameter name -> chosen value, not yet sent
@@ -440,125 +441,287 @@ window.OxiVehicle = (function () {
       }
     });
 
-    // ---------- arm and mode switches (ADR-0015) ----------
-    const MODES = [[2, "Stabilize"], [3, "AltHold"], [4, "PositionHold"], [5, "Mission"], [6, "Return"]];
-    // Same bands as the vehicle: midpoints of the common six-position pulses.
-    const modePos = (us) => (us < 1230 ? 0 : us < 1360 ? 1 : us < 1490 ? 2 : us < 1620 ? 3 : us < 1750 ? 4 : 5);
-
-    function chanSelect(name, allowNone) {
-      const cur = val(name);
-      let o = allowNone ? '<option value="0"' + (cur === 0 ? " selected" : "") + ">None</option>" : "";
-      for (let c = 1; c <= 16; c++) o += '<option value="' + c + '"' + (cur === c ? " selected" : "") + ">Channel " + c + "</option>";
-      return '<select class="portsel" data-name="' + name + '">' + o + "</select>";
-    }
-
-    // ---------- video transmitter ----------
-    // The vehicle reports the transmitter's own answer as STATUSTEXT
-    // ("vtx sa2.1 5865MHz 14dBm set 0 q N bad B"); the two settings are
-    // parameters and apply at once.
     const dbmToMw = (d) => Math.round(Math.pow(10, d / 10));
     const VTX_MW = [25, 100, 200, 400, 600, 800, 1000];
-    // The standard 5.8 GHz table (MHz), bands in VTX_BAND order 1..5.
-    const VTX_BANDS = [
-      ["A", [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725]],
-      ["B", [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866]],
-      ["E", [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945]],
-      ["F (Fatshark)", [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880]],
-      ["R (Raceband)", [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917]],
+    // ---------- switches (Oxipilot ADR-0015, ADR-0017) ----------
+    // PX4 / QGroundControl style: each function gets a channel, found by
+    // moving the switch ("Detect"); the mode switch has six slots.
+    const MODES = [[2, "Stabilize"], [3, "AltHold"], [4, "PositionHold"], [5, "Mission"], [6, "Return"]];
+    // Same bands as the vehicle: midpoints of the common six-position pulses.
+    const SLOT_EDGES = [1230, 1360, 1490, 1620, 1750];
+    const modePos = (us) => SLOT_EDGES.filter((e) => us >= e).length;
+    const SWITCHES = [
+      ["RC_ARM_CH", "Arm", "low to high arms (throttle at the bottom); low disarms on the ground"],
+      ["RC_MODE_CH", "Flight mode", "six slots, below"],
+      ["RC_RTL_CH", "Return", "high starts Return; low gives the mode switch back"],
+      ["RC_KILL_CH", "Kill", "high stops the motors at once, also in the air"],
     ];
+    const STICKS = [["RC_MAP_ROLL", "Roll"], ["RC_MAP_PITCH", "Pitch"], ["RC_MAP_THR", "Throttle"], ["RC_MAP_YAW", "Yaw"]];
+    // Detect: remember the channels when the button is pressed; the first
+    // channel that then moves by more than 300 us is the one.
+    let detect = null;        // { name, base: [us...], until }
+
+    function detectStep() {
+      if (!detect) return;
+      if (Date.now() > detect.until) { detect = null; key = ""; return; }
+      if (!frame || !(frame.rc_count > 0)) return;
+      for (let i = 0; i < 16; i++) {
+        const us = frame.rc_channels[i], was = detect.base[i];
+        if (us !== 65535 && was !== 65535 && Math.abs(us - was) > 300) {
+          sendLive(detect.name, i + 1);
+          detect = null;
+          key = "";
+          return;
+        }
+      }
+    }
+
+    function chanSelect(name, allowNone) {
+      const cur = params[name];
+      let o = allowNone ? '<option value="0"' + (cur === 0 ? " selected" : "") + ">Not used</option>" : "";
+      for (let c = 1; c <= 16; c++) o += '<option value="' + c + '"' + (cur === c ? " selected" : "") + ">Channel " + c + "</option>";
+      return '<select class="livesel" data-name="' + name + '">' + o + "</select>";
+    }
+
+    function switchRow(name, label, state) {
+      const detecting = detect && detect.name === name;
+      return '<div class="swrow"><b>' + label + (unsaved.has(name) ? " *" : "") + "</b>" + chanSelect(name, name.startsWith("RC_MAP") ? false : true) +
+        '<button class="spinbtn detect' + (detecting ? " on" : "") + '" data-name="' + name + '">' + (detecting ? "Move it now..." : "Detect") + "</button>" +
+        "<span>" + state + "</span></div>";
+    }
+
+    function modes() {
+      if (!("RC_ARM_CH" in params)) return row("Switches", NA("no RC_ARM_CH from the vehicle (yet)"));
+      const live = frame && frame.rc_count > 0;
+      const us = (ch) => (live && ch > 0 && frame.rc_channels[ch - 1] !== 65535 ? frame.rc_channels[ch - 1] : null);
+      const hl = (v) => (v === null ? '<i class="na">no signal</i>' : v >= 1700 ? "<b>high</b> · " + v : v < 1300 ? "low · " + v : "middle · " + v);
+      let h = "";
+      if (!live) h += '<div class="pnote">The transmitter is not connected: Detect needs live channels.</div>';
+      h += head("SWITCHES");
+      for (const [name, label] of SWITCHES) {
+        if (!(name in params)) continue;
+        h += switchRow(name, label, params[name] > 0 ? hl(us(params[name])) : "");
+      }
+      h += head("FLIGHT MODE SLOTS");
+      const modeUs = us(params.RC_MODE_CH);
+      const pos = modeUs === null ? -1 : modePos(modeUs);
+      for (let i = 1; i <= 6; i++) {
+        const name = "RC_MODE" + i;
+        const cur = params[name];
+        let o = "";
+        for (const [code, label] of MODES) o += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + label + "</option>";
+        const lo = i === 1 ? "" : SLOT_EDGES[i - 2], hi = i === 6 ? "" : SLOT_EDGES[i - 1] - 1;
+        h += '<div class="swrow slot' + (pos === i - 1 ? " live" : "") + '"><b>Slot ' + i + (unsaved.has(name) ? " *" : "") + "</b>" +
+          '<select class="livesel" data-name="' + name + '">' + o + "</select><span>" +
+          (i === 1 ? "below " + SLOT_EDGES[0] : i === 6 ? "from " + SLOT_EDGES[4] : lo + " - " + hi) + " us</span><span>" +
+          (pos === i - 1 ? "switch is here" : "") + "</span></div>";
+      }
+      h += head("STICKS");
+      for (const [name, label] of STICKS) h += switchRow(name, label, hl(us(params[name])).replace(/<b>high<\/b>|low|middle/, "").replace(/^ · /, ""));
+      const used = {};
+      let clash = "";
+      for (const [n] of SWITCHES.concat(STICKS)) {
+        const c = params[n];
+        if (c > 0 && used[c]) clash = used[c] + " and " + n + " both use channel " + c;
+        if (c > 0) used[c] = n;
+      }
+      if (clash) h += '<div class="mbad">Arming is refused: ' + esc(clash) + ".</div>";
+      h += '<div class="porthead"><button class="btn primary vsave"' + (unsaved.size ? "" : " disabled") +
+        ">Save to the vehicle</button> <span>" + (unsaved.size ? "changes are live, not stored yet" : "") + "</span></div>";
+      h += '<div class="pnote">Press <i>Detect</i> and move the switch or stick on the transmitter: its channel is found. A 3-position mode switch lands on slots 1, 4 and 6; the slot the switch is in is highlighted. ' +
+        "A switch already high when the vehicle starts must be cycled before it arms. Changes apply at once; <i>Save to the vehicle</i> stores them.</div>";
+      return h;
+    }
+    document.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.classList && t.classList.contains("livesel")) { sendLive(t.dataset.name, Number(t.value)); key = ""; render(); }
+    });
+    document.addEventListener("click", (e) => {
+      const b = e.target.closest && e.target.closest(".detect");
+      if (!b) return;
+      if (detect && detect.name === b.dataset.name) detect = null;
+      else if (frame && frame.rc_count > 0) detect = { name: b.dataset.name, base: frame.rc_channels.slice(), until: Date.now() + 15000 };
+      key = "";
+      render();
+    });
+
+    // ---------- video transmitter (ADR-0017) ----------
+    // The vehicle reports what the transmitter says:
+    //   "vtx sa2.1 A1 5865MHz 25mW L1/4 [pit] q N bad B"
+    //   "vtx levels 25 100 400 800 mW"
+    // The VTX table (bands, frequencies, power labels) lives here, in the
+    // ground station: the standard five bands, or a Betaflight VTX table
+    // file (the community publishes one for nearly every transmitter).
+    const STANDARD_TABLE = {
+      name: "Standard 5.8 GHz (A B E F R)",
+      bands: [
+        { name: "Boscam A", letter: "A", factory: true, freqs: [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725] },
+        { name: "Boscam B", letter: "B", factory: true, freqs: [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866] },
+        { name: "Boscam E", letter: "E", factory: true, freqs: [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945] },
+        { name: "Fatshark", letter: "F", factory: true, freqs: [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880] },
+        { name: "Raceband", letter: "R", factory: true, freqs: [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917] },
+      ],
+      labels: [],
+    };
+    const STD_LETTERS = "ABEFR";
+    let vtxTable = STANDARD_TABLE;
+    let vtxMsg = "";
+    try {
+      const t = JSON.parse(localStorage.getItem("oxideck.vtx.table") || "null");
+      if (t && Array.isArray(t.bands) && t.bands.length) vtxTable = t;
+    } catch (e) { /* storage off or damaged: the standard table */ }
+
+    // A Betaflight VTX table file ({ vtx_table: { bands_list, powerlevels_list } }).
+    function importVtxTable(text, fileName) {
+      const j = JSON.parse(text);
+      const src = j.vtx_table || j;
+      const bands = (src.bands_list || []).map((b) => ({
+        name: String(b.name || b.letter || "?").slice(0, 16),
+        letter: String(b.letter || "?").slice(0, 1),
+        factory: !!b.is_factory_band,
+        freqs: (b.frequencies || []).slice(0, 8).map((f) => Number(f) || 0),
+      })).filter((b) => b.freqs.some((f) => f > 0));
+      if (!bands.length) throw new Error("no bands in this file");
+      const labels = (src.powerlevels_list || []).map((p) => String(p.label || p.value).trim());
+      return { name: String(j.description || fileName || "Imported table").slice(0, 60), bands, labels };
+    }
+
+    // What the standard table index of a band is, when it is one of the
+    // five the vehicle can select by channel number.
+    function stdBand(b) {
+      const i = STD_LETTERS.indexOf(b.letter);
+      return b.factory && i >= 0 && b.freqs.join() === STANDARD_TABLE.bands[i].freqs.join() ? i + 1 : 0;
+    }
 
     function vtx() {
       if (!("VTX_POWER" in params)) return row("VTX", NA("no VTX_POWER from the vehicle (yet)"));
       const line = lines.vtx || "";
-      // "vtx sa2.1 A1 5865MHz 14dBm ..." (the band/channel part is newer).
-      const m = /^vtx sa([\d.]+) (?:([A-Z?]\d) )?(\d+)MHz(?: (\d+)dBm)?/.exec(line);
-      let h = head("TRANSMITTER (SmartAudio)");
+      const m = /^vtx (sa[\d.]+|tramp) (?:([A-Z]\d) )?(\d+)MHz (\S+)mW L(\S+)\/(\d+)( pit)?/.exec(line);
+      const lv = /^vtx levels ((?:\d+ )+)mW/.exec(lines.vtxlv || "");
+      const levels = lv ? lv[1].trim().split(" ").map(Number) : [];
+      let h = head("TRANSMITTER");
       if (m) {
-        h += row("Protocol", "SmartAudio " + m[1], "good");
+        h += row("Protocol", m[1] === "tramp" ? "IRC Tramp" : "SmartAudio " + m[1].slice(2), "good");
         h += row("Channel now", (m[2] ? m[2] + " · " : "") + m[3] + " MHz");
-        h += row("Power now", m[4] ? m[4] + " dBm (about " + dbmToMw(Number(m[4])) + " mW)" : "");
-      } else if (/no SmartAudio answer/.test(line)) {
-        h += row("Transmitter", "no answer (not powered, or not on the VTX port)", "warn");
-        h += '<div class="pnote">An analog VTX is usually powered from the battery, not from USB. Its port is chosen in the Ports section (role: VTX).</div>';
+        h += row("Power now", m[7] ? "pit mode" : m[4] + " mW (level " + m[5] + " of " + m[6] + ")");
+      } else if (/no answer|no SmartAudio answer/.test(line)) {
+        h += row("Transmitter", "no answer (not powered, wrong protocol, or not on the VTX port)", "warn");
+        h += '<div class="pnote">An analog VTX is usually powered from the battery, not from USB. Its port is chosen in the Ports section (role: VTX), its protocol below.</div>';
       } else {
         h += row("Transmitter", NA("waiting for the vehicle's vtx line"));
       }
+      const star = (n) => (unsaved.has(n) ? " *" : "");
       h += head("SETTINGS");
+      h += '<div class="ports">';
+      if ("VTX_PROTO" in params) {
+        const p = params.VTX_PROTO;
+        h += '<div class="prow"><span>Protocol' + star("VTX_PROTO") + '</span><select class="livesel" data-name="VTX_PROTO">' +
+          [[0, "Board default"], [1, "SmartAudio"], [2, "IRC Tramp"]].map(([v, l]) => '<option value="' + v + '"' + (p === v ? " selected" : "") + ">" + l + "</option>").join("") +
+          "</select></div>";
+      }
+      if ("VTX_BAND" in params) {
+        // The selection as band and channel of the table in use.
+        const freq = params.VTX_FREQ > 0 ? params.VTX_FREQ
+          : params.VTX_BAND > 0 ? STANDARD_TABLE.bands[params.VTX_BAND - 1].freqs[params.VTX_CHANNEL - 1] : 0;
+        let bi = -1, ci = -1;
+        vtxTable.bands.forEach((b, i) => { const c = b.freqs.indexOf(freq); if (freq > 0 && bi < 0 && c >= 0) { bi = i; ci = c; } });
+        if (vtxSel.band >= 0 && vtxSel.band < vtxTable.bands.length && freq === 0) bi = vtxSel.band;
+        let bo = '<option value="-1"' + (freq === 0 && bi < 0 ? " selected" : "") + ">Leave as it is</option>";
+        vtxTable.bands.forEach((b, i) => { bo += '<option value="' + i + '"' + (bi === i ? " selected" : "") + ">" + esc(b.letter + " · " + b.name) + "</option>"; });
+        if (freq > 0 && bi < 0) bo += '<option value="-2" selected>' + freq + " MHz (not in this table)</option>";
+        h += '<div class="prow"><span>Band' + star("VTX_BAND") + star("VTX_FREQ") + '</span><select id="vtx-band">' + bo + "</select></div>";
+        let co = bi >= 0 && ci < 0 ? '<option value="-1" selected>Choose...</option>' : "";
+        if (bi >= 0) vtxTable.bands[bi].freqs.forEach((f, c) => { if (f > 0) co += '<option value="' + c + '"' + (ci === c ? " selected" : "") + ">" + (c + 1) + " · " + f + " MHz</option>"; });
+        h += '<div class="prow"><span>Channel' + star("VTX_CHANNEL") + '</span><select id="vtx-chan"' + (bi < 0 ? " disabled" : "") + ">" + co + "</select></div>";
+      }
+      if ("VTX_LEVEL" in params) {
+        const cur = params.VTX_LEVEL;
+        const n = levels.length || vtxTable.labels.length;
+        let po = '<option value="0"' + (cur === 0 ? " selected" : "") + ">By power: at most " + params.VTX_POWER + " mW</option>";
+        for (let i = 1; i <= Math.max(n, cur); i++) {
+          const mw = levels[i - 1], label = vtxTable.labels[i - 1];
+          po += '<option value="' + i + '"' + (cur === i ? " selected" : "") + ">Level " + i +
+            (mw ? " · " + mw + " mW" : "") + (label && String(mw) !== label ? " (" + esc(label) + ")" : "") + "</option>";
+        }
+        h += '<div class="prow"><span>Power when armed' + star("VTX_LEVEL") + '</span><select class="livesel" data-name="VTX_LEVEL">' + po + "</select></div>";
+      }
       const cur = params.VTX_POWER;
       let opts = "";
       for (const mw of VTX_MW.includes(cur) ? VTX_MW : [cur].concat(VTX_MW).sort((a, b) => a - b)) {
         opts += '<option value="' + mw + '"' + (cur === mw ? " selected" : "") + ">" + mw + " mW</option>";
       }
-      h += '<div class="ports">';
-      if ("VTX_BAND" in params) {
-        const band = params.VTX_BAND, ch = params.VTX_CHANNEL;
-        let bo = '<option value="0"' + (band === 0 ? " selected" : "") + ">Leave as it is</option>";
-        VTX_BANDS.forEach(([n], i) => { bo += '<option value="' + (i + 1) + '"' + (band === i + 1 ? " selected" : "") + ">Band " + n + "</option>"; });
-        h += '<div class="prow"><span>Band' + (unsaved.has("VTX_BAND") ? " *" : "") + '</span><select id="vtx-band">' + bo + "</select></div>";
-        let co = "";
-        for (let c = 1; c <= 8; c++) {
-          co += '<option value="' + c + '"' + (ch === c ? " selected" : "") + ">" + c +
-            (band > 0 ? " · " + VTX_BANDS[band - 1][1][c - 1] + " MHz" : "") + "</option>";
-        }
-        h += '<div class="prow"><span>Channel' + (unsaved.has("VTX_CHANNEL") ? " *" : "") + '</span><select id="vtx-chan"' +
-          (band === 0 ? " disabled" : "") + ">" + co + "</select></div>";
+      h += '<div class="prow"><span>Power limit (by power)' + star("VTX_POWER") + '</span><select class="livesel" data-name="VTX_POWER"' +
+        (params.VTX_LEVEL > 0 ? " disabled" : "") + ">" + opts + "</select></div>";
+      h += '<div class="prow"><span>Lowest power while disarmed' + star("VTX_LOW_DISARM") +
+        '</span><label class="mrev"><input type="checkbox" class="livebox" data-name="VTX_LOW_DISARM"' + (params.VTX_LOW_DISARM ? " checked" : "") + "> on</label></div>";
+      if ("VTX_PIT" in params) {
+        h += '<div class="prow"><span>Pit mode while disarmed' + star("VTX_PIT") +
+          '</span><label class="mrev"><input type="checkbox" class="livebox" data-name="VTX_PIT"' + (params.VTX_PIT ? " checked" : "") + "> on</label></div>";
       }
-      h += '<div class="prow"><span>Power when armed' + (unsaved.has("VTX_POWER") ? " *" : "") +
-        '</span><select id="vtx-power">' + opts + "</select></div>";
-      h += '<div class="prow"><span>Lowest power while disarmed' + (unsaved.has("VTX_LOW_DISARM") ? " *" : "") +
-        '</span><label class="mrev"><input type="checkbox" id="vtx-low"' + (params.VTX_LOW_DISARM ? " checked" : "") + "> on</label></div></div>";
+      h += "</div>";
       h += '<div class="porthead"><button class="btn primary vsave"' + (unsaved.size ? "" : " disabled") +
         ">Save to the vehicle</button> <span>" + (unsaved.size ? "changes are live, not stored yet" : "") + "</span></div>";
-      h += '<div class="pnote">Changes apply at once; <i>Save to the vehicle</i> stores them (the vehicle restarts). The vehicle rounds the power down to a level the transmitter has. ' +
-        "25 mW is the 5.8 GHz limit without a licence in Turkey and the EU; check that the chosen frequency is allowed where you fly. " +
-        "With the band left as it is, the transmitter keeps the channel set on its own button.</div>";
+      h += head("VTX TABLE");
+      h += row("In use", esc(vtxTable.name) + " · " + vtxTable.bands.length + " bands" + (vtxTable.labels.length ? " · " + vtxTable.labels.length + " power labels" : ""));
+      h += '<div class="porthead"><button class="btn" id="vtx-import">Import a Betaflight VTX table...</button>' +
+        '<button class="btn" id="vtx-std"' + (vtxTable === STANDARD_TABLE ? " disabled" : "") + ">Use the standard table</button> <span>" + esc(vtxMsg) + '</span><input type="file" id="vtx-file" accept=".json,application/json" hidden></div>';
+      h += '<div class="pnote">Changes apply at once; <i>Save to the vehicle</i> stores them (a protocol change needs the restart that saving causes). ' +
+        "The power levels are the ones the transmitter reports; SmartAudio 1 and 2 have the four classic levels. Pit mode works on SmartAudio 2.1 and Tramp; elsewhere the lowest power is used. " +
+        "A band of the standard table is selected by its channel number (works on transmitters with locked frequencies); any other band by frequency, which some transmitters allow only when unlocked. " +
+        "25 mW is the 5.8 GHz limit without a licence in Turkey and the EU; check that the frequency is allowed where you fly.</div>";
       return h;
+    }
+    const vtxSel = { band: -1 };
+    function setVtxChannel(bi, ci) {
+      const b = vtxTable.bands[bi];
+      const std = stdBand(b);
+      if (std) {
+        sendLive("VTX_FREQ", 0); sendLive("VTX_BAND", std); sendLive("VTX_CHANNEL", ci + 1);
+      } else {
+        sendLive("VTX_BAND", 0); sendLive("VTX_FREQ", b.freqs[ci]);
+      }
     }
     document.addEventListener("change", (e) => {
       const t = e.target;
-      if (t.id === "vtx-power") { sendLive("VTX_POWER", Number(t.value)); key = ""; render(); }
-      if (t.id === "vtx-band") { sendLive("VTX_BAND", Number(t.value)); key = ""; render(); }
-      if (t.id === "vtx-chan") { sendLive("VTX_CHANNEL", Number(t.value)); key = ""; render(); }
-      if (t.id === "vtx-low") { sendLive("VTX_LOW_DISARM", t.checked ? 1 : 0); key = ""; render(); }
+      if (t.id === "vtx-band") {
+        const v = Number(t.value);
+        vtxSel.band = v;
+        if (v === -1) { sendLive("VTX_BAND", 0); sendLive("VTX_FREQ", 0); }
+        else if (v >= 0) {
+          // Keep the channel number when the new band has it.
+          const c = Math.max(0, (params.VTX_CHANNEL || 1) - 1);
+          if (vtxTable.bands[v].freqs[c] > 0) setVtxChannel(v, c);
+        }
+        key = ""; render();
+      }
+      if (t.id === "vtx-chan" && Number(t.value) >= 0) {
+        const bsel = document.getElementById("vtx-band");
+        setVtxChannel(Number(bsel.value), Number(t.value));
+        key = ""; render();
+      }
+      if (t.classList && t.classList.contains("livebox")) { sendLive(t.dataset.name, t.checked ? 1 : 0); key = ""; render(); }
+      if (t.id === "vtx-file" && t.files && t.files[0]) {
+        const file = t.files[0];
+        const rd = new FileReader();
+        rd.onload = () => {
+          try {
+            vtxTable = importVtxTable(String(rd.result), file.name);
+            try { localStorage.setItem("oxideck.vtx.table", JSON.stringify(vtxTable)); } catch (x) { /* optional */ }
+            vtxMsg = "imported";
+          } catch (err) { vtxMsg = "not a VTX table: " + err.message; }
+          key = ""; shownHtml["vh-vtx"] = null; render();
+        };
+        rd.readAsText(file);
+      }
     });
-
-    function modes() {
-      if (!("RC_ARM_CH" in params)) return row("Switches", NA("no RC_ARM_CH from the vehicle (firmware before ADR-0015)"));
-      const live = frame && frame.rc_count > 0;
-      const us = (ch) => (live && ch > 0 && frame.rc_channels[ch - 1] !== 65535 ? frame.rc_channels[ch - 1] : null);
-      const armUs = us(val("RC_ARM_CH"));
-      const modeUs = us(val("RC_MODE_CH"));
-      let h = '<div class="ports">';
-      h += '<div class="prow"><span>Arm switch' + ("RC_ARM_CH" in pending ? " *" : "") + "</span>" + chanSelect("RC_ARM_CH", true) + "</div>";
-      h += row("Arm switch now", armUs === null ? "" : armUs > 1700 ? "high (arm)" : armUs < 1300 ? "low (disarm)" : "middle");
-      h += '<div class="prow"><span>Mode switch' + ("RC_MODE_CH" in pending ? " *" : "") + "</span>" + chanSelect("RC_MODE_CH", true) + "</div>";
-      const pos = modeUs === null ? -1 : modePos(modeUs);
-      for (let i = 1; i <= 6; i++) {
-        const name = "RC_MODE" + i;
-        const cur = val(name);
-        let o = "";
-        for (const [code, label] of MODES) o += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + label + "</option>";
-        h += '<div class="modepos' + (pos === i - 1 ? " live" : "") + '"><span>Position ' + i + (name in pending ? " *" : "") +
-          '</span><select class="portsel" data-name="' + name + '">' + o + "</select></div>";
+    document.addEventListener("click", (e) => {
+      if (e.target.id === "vtx-import") document.getElementById("vtx-file").click();
+      if (e.target.id === "vtx-std") {
+        vtxTable = STANDARD_TABLE; vtxMsg = "";
+        try { localStorage.removeItem("oxideck.vtx.table"); } catch (x) { /* optional */ }
+        key = ""; render();
       }
-      h += head("Stick channels");
-      for (const [n, label] of [["RC_MAP_ROLL", "Roll"], ["RC_MAP_PITCH", "Pitch"], ["RC_MAP_THR", "Throttle"], ["RC_MAP_YAW", "Yaw"]]) {
-        h += '<div class="prow"><span>' + label + (n in pending ? " *" : "") + "</span>" + chanSelect(n, false) + "</div>";
-      }
-      h += "</div>";
-      const used = {};
-      let clash = "";
-      for (const n of ["RC_MAP_ROLL", "RC_MAP_PITCH", "RC_MAP_THR", "RC_MAP_YAW", "RC_ARM_CH", "RC_MODE_CH"]) {
-        const c = val(n);
-        if (c > 0 && used[c]) clash = used[c] + " and " + n + " both use channel " + c;
-        if (c > 0) used[c] = n;
-      }
-      if (clash) h += '<div class="mbad">Arming is refused: ' + esc(clash) + ".</div>";
-      h += saveRow();
-      h += '<div class="pnote">The arm switch arms when it goes from low to high with the throttle at the bottom (a switch already high must be cycled), and disarms when low on the ground or at low throttle. ' +
-        "A 3-position mode switch lands on positions 1, 4 and 6. The highlighted position is the one the switch is in now. Defaults suit ExpressLRS/CRSF (AETR, AUX1 arm, AUX2 mode).</div>";
-      return h;
-    }
+    });
 
     function saveRow() {
       const dirty = Object.keys(pending).length > 0;
@@ -650,7 +813,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, propsOff, spinning, lastSpun, motorMsg, unsaved.size, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, detect && detect.name, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, unsaved.size, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -750,6 +913,7 @@ window.OxiVehicle = (function () {
         if (frame && f.source !== frame.source) for (const k of Object.keys(lines)) delete lines[k];
         frame = f;
         if (f.status_text) lines[kindOf(f.status_text)] = f.status_text;
+        detectStep();
         if (document.getElementById("vehicle-view").hidden) return;
         render();
       },
