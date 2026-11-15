@@ -858,15 +858,27 @@ window.OxiVehicle = (function () {
     }
 
     // ---------- parameters ----------
-    // Re-rendered only when the list or the filter changes, never while a
-    // value is being edited (Enter sends it, Escape restores it).
+    // Edits are kept here until "Save" writes them to the vehicle
+    // (PARAM_SET each) and stores them (PREFLIGHT_STORAGE; Oxipilot
+    // restarts to do that). Re-rendered only when the list, the filter or
+    // the edits change, never while a value is being typed.
     let plist = [];
     let pkey = "";
+    const pedits = {};        // name -> edited text, not yet written
+    const fmt = (v) => Number(v).toPrecision(6).replace(/\.?0+$/, "");
+    function editCount() { return Object.keys(pedits).length; }
+    function paramButtons() {
+      const n = editCount();
+      $("vh-psave").disabled = n === 0;
+      $("vh-psave").textContent = n ? "Save " + n + " change" + (n > 1 ? "s" : "") + " to the vehicle" : "Save to the vehicle";
+      $("vh-pdiscard").disabled = n === 0;
+    }
     function renderParams() {
       const body = $("vh-params");
+      paramButtons();
       if (body.querySelector("input.pval:focus")) return;
       const filter = $("vh-pfilter").value.trim().toUpperCase();
-      const k = JSON.stringify(plist) + "|" + filter;
+      const k = JSON.stringify(plist) + "|" + filter + "|" + JSON.stringify(pedits);
       if (k === pkey) return;
       pkey = k;
       const shown = plist.filter((p) => !filter || p.name.toUpperCase().includes(filter));
@@ -876,11 +888,14 @@ window.OxiVehicle = (function () {
       }
       let h = '<div class="ptable">';
       for (const p of shown) {
-        h += '<div class="prow"><span title="index ' + p.index + '">' + esc(p.name) + "</span>" +
-          '<input class="pval" data-name="' + esc(p.name) + '" value="' + Number(p.value).toPrecision(6).replace(/\.?0+$/, "") + '"></div>';
+        const edited = p.name in pedits;
+        h += '<div class="prow' + (edited ? " changed" : "") + '"><span title="index ' + p.index + (edited ? ", on the vehicle: " + fmt(p.value) : "") + '">' +
+          esc(p.name) + (edited ? " *" : "") + "</span>" +
+          '<input class="pval" data-name="' + esc(p.name) + '" value="' + esc(edited ? pedits[p.name] : fmt(p.value)) + '"></div>';
       }
       h += "</div>";
-      h += '<div class="pnote">' + shown.length + " of " + plist.length + " shown. Enter sends a value; the vehicle answers with the value in effect. Save params (ribbon) keeps them across a restart.</div>";
+      h += '<div class="pnote">' + shown.length + " of " + plist.length + " shown. Change values, then <i>Save to the vehicle</i>: it writes them and stores them; Oxipilot restarts to store, and the link comes back by itself. " +
+        "The vehicle answers with the value in effect, so a refused change (out of range, or a disarmed-only parameter while armed) shows the old value again. Escape drops the edit in the field.</div>";
       body.innerHTML = h;
     }
     const pnote = (t) => { $("vh-pnote").textContent = t; };
@@ -889,22 +904,47 @@ window.OxiVehicle = (function () {
       const err = await window.OxiBridge.requestParams();
       pnote(err || "reading the list again");
     });
-    $("btn-save-params").addEventListener("click", async () => {
+    // Writes every edit, then stores. Used by the page's button and the
+    // ribbon's "Save params".
+    async function saveParamEdits() {
+      for (const [name, text] of Object.entries(pedits)) {
+        const v = Number(text);
+        if (!Number.isFinite(v)) { pnote(name + ": not a number"); return; }
+      }
+      const names = Object.keys(pedits);
+      for (const name of names) {
+        const err = await window.OxiBridge.setParam(name, Number(pedits[name]));
+        if (err) { pnote(name + ": " + err); return; }
+      }
       const err = await window.OxiBridge.saveParams();
-      pnote(err || "saved; Oxipilot restarts to store them");
-    });
-    $("vh-params").addEventListener("keydown", async (e) => {
-      const inp = e.target;
-      if (!inp.classList.contains("pval")) return;
-      if (e.key === "Escape") { pkey = ""; inp.blur(); renderParams(); return; }
-      if (e.key !== "Enter") return;
-      const val = Number(inp.value);
-      if (!Number.isFinite(val)) { pnote(inp.dataset.name + ": not a number"); return; }
-      const err = await window.OxiBridge.setParam(inp.dataset.name, val);
-      pnote(err || inp.dataset.name + " sent");
-      inp.blur();
+      if (err) { pnote(err); return; }
+      for (const name of names) delete pedits[name];
+      pnote((names.length ? names.length + " written and " : "") + "stored; the vehicle restarts");
       pkey = "";
       renderParams();
+    }
+    $("vh-psave").addEventListener("click", saveParamEdits);
+    $("btn-save-params").addEventListener("click", saveParamEdits);
+    $("vh-pdiscard").addEventListener("click", () => {
+      for (const k of Object.keys(pedits)) delete pedits[k];
+      pnote("");
+      pkey = "";
+      renderParams();
+    });
+    $("vh-params").addEventListener("input", (e) => {
+      const inp = e.target;
+      if (!inp.classList.contains("pval")) return;
+      const p = plist.find((x) => x.name === inp.dataset.name);
+      if (p && inp.value.trim() !== "" && Number(inp.value) === Number(p.value)) delete pedits[inp.dataset.name];
+      else pedits[inp.dataset.name] = inp.value.trim();
+      inp.closest(".prow").classList.toggle("changed", inp.dataset.name in pedits);
+      paramButtons();
+    });
+    $("vh-params").addEventListener("keydown", (e) => {
+      const inp = e.target;
+      if (!inp.classList.contains("pval")) return;
+      if (e.key === "Escape") { delete pedits[inp.dataset.name]; pkey = ""; inp.blur(); renderParams(); }
+      if (e.key === "Enter") { inp.blur(); pkey = ""; renderParams(); }
     });
 
     showSection(section);

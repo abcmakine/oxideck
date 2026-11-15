@@ -417,3 +417,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .swrow .spinbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .swrow i.na { color: var(--text-dim); }
 .porthead .btn + .btn { margin-left: 6px; }
+
+/* Parameters: edits waiting for Save */
+.ptools .btn.primary:not([disabled]) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.ptools .btn[disabled] { opacity: 0.45; cursor: default; }
+.ptable .prow.changed { background: var(--accent-soft); }
+.ptable .prow.changed input.pval { border-color: var(--accent); }

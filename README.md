@@ -211,10 +211,13 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   never wait). The list is dropped when the link times out and read again
   when the vehicle is back, so a reboot never leaves stale values. Progress
   is in the status bar.
-- **Editing parameters:** VEHICLE → *Parameters*: search, edit a value and
-  press Enter (`PARAM_SET`; Escape restores). The vehicle answers with the
-  value in effect, so a refused change shows the old value again. *Save
-  params* in the ribbon sends `MAV_CMD_PREFLIGHT_STORAGE`.
+- **Editing parameters:** VEHICLE → *Parameters*: search, change one or
+  more values (changed rows are marked), then *Save to the vehicle*: each
+  change is written (`PARAM_SET`) and the table is stored
+  (`MAV_CMD_PREFLIGHT_STORAGE`; Oxipilot restarts to store, the link comes
+  back by itself). *Discard* or Escape drops edits. The vehicle answers
+  with the value in effect, so a refused change shows the old value again.
+  *Save params* in the ribbon does the same.
 - **Serial ports** (ADR-0014 in the Oxipilot repository), two questions in
   two places. VEHICLE → *Ports*: what is plugged into each UART, a role
   (`SERn_FUNC`: board default, none, telemetry, RC receiver, GPS, VTX).
