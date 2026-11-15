@@ -405,3 +405,15 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .mbad { color: #e06c6c; font-size: 12px; margin: 6px 0; }
 .modepos { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 2px 10px 2px 16px; border-radius: 3px; }
 .modepos.live { background: var(--accent-soft); outline: 1px solid var(--accent); }
+
+/* Switches and VTX (Oxipilot ADR-0017) */
+.swrow { display: grid; grid-template-columns: 96px 130px 120px 1fr; gap: 10px; align-items: center; padding: 4px 10px 4px 16px;
+  border-bottom: 1px solid var(--line-soft); font-size: 12px; }
+.swrow.slot { grid-template-columns: 96px 130px 120px 1fr; }
+.swrow.live { background: var(--accent-soft); outline: 1px solid var(--accent); }
+.swrow select, #vh-vtx select { background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; padding: 3px 6px; }
+.swrow select option, #vh-vtx select option { background: #2a2c30; color: var(--text); }
+.swrow .spinbtn { padding: 4px 8px; background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; cursor: pointer; }
+.swrow .spinbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.swrow i.na { color: var(--text-dim); }
+.porthead .btn + .btn { margin-left: 6px; }
