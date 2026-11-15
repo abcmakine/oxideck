@@ -334,6 +334,19 @@ window.OxiVehicle = (function () {
         "<li>If it turned against the arrow, tick <i>reversed</i>. Then save and reboot.</li></ol>";
       h += frameSvg(byPos);
       if (bad.length) h += '<div class="mbad">Arming is refused until each motor has exactly one output: ' + esc(bad.join(", ")) + ".</div>";
+      // Live outputs as the ESCs get them (SERVO_OUTPUT_RAW), also while
+      // armed: move the sticks and watch which motors answer.
+      if (frame && frame.motor_out && frame.motor_out.some((u) => u > 0)) {
+        h += '<div class="rcbars">';
+        for (const k of outs) {
+          const us = frame.motor_out[k - 1] || 0;
+          const pct = Math.max(0, Math.min(100, (us - 1000) / 10));
+          const posName = (positions().find(([c]) => c === outCode(k)) || [0, "no motor"])[1];
+          h += '<div class="rcbar"><span class="rcn">M' + k + " " + esc(posName) + '</span><span class="rct"><i style="width:' +
+            pct.toFixed(0) + '%"></i></span><b>' + (us > 0 ? pct.toFixed(0) + " %" : "-") + "</b></div>";
+        }
+        h += "</div>";
+      }
       h += '<div class="mthr"><span>Test throttle</span><input type="range" id="m-thr" min="1" max="100" value="' + throttlePct +
         '"' + (propsOff ? "" : " disabled") + '><b id="m-thr-v">' + throttlePct + " %</b></div>";
       h += '<div class="mrow mhead"><span>Output</span><span>Test</span><span>Motor</span><span>Direction</span></div>';
@@ -446,7 +459,7 @@ window.OxiVehicle = (function () {
     // ---------- switches (Oxipilot ADR-0015, ADR-0017) ----------
     // PX4 / QGroundControl style: each function gets a channel, found by
     // moving the switch ("Detect"); the mode switch has six slots.
-    const MODES = [[2, "Stabilize"], [3, "AltHold"], [4, "PositionHold"], [5, "Mission"], [6, "Return"]];
+    const MODES = [[1, "Manual (rate)"], [2, "Stabilize"], [3, "AltHold"], [4, "PositionHold"], [5, "Mission"], [6, "Return"]];
     // Same bands as the vehicle: midpoints of the common six-position pulses.
     const SLOT_EDGES = [1230, 1360, 1490, 1620, 1750];
     const modePos = (us) => SLOT_EDGES.filter((e) => us >= e).length;
@@ -543,6 +556,57 @@ window.OxiVehicle = (function () {
       else if (frame && frame.rc_count > 0) detect = { name: b.dataset.name, base: frame.rc_channels.slice(), until: Date.now() + 15000 };
       key = "";
       render();
+    });
+
+    // ---------- rates and expo (Manual mode) ----------
+    // The vehicle's curve (Oxipilot core `expo`): rate = max * ((1 - e) x + e x^3).
+    const expoCurve = (x, e) => (1 - e) * x + e * x * x * x;
+    function curveSvg(maxRate, e, live) {
+      let d = "";
+      for (let i = 0; i <= 40; i++) {
+        const x = -1 + i / 20, y = expoCurve(x, e);
+        d += (i ? "L" : "M") + (60 + x * 55).toFixed(1) + " " + (60 - y * 55).toFixed(1);
+      }
+      let dot = "";
+      if (live !== null && Number.isFinite(live)) {
+        const y = expoCurve(live, e);
+        dot = '<circle cx="' + (60 + live * 55).toFixed(1) + '" cy="' + (60 - y * 55).toFixed(1) + '" r="3.5" class="cdot"/>';
+      }
+      return '<svg class="rcurve" viewBox="0 0 120 120"><line x1="5" y1="60" x2="115" y2="60" class="cax"/><line x1="60" y1="5" x2="60" y2="115" class="cax"/>' +
+        '<path d="' + d + '" class="cline"/>' + dot + '<text x="62" y="12">' + Math.round(maxRate) + " deg/s</text></svg>";
+    }
+    function numField(name, label, step) {
+      return '<label class="rnum"><span>' + label + (unsaved.has(name) ? " *" : "") + '</span><input type="number" class="livenum" data-name="' + name +
+        '" step="' + step + '" value="' + params[name] + '"></label>';
+    }
+    function rates() {
+      if (!("ACRO_RATE" in params)) return row("Rates", NA("no ACRO_RATE from the vehicle (yet)"));
+      const live = frame && frame.rc_count > 0;
+      const stick = (n) => {
+        const ch = params[n];
+        const us = live && ch > 0 ? frame.rc_channels[ch - 1] : 65535;
+        return us === 65535 ? null : Math.max(-1, Math.min(1, (us - 1500) / 500));
+      };
+      let h = '<div class="rates">';
+      h += '<div class="rcol"><b>Roll and pitch</b>' + curveSvg(params.ACRO_RATE, params.ACRO_EXPO || 0, stick("RC_MAP_ROLL")) +
+        numField("ACRO_RATE", "Rate at full stick, deg/s", 10) + numField("ACRO_EXPO", "Expo, 0..1", 0.05) + "</div>";
+      if ("ACRO_YAW_RATE" in params) {
+        h += '<div class="rcol"><b>Yaw</b>' + curveSvg(params.ACRO_YAW_RATE, params.ACRO_EXPO_Y || 0, stick("RC_MAP_YAW")) +
+          numField("ACRO_YAW_RATE", "Rate at full stick, deg/s", 10) + numField("ACRO_EXPO_Y", "Expo, 0..1", 0.05) + "</div>";
+      }
+      h += "</div>";
+      h += '<div class="porthead"><button class="btn primary vsave"' + (unsaved.size ? "" : " disabled") +
+        ">Save to the vehicle</button> <span>" + (unsaved.size ? "changes are live, not stored yet" : "") + "</span></div>";
+      h += '<div class="pnote">Manual mode turns the sticks into rotation rates: the curve shows the rate for each stick position (the dot is the stick now). ' +
+        "Expo softens the centre for fine control and keeps the full rate at the end of the stick. Same curve as PX4 (MC_ACRO_EXPO). Stabilize is set by STAB_TILT_MAX and STAB_YAW_RATE.</div>";
+      return h;
+    }
+    document.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.classList && t.classList.contains("livenum")) {
+        const v = Number(t.value);
+        if (Number.isFinite(v)) { sendLive(t.dataset.name, v); key = ""; shownHtml["vh-rates"] = null; render(); }
+      }
     });
 
     // ---------- video transmitter (ADR-0017) ----------
@@ -813,7 +877,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, detect && detect.name, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, unsaved.size, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, detect && detect.name, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, unsaved.size, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -828,6 +892,7 @@ window.OxiVehicle = (function () {
       put("vh-rcproto", rcProtocol());
       put("vh-rc", rcInput());
       put("vh-modes", modes());
+      put("vh-rates", rates());
       put("vh-motors", motors());
       put("vh-vtx", vtx());
       put("vh-arm", armChecks());

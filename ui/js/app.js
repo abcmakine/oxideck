@@ -12,7 +12,7 @@
   const $ = (id) => document.getElementById(id);
   const HISTORY_MAX = 30 * 60 * 10; // 10 min at 30 Hz
   const RAD2DEG = 57.29578;
-  const MODE_LABEL = { Stabilize: "Stabilize", AltHold: "AltHold", PositionHold: "PositionHold", Land: "Land",
+  const MODE_LABEL = { Manual: "Manual", Stabilize: "Stabilize", AltHold: "AltHold", PositionHold: "PositionHold", Land: "Land",
     ReturnToLaunch: "Return", Mission: "Mission" };
   const LINK_LABEL = { Connected: "Connected", Waiting: "Waiting for data", Disconnected: "No link" };
   const NOT_REPORTED = '<b class="na">not reported</b>';

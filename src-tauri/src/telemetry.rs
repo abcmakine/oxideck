@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 /// Uçuş modu. Adlar çekirdekteki Faz 1 modlarıyla aynı anlamı taşır.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FlightMode {
+    /// Rate mode: the sticks command body rates, nothing levels the vehicle.
+    Manual,
     /// Elle yönelim kontrolü.
     Stabilize,
     /// İrtifa tutma.
@@ -32,6 +34,7 @@ impl FlightMode {
     /// Arayüzde gösterilen Türkçe ad.
     pub fn label(self) -> &'static str {
         match self {
+            FlightMode::Manual => "Manual",
             FlightMode::Stabilize => "Stabilize",
             FlightMode::AltHold => "İrtifa tutma",
             FlightMode::PositionHold => "Konum tutma",
@@ -44,6 +47,7 @@ impl FlightMode {
     /// Ön yüzden gelen metni moda çevirir; bilinmeyen ad `None` döner.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "Manual" => Some(FlightMode::Manual),
             "Stabilize" => Some(FlightMode::Stabilize),
             "AltHold" => Some(FlightMode::AltHold),
             "PositionHold" => Some(FlightMode::PositionHold),
@@ -138,6 +142,9 @@ pub struct TelemetryFrame {
     pub rc_channels: [u16; 16],
     /// Channels the receiver delivers (0: no RC).
     pub rc_count: u8,
+    /// What the first eight outputs get, us (SERVO_OUTPUT_RAW; 1000 = stop
+    /// or idle, 2000 = full; 0 until the vehicle reports it).
+    pub motor_out: [u16; 8],
     /// RC link quality 0..=100 percent (255: unknown).
     pub rc_lq_pct: u8,
     /// GNSS uydu sayısı.
@@ -178,6 +185,7 @@ impl TelemetryFrame {
             rc_ok: false,
             rc_channels: [u16::MAX; 16],
             rc_count: 0,
+            motor_out: [0; 8],
             rc_lq_pct: 255,
             gnss_sats: 0,
             vehicle_critical: false,

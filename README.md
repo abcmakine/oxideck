@@ -251,6 +251,14 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   with their pulse ranges; the slot the switch is in is highlighted. Two
   functions on one channel are flagged: the vehicle refuses to arm.
   Changes are live; *Save to the vehicle* stores them.
+- **Rates and expo**, VEHICLE → *Radio* → RATES AND EXPO: Manual (rate)
+  mode turns the sticks into rotation rates; the curve shows the rate for
+  every stick position (the dot is the stick now), from `ACRO_RATE`,
+  `ACRO_YAW_RATE`, `ACRO_EXPO`, `ACRO_EXPO_Y` (PX4's curve
+  `(1 - e) x + e x^3`). Manual is mode 1 in the mode slots.
+- **Live motor outputs**, VEHICLE → *Motors*: what each output gets
+  (`SERVO_OUTPUT_RAW`), also while armed, so stick tests show which motor
+  answers.
 - **Video transmitter** (ADR-0017), VEHICLE → *VTX*: what the transmitter
   reports (protocol, channel, frequency, power level, pit mode) and its
   settings: protocol (`VTX_PROTO`: SmartAudio or IRC Tramp), band and

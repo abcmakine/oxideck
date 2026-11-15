@@ -423,3 +423,14 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .ptools .btn[disabled] { opacity: 0.45; cursor: default; }
 .ptable .prow.changed { background: var(--accent-soft); }
 .ptable .prow.changed input.pval { border-color: var(--accent); }
+
+/* Rates and expo */
+.rates { display: flex; gap: 18px; flex-wrap: wrap; padding: 6px 16px; }
+.rcol { display: grid; gap: 6px; font-size: 12px; }
+.rcurve { width: 160px; height: 160px; background: var(--bg-0); border: 1px solid var(--line); border-radius: 4px; }
+.rcurve .cax { stroke: #3a3d43; stroke-width: 0.6; }
+.rcurve .cline { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.rcurve .cdot { fill: #6fa8dc; }
+.rcurve text { fill: var(--text-dim); font-size: 7px; font-family: var(--mono); }
+.rnum { display: grid; grid-template-columns: 1fr 80px; gap: 6px; align-items: center; }
+.rnum input { background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; padding: 3px 6px; }

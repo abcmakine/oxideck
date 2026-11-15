@@ -57,6 +57,7 @@ const PARAM_READ_BATCH: usize = 16;
 /// does not show are `None`).
 pub fn mode_from_custom(custom_mode: u32) -> Option<FlightMode> {
     match custom_mode {
+        1 => Some(FlightMode::Manual),
         2 => Some(FlightMode::Stabilize),
         3 => Some(FlightMode::AltHold),
         4 => Some(FlightMode::PositionHold),
@@ -70,6 +71,7 @@ pub fn mode_from_custom(custom_mode: u32) -> Option<FlightMode> {
 /// Mode -> `custom_mode` (Oxipilot contract).
 pub fn custom_from_mode(m: FlightMode) -> u32 {
     match m {
+        FlightMode::Manual => 1,
         FlightMode::Stabilize => 2,
         FlightMode::AltHold => 3,
         FlightMode::PositionHold => 4,
@@ -218,6 +220,18 @@ impl MavlinkState {
                     f32::from(g.vx) * 0.01,
                     f32::from(g.vy) * 0.01,
                     f32::from(g.vz) * 0.01,
+                ];
+            }
+            MavMessage::SERVO_OUTPUT_RAW(o) => {
+                f.motor_out = [
+                    o.servo1_raw,
+                    o.servo2_raw,
+                    o.servo3_raw,
+                    o.servo4_raw,
+                    o.servo5_raw,
+                    o.servo6_raw,
+                    o.servo7_raw,
+                    o.servo8_raw,
                 ];
             }
             MavMessage::RC_CHANNELS(r) => {
