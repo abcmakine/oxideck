@@ -20,6 +20,7 @@ window.OxiVehicle = (function () {
     ["est", /^est us /],
     ["step", /^step max us /],
     ["ports", /^(ports|port \d)/],
+    ["vtx", /^vtx/],
   ];
 
   function esc(t) {
@@ -234,6 +235,20 @@ window.OxiVehicle = (function () {
       ["Octo +", [["Front left", H, -H, "ccw"], ["Front right", H, H, "ccw"], ["Rear right", -H, H, "ccw"], ["Rear left", -H, -H, "ccw"],
         ["Front", 1, 0, "cw"], ["Right", 0, 1, "cw"], ["Rear", -1, 0, "cw"], ["Left", 0, -1, "cw"]]],
     ];
+    // The tables are a copy of the vehicle's (Oxipilot core_vehicle::Frame,
+    // book page "Control and allocation"). A typo here would draw a motor
+    // in the wrong place, so check what every frame must satisfy: unit
+    // arms, positions and spins that sum to zero, and no net torque from
+    // equal thrust.
+    const frameErrors = [];
+    for (const [name, motors] of FRAMES) {
+      let sx = 0, sy = 0, sp = 0, bad = false;
+      for (const [, f, r, dir] of motors) {
+        sx += f; sy += r; sp += dir === "ccw" ? 1 : -1;
+        if (Math.abs(f * f + r * r - 1) > 1e-4) bad = true;
+      }
+      if (bad || Math.abs(sx) > 1e-4 || Math.abs(sy) > 1e-4 || sp !== 0) frameErrors.push(name);
+    }
     // The frame the vehicle flies: FRAME_TYPE as stored (a change applies
     // after the restart that saving causes).
     const frameCode = () => { const f = params.FRAME_TYPE; return f >= 0 && f < FRAMES.length ? f : 0; };
@@ -305,6 +320,9 @@ window.OxiVehicle = (function () {
       const rev = val("MOT_REV") || 0;
       let h = '<div class="mwarn"><b>Remove the propellers.</b> The test spins one motor while the vehicle is disarmed, for as long as you hold its button. A motor with a propeller can cut you or throw the vehicle.' +
         '<label><input type="checkbox" id="m-props"' + (propsOff ? " checked" : "") + "> Propellers are removed, I take responsibility</label></div>";
+      if (frameErrors.length) {
+        return row("Motors", "frame table error in this OxiDeck build (" + esc(frameErrors.join(", ")) + "): motor setup disabled", "bad");
+      }
       const fcur = val("FRAME_TYPE") >= 0 ? val("FRAME_TYPE") : 0;
       let fopts = "";
       FRAMES.forEach(([name], i) => { fopts += '<option value="' + i + '"' + (fcur === i ? " selected" : "") + ">" + name + "</option>"; });
@@ -389,7 +407,7 @@ window.OxiVehicle = (function () {
     ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, () => { if (spinning) stopSpin(); }));
     window.addEventListener("blur", () => { if (spinning) stopSpin(); });
     document.addEventListener("click", async (e) => {
-      if (e.target && e.target.id === "m-save") {
+      if (e.target && (e.target.id === "m-save" || (e.target.classList && e.target.classList.contains("vsave")))) {
         stopSpin();
         const err = await window.OxiBridge.saveParams();
         motorMsg = err || "stored; the vehicle restarts";
@@ -434,6 +452,76 @@ window.OxiVehicle = (function () {
       return '<select class="portsel" data-name="' + name + '">' + o + "</select>";
     }
 
+    // ---------- video transmitter ----------
+    // The vehicle reports the transmitter's own answer as STATUSTEXT
+    // ("vtx sa2.1 5865MHz 14dBm set 0 q N bad B"); the two settings are
+    // parameters and apply at once.
+    const dbmToMw = (d) => Math.round(Math.pow(10, d / 10));
+    const VTX_MW = [25, 100, 200, 400, 600, 800, 1000];
+    // The standard 5.8 GHz table (MHz), bands in VTX_BAND order 1..5.
+    const VTX_BANDS = [
+      ["A", [5865, 5845, 5825, 5805, 5785, 5765, 5745, 5725]],
+      ["B", [5733, 5752, 5771, 5790, 5809, 5828, 5847, 5866]],
+      ["E", [5705, 5685, 5665, 5645, 5885, 5905, 5925, 5945]],
+      ["F (Fatshark)", [5740, 5760, 5780, 5800, 5820, 5840, 5860, 5880]],
+      ["R (Raceband)", [5658, 5695, 5732, 5769, 5806, 5843, 5880, 5917]],
+    ];
+
+    function vtx() {
+      if (!("VTX_POWER" in params)) return row("VTX", NA("no VTX_POWER from the vehicle (yet)"));
+      const line = lines.vtx || "";
+      // "vtx sa2.1 A1 5865MHz 14dBm ..." (the band/channel part is newer).
+      const m = /^vtx sa([\d.]+) (?:([A-Z?]\d) )?(\d+)MHz(?: (\d+)dBm)?/.exec(line);
+      let h = head("TRANSMITTER (SmartAudio)");
+      if (m) {
+        h += row("Protocol", "SmartAudio " + m[1], "good");
+        h += row("Channel now", (m[2] ? m[2] + " · " : "") + m[3] + " MHz");
+        h += row("Power now", m[4] ? m[4] + " dBm (about " + dbmToMw(Number(m[4])) + " mW)" : "");
+      } else if (/no SmartAudio answer/.test(line)) {
+        h += row("Transmitter", "no answer (not powered, or not on the VTX port)", "warn");
+        h += '<div class="pnote">An analog VTX is usually powered from the battery, not from USB. Its port is chosen in the Ports section (role: VTX).</div>';
+      } else {
+        h += row("Transmitter", NA("waiting for the vehicle's vtx line"));
+      }
+      h += head("SETTINGS");
+      const cur = params.VTX_POWER;
+      let opts = "";
+      for (const mw of VTX_MW.includes(cur) ? VTX_MW : [cur].concat(VTX_MW).sort((a, b) => a - b)) {
+        opts += '<option value="' + mw + '"' + (cur === mw ? " selected" : "") + ">" + mw + " mW</option>";
+      }
+      h += '<div class="ports">';
+      if ("VTX_BAND" in params) {
+        const band = params.VTX_BAND, ch = params.VTX_CHANNEL;
+        let bo = '<option value="0"' + (band === 0 ? " selected" : "") + ">Leave as it is</option>";
+        VTX_BANDS.forEach(([n], i) => { bo += '<option value="' + (i + 1) + '"' + (band === i + 1 ? " selected" : "") + ">Band " + n + "</option>"; });
+        h += '<div class="prow"><span>Band' + (unsaved.has("VTX_BAND") ? " *" : "") + '</span><select id="vtx-band">' + bo + "</select></div>";
+        let co = "";
+        for (let c = 1; c <= 8; c++) {
+          co += '<option value="' + c + '"' + (ch === c ? " selected" : "") + ">" + c +
+            (band > 0 ? " · " + VTX_BANDS[band - 1][1][c - 1] + " MHz" : "") + "</option>";
+        }
+        h += '<div class="prow"><span>Channel' + (unsaved.has("VTX_CHANNEL") ? " *" : "") + '</span><select id="vtx-chan"' +
+          (band === 0 ? " disabled" : "") + ">" + co + "</select></div>";
+      }
+      h += '<div class="prow"><span>Power when armed' + (unsaved.has("VTX_POWER") ? " *" : "") +
+        '</span><select id="vtx-power">' + opts + "</select></div>";
+      h += '<div class="prow"><span>Lowest power while disarmed' + (unsaved.has("VTX_LOW_DISARM") ? " *" : "") +
+        '</span><label class="mrev"><input type="checkbox" id="vtx-low"' + (params.VTX_LOW_DISARM ? " checked" : "") + "> on</label></div></div>";
+      h += '<div class="porthead"><button class="btn primary vsave"' + (unsaved.size ? "" : " disabled") +
+        ">Save to the vehicle</button> <span>" + (unsaved.size ? "changes are live, not stored yet" : "") + "</span></div>";
+      h += '<div class="pnote">Changes apply at once; <i>Save to the vehicle</i> stores them (the vehicle restarts). The vehicle rounds the power down to a level the transmitter has. ' +
+        "25 mW is the 5.8 GHz limit without a licence in Turkey and the EU; check that the chosen frequency is allowed where you fly. " +
+        "With the band left as it is, the transmitter keeps the channel set on its own button.</div>";
+      return h;
+    }
+    document.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.id === "vtx-power") { sendLive("VTX_POWER", Number(t.value)); key = ""; render(); }
+      if (t.id === "vtx-band") { sendLive("VTX_BAND", Number(t.value)); key = ""; render(); }
+      if (t.id === "vtx-chan") { sendLive("VTX_CHANNEL", Number(t.value)); key = ""; render(); }
+      if (t.id === "vtx-low") { sendLive("VTX_LOW_DISARM", t.checked ? 1 : 0); key = ""; render(); }
+    });
+
     function modes() {
       if (!("RC_ARM_CH" in params)) return row("Switches", NA("no RC_ARM_CH from the vehicle (firmware before ADR-0015)"));
       const live = frame && frame.rc_count > 0;
@@ -457,7 +545,16 @@ window.OxiVehicle = (function () {
       for (const [n, label] of [["RC_MAP_ROLL", "Roll"], ["RC_MAP_PITCH", "Pitch"], ["RC_MAP_THR", "Throttle"], ["RC_MAP_YAW", "Yaw"]]) {
         h += '<div class="prow"><span>' + label + (n in pending ? " *" : "") + "</span>" + chanSelect(n, false) + "</div>";
       }
-      h += "</div>" + saveRow();
+      h += "</div>";
+      const used = {};
+      let clash = "";
+      for (const n of ["RC_MAP_ROLL", "RC_MAP_PITCH", "RC_MAP_THR", "RC_MAP_YAW", "RC_ARM_CH", "RC_MODE_CH"]) {
+        const c = val(n);
+        if (c > 0 && used[c]) clash = used[c] + " and " + n + " both use channel " + c;
+        if (c > 0) used[c] = n;
+      }
+      if (clash) h += '<div class="mbad">Arming is refused: ' + esc(clash) + ".</div>";
+      h += saveRow();
       h += '<div class="pnote">The arm switch arms when it goes from low to high with the throttle at the bottom (a switch already high must be cycled), and disarms when low on the ground or at low throttle. ' +
         "A 3-position mode switch lands on positions 1, 4 and 6. The highlighted position is the one the switch is in now. Defaults suit ExpressLRS/CRSF (AETR, AUX1 arm, AUX2 mode).</div>";
       return h;
@@ -569,6 +666,7 @@ window.OxiVehicle = (function () {
       put("vh-rc", rcInput());
       put("vh-modes", modes());
       put("vh-motors", motors());
+      put("vh-vtx", vtx());
       put("vh-arm", armChecks());
       put("vh-failsafe", failsafe());
       put("vh-est", estimator());
@@ -582,6 +680,7 @@ window.OxiVehicle = (function () {
     function showSection(name) {
       if (!document.querySelector('.vsec[data-sec="' + name + '"]')) name = "summary";
       // The motor test's safety switch never outlives the section.
+      if (name === "vtx" || name === "motors") shownHtml["vh-" + name] = null;
       if (section === "motors" && name !== "motors") { propsOff = false; lastSpun = 0; stopSpin(); }
       section = name;
       for (const b of document.querySelectorAll("#vnav button[data-sec]")) b.classList.toggle("active", b.dataset.sec === name);

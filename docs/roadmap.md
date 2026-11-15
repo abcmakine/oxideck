@@ -22,11 +22,11 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 |---|---|---|---|
 | Attitude | yes (A11 InEKF) | ATTITUDE (SITL, firmware 25 Hz) | works (3D view, HUD, charts) |
 | Position / velocity | yes (F5) | GLOBAL_POSITION_INT (SITL only) | works; "not reported" with the firmware |
-| Flight modes (Stabilize, AltHold, PositionHold, Mission, Return, Land) | yes (F1, F2, F5, F10, F14b) | HEARTBEAT custom_mode (SITL; firmware sends 0) | works (ribbon MODE; Mission via the mission tab, design) |
-| Arm / disarm | yes (F1) | COMMAND_LONG + COMMAND_ACK | works; GCS log interlock |
-| Arm rejection reason | yes (`ArmRejected{reason}`, F1/F13/F15d) | no (COMMAND_ACK DENIED only) | design (VEHICLE: arming checks) |
-| Parameters (13, F14a) | yes (SITL + board, F15g) | PARAM_* | works (tree → Parameters) |
-| Save parameters to flash | yes (F15g, PREFLIGHT_STORAGE) | yes (command) | design (disabled button) |
+| Flight modes (Stabilize, AltHold, PositionHold, Mission, Return, Land) | yes | HEARTBEAT custom_mode (SITL and firmware) | works (ribbon MODE; Mission via the mission tab) |
+| Arm / disarm | yes | COMMAND_LONG + COMMAND_ACK (SITL and firmware) | works; GCS log interlock |
+| Arm rejection reason | yes (`ArmRejected{reason}`) | STATUSTEXT `arm refused: ...` (firmware) | works (vehicle message) |
+| Parameters (48) | yes (SITL + board) | PARAM_* | works (VEHICLE → Parameters; read on connect) |
+| Save parameters to flash | yes (PREFLIGHT_STORAGE) | yes (command) | works (ribbon, Ports, Motors, VTX) |
 | Reboot to bootloader | yes (F15b) | PREFLIGHT_REBOOT_SHUTDOWN p1=3 | works (VEHICLE ribbon) |
 | Deliberate reboot (clears reset block) | yes (F15d) | PREFLIGHT_REBOOT_SHUTDOWN p1=1 | design (disabled) |
 | Boot check, reset cause, watchdog | yes (F15b, F15d) | STATUSTEXT (firmware) | works, read-only (VEHICLE: board and firmware) |
@@ -42,7 +42,8 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | Geofence (cylinder, prevention, Return on breach) | yes (F13, SITL) | no (FENCE_* open) | placeholder |
 | Remote ID gate | yes (F13; no transmitter on the board) | no (OPEN_DRONE_ID_* open) | placeholder |
 | İHATTYS | no (plan Phase 3) | no | placeholder |
-| RC input | no on the board (ELRS/CRSF next) | no | "not reported" |
+| RC input | yes (CRSF; arm and mode switches) | RC_CHANNELS | works (VEHICLE → Radio) |
+| Serial ports, motor outputs, frame, VTX | yes (ADR-0014/15/16) | parameters, DO_MOTOR_TEST | works (VEHICLE → Ports, Motors, VTX) |
 | Battery | no | no (no SYS_STATUS) | "not reported" |
 | Flight phase (landed, take-off) | yes internally | no (no EXTENDED_SYS_STATE) | removed from the status bar |
 | Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — | none: needs `oxi-log` access from CI |

@@ -30,7 +30,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
 | Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
-| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, arming checks, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Parameters**; VTX, Motors and Sensors are planned. `docs/screenshots/vehicle.png` |
+| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, arming checks, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **VTX**, **Parameters**; Sensors is planned. `docs/screenshots/vehicle.png` |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -224,6 +224,34 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   roles and protocols that fit are offered; OxiDeck has no copy of the
   board file. *Save and reboot* sends the changes and stores them; they
   apply at the vehicle's next boot.
+- **Motors** (Oxipilot ADR-0015, ADR-0016), VEHICLE → *Motors*:
+  1. choose the **frame** (`FRAME_TYPE`: quad X/+, hexa X/+, octo X/+);
+     the picture and the output list follow it;
+  2. tick the "propellers removed" safety switch (it resets when the
+     section is left);
+  3. hold an output's *Hold to spin* button (`MAV_CMD_DO_MOTOR_TEST`,
+     repeated every 250 ms with a 0.5 s timeout, so a lost link stops the
+     motor) and click the motor that turned in the picture: that output
+     gets that motor (`OUTn_FUNC`), swapping with the output that had it;
+  4. tick *reversed* (`MOT_REV`) when it turned against the arrow.
+
+  Changes go to the vehicle at once; *Save to the vehicle* stores them.
+  The frame tables are a copy of the vehicle's
+  (`core_vehicle::Frame::geometry`); a self-check at start disables the
+  section if a table is not a balanced frame.
+- **Arm and mode switches**, VEHICLE → *Radio* → ARM AND MODES: arm
+  channel (`RC_ARM_CH`), mode channel (`RC_MODE_CH`) and the mode of each
+  of its six positions (`RC_MODE1..6`, the live position highlighted),
+  stick channels (`RC_MAP_*`). Two functions on one channel are flagged:
+  the vehicle refuses to arm.
+- **Video transmitter**, VEHICLE → *VTX*: what the transmitter reports
+  (SmartAudio version, channel, frequency, power) and its settings: band
+  and channel (`VTX_BAND`, `VTX_CHANNEL`; "leave as it is" keeps the
+  transmitter's own), power when armed (`VTX_POWER`), lowest power while
+  disarmed (`VTX_LOW_DISARM`). Live, then *Save to the vehicle*.
+- **Arm, Disarm and the mode buttons** work with the board firmware as
+  well as SITL; the vehicle's answer (armed, or refused and why) arrives
+  as a vehicle message.
 - **Board over USB:** choose *MAVLink USB / serial* and pick the COM port
   from the list (refreshed while disconnected). Oxipilot firmware reports its boot status as STATUSTEXT
   (shown under *Vehicle message*; a failed boot check also raises a

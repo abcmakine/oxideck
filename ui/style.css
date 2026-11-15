@@ -397,7 +397,7 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
   border-radius: 4px; cursor: pointer; user-select: none; touch-action: none; }
 .mrow .spinbtn:disabled { opacity: .4; cursor: default; }
 .mrow .spinbtn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
-.mthr select, .mrow select, .modepos select { background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; padding: 3px 6px; }
+.mthr select, .mrow select, .modepos select, #vh-vtx select { background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; padding: 3px 6px; }
 .mrow select option, .modepos select option, .ports .prow select option { background: #2a2c30; color: var(--text); }
 .mrev { display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .mthr { display: flex; gap: 8px; align-items: center; font-size: 12px; margin: 6px 0; }

@@ -272,9 +272,9 @@
       <button data-sec="ports">Ports</button>
       <button data-sec="radio">Radio</button>
       <button data-sec="motors">Motors</button>
+      <button data-sec="vtx">VTX</button>
       <button data-sec="params">Parameters</button>
       <div class="vnav-head">PLANNED</div>
-      <button disabled title="SmartAudio settings: planned">VTX</button>
       <button disabled title="Calibration: planned">Sensors</button>
     </nav>
     <div class="vsec" data-sec="summary">
@@ -326,6 +326,14 @@
         <section class="card" id="card-rc">
           <div class="panel-head">RC INPUT <span class="chip live">RC_CHANNELS</span></div>
           <div class="card-body" id="vh-rc"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="vtx" hidden>
+      <div class="cards single">
+        <section class="card" id="card-vtx">
+          <div class="panel-head">VIDEO TRANSMITTER <span class="chip live">VTX_POWER / VTX_LOW_DISARM</span></div>
+          <div class="card-body" id="vh-vtx"></div>
         </section>
       </div>
     </div>
