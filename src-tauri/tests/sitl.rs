@@ -291,3 +291,34 @@ fn end_to_end_with_oxipilot_sitl() {
         .iter()
         .any(|p| p.name == "RTL_RETURN_ALT" && p.value == 20.0)));
 }
+
+/// A board restart (saving parameters) makes its USB port vanish and come
+/// back; the serial source must pick it up again by itself. Before this
+/// the link stayed on "Waiting" until the user disconnected by hand.
+///
+/// ```text
+/// OXIDECK_TEST_PORT=COM7 bash derle.sh test --test sitl -- --ignored board
+/// ```
+#[test]
+#[ignore = "needs an Oxipilot board on the port named by OXIDECK_TEST_PORT"]
+fn board_restart_is_followed_by_a_reconnect() {
+    let port = std::env::var("OXIDECK_TEST_PORT").expect("set OXIDECK_TEST_PORT");
+    let mut src = MavlinkSource::open_serial(&port).expect("port busy or absent");
+    assert!(
+        pump(&mut src, 10.0, |_, f| f.link == LinkState::Connected
+            && f.params_total > 0
+            && f.params_received == f.params_total),
+        "no vehicle, or its parameters never completed"
+    );
+    src.command(Command::SaveParams).unwrap();
+    assert!(
+        pump(&mut src, 8.0, |_, f| f.link != LinkState::Connected),
+        "the vehicle did not restart"
+    );
+    assert!(
+        pump(&mut src, 20.0, |_, f| f.link == LinkState::Connected
+            && f.params_total > 0
+            && f.params_received == f.params_total),
+        "the link did not come back after the restart"
+    );
+}

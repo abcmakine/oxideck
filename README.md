@@ -276,7 +276,11 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   remains. **Arming is refused while the GCS log is not recording**
   (disarm is never blocked); a red alert shows it.
 - **Connect button** shows the link: grey *Connect* (no source), amber
-  *Waiting* (port open, no vehicle data), green *Connected*. Pressing it
+  *Waiting* (port open, no vehicle data), green *Connected*. A board that
+  restarts (saving parameters, new firmware) drops off USB and comes back
+  as a new device: while there is no data the serial source closes and
+  reopens the port by name once a second (`reopen_serial`), so the link
+  returns by itself within a few seconds. Pressing it
   while a source is open disconnects.
 - **AI interface (MCP, read-only):** `http://127.0.0.1:7845/mcp`
   (Streamable HTTP, JSON responses; `OXIDECK_MCP_PORT` overrides). Tools:
