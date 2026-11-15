@@ -210,6 +210,19 @@ mod mavlink_link {
     }
 
     #[test]
+    fn motor_test_names_the_output_in_board_order_and_a_percent_throttle() {
+        let MavMessage::COMMAND_LONG(c) = motor_test((1, 1), 3, 12.5, 0.5) else {
+            panic!("not a COMMAND_LONG");
+        };
+        assert_eq!(c.command, MavCmd::MAV_CMD_DO_MOTOR_TEST);
+        assert_eq!(
+            (c.param1, c.param2, c.param3, c.param4),
+            (3.0, 0.0, 12.5, 0.5)
+        );
+        assert_eq!(c.param6, 2.0, "board order");
+    }
+
+    #[test]
     fn save_params_asks_the_vehicle_to_store_its_parameters() {
         match save_params((1, 1)) {
             MavMessage::COMMAND_LONG(c) => {

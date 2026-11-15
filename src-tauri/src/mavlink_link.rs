@@ -465,6 +465,23 @@ pub fn save_params(target: (u8, u8)) -> MavMessage {
     })
 }
 
+/// `MAV_CMD_DO_MOTOR_TEST`: output in board order (param6 = 2), throttle in
+/// percent (param2 = 0).
+pub fn motor_test(target: (u8, u8), output: u8, percent: f32, timeout_s: f32) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: f32::from(output),
+        param2: 0.0,
+        param3: percent,
+        param4: timeout_s,
+        param5: 1.0,
+        param6: 2.0,
+        command: MavCmd::MAV_CMD_DO_MOTOR_TEST,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
 /// Arm/disarm için COMMAND_LONG iletisi.
 pub fn arm_command(target: (u8, u8), arm: bool) -> MavMessage {
     MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
@@ -790,6 +807,14 @@ impl TelemetrySource for MavlinkSource {
             Command::SaveParams => match self.state.target() {
                 Some(t) => self.send(&save_params(t)),
                 None => Err("Araç HEARTBEAT'i alınmadı".into()),
+            },
+            Command::MotorTest {
+                output,
+                percent,
+                timeout_s,
+            } => match self.state.target() {
+                Some(t) => self.send(&motor_test(t, output, percent, timeout_s)),
+                None => Err("no vehicle HEARTBEAT yet".into()),
             },
             Command::RequestParams => match self.state.target() {
                 Some((s, c)) => {

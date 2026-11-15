@@ -1,3 +1,5 @@
+<p align="center"><img src="ui/img/logo.svg" width="112" alt="Oxipilot logo"></p>
+
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # OxiDeck — yer kontrol istasyonu prototipi
 

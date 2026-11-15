@@ -85,6 +85,23 @@ fn save_params(state: tauri::State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn motor_test(
+    state: tauri::State<'_, AppState>,
+    output: u8,
+    percent: f32,
+    timeout_s: f32,
+) -> Result<(), String> {
+    if !(percent.is_finite() && (0.0..=100.0).contains(&percent)) {
+        return Err("motor test: throttle must be 0..100 %".into());
+    }
+    state.hub().command(Command::MotorTest {
+        output,
+        percent,
+        timeout_s: timeout_s.clamp(0.1, 3.0),
+    })
+}
+
+#[tauri::command]
 fn request_params(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().command(Command::RequestParams)
 }
@@ -241,6 +258,7 @@ pub fn run() {
             reboot_bootloader,
             request_params,
             save_params,
+            motor_test,
             set_param,
             params,
             event_backlog

@@ -57,6 +57,10 @@ window.OxiBridge = (function () {
       if (!hasTauri) return "No vehicle in the browser page";
       try { await tauri.core.invoke("save_params"); return null; } catch (e) { return String(e); }
     },
+    async motorTest(output, percent, timeoutS) {
+      if (!hasTauri) return "Motor test needs the OxiDeck app and MAVLink";
+      try { await tauri.core.invoke("motor_test", { output, percent, timeoutS }); return null; } catch (e) { return String(e); }
+    },
     async setParam(name, value) {
       if (!hasTauri) return "No parameters in the browser page";
       try { await tauri.core.invoke("set_param", { name, value }); return null; } catch (e) { return String(e); }
