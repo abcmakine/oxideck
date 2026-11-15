@@ -527,7 +527,28 @@ enum Transport {
         peer: Option<SocketAddr>,
     },
     /// USB virtual COM port or serial radio (Oxipilot firmware on a board).
-    Serial(serial2::SerialPort),
+    /// A USB port disappears when the board restarts (saving parameters,
+    /// new firmware, a watchdog reset) and comes back as a new device: the
+    /// old handle is dead, so the port is opened again by name.
+    Serial {
+        /// `None` while the port is gone.
+        port: Option<serial2::SerialPort>,
+        name: String,
+        /// When the port was last (re)opened or tried, source time.
+        tried_us: u64,
+    },
+}
+
+/// While there is no vehicle data on a serial source, the port is closed
+/// and opened again this often.
+const SERIAL_REOPEN_US: u64 = 1_000_000;
+
+fn open_port(name: &str) -> std::io::Result<serial2::SerialPort> {
+    let mut p = serial2::SerialPort::open(name, 115_200)?;
+    p.set_read_timeout(Duration::from_millis(1))?;
+    // USB CDC devices often send only after the host raises DTR.
+    let _ = p.set_dtr(true);
+    Ok(p)
 }
 
 /// MAVLink telemetry source over UDP or a serial port.
@@ -564,12 +585,17 @@ impl MavlinkSource {
     /// Opens a serial port (`COM6`, `/dev/ttyACM0`). The baud rate does not
     /// matter for USB CDC; 115200 suits serial radios.
     pub fn open_serial(port: &str) -> std::io::Result<Self> {
-        let mut p = serial2::SerialPort::open(port, 115_200)?;
-        p.set_read_timeout(Duration::from_millis(1))?;
-        // USB CDC devices often send only after the host raises DTR.
-        let _ = p.set_dtr(true);
+        let p = open_port(port)?;
         let text = format!("MAVLink serial opened: {port}");
-        Ok(Self::with(Transport::Serial(p), "mavlink-serial", text))
+        Ok(Self::with(
+            Transport::Serial {
+                port: Some(p),
+                name: port.to_string(),
+                tried_us: 0,
+            },
+            "mavlink-serial",
+            text,
+        ))
     }
 
     fn with(transport: Transport, source: &'static str, text: String) -> Self {
@@ -638,14 +664,14 @@ impl MavlinkSource {
     pub fn local_addr(&self) -> std::io::Result<SocketAddr> {
         match &self.transport {
             Transport::Udp { socket, .. } => socket.local_addr(),
-            Transport::Serial(_) => Err(std::io::Error::other("serial source has no address")),
+            Transport::Serial { .. } => Err(std::io::Error::other("serial source has no address")),
         }
     }
 
     fn connected(&self) -> bool {
         match &self.transport {
             Transport::Udp { peer, .. } => peer.is_some(),
-            Transport::Serial(_) => true,
+            Transport::Serial { port, .. } => port.is_some(),
         }
     }
 
@@ -670,9 +696,57 @@ impl MavlinkSource {
                     .map(|_| ())
                     .map_err(|e| format!("UDP gönderilemedi: {e}"))
             }
-            Transport::Serial(p) => p
-                .write_all(&bytes)
-                .map_err(|e| format!("serial write failed: {e}")),
+            Transport::Serial { port, name, .. } => match port.as_ref() {
+                Some(p) => p
+                    .write_all(&bytes)
+                    .map_err(|e| format!("serial write failed: {e}")),
+                None => Err(format!("{name} is not there (vehicle restarting?)")),
+            },
+        }
+    }
+
+    /// Serial only: while no vehicle data arrives, closes the port and
+    /// opens it again by name once a second, so a board that restarted
+    /// (and came back as a new USB device) is picked up without the user
+    /// disconnecting and connecting.
+    fn reopen_serial(&mut self, link: LinkState) {
+        let Transport::Serial {
+            port,
+            name,
+            tried_us,
+        } = &mut self.transport
+        else {
+            return;
+        };
+        if link == LinkState::Connected && port.is_some() {
+            *tried_us = self.time_us;
+            return;
+        }
+        if self.time_us.saturating_sub(*tried_us) < SERIAL_REOPEN_US {
+            return;
+        }
+        *tried_us = self.time_us;
+        // Drop the old handle first: Windows refuses a second open.
+        let had = port.take().is_some();
+        match open_port(name) {
+            Ok(p) => {
+                *port = Some(p);
+                if !had {
+                    self.state.push(
+                        self.time_us,
+                        EventKind::Link,
+                        format!("{name} is back: port opened again"),
+                    );
+                }
+            }
+            Err(_) if had => {
+                self.state.push(
+                    self.time_us,
+                    EventKind::Link,
+                    format!("{name} is gone (vehicle restarting or unplugged); waiting for it"),
+                );
+            }
+            Err(_) => {}
         }
     }
 
@@ -695,19 +769,28 @@ impl MavlinkSource {
                     }
                 }
             }
-            Transport::Serial(p) => {
+            Transport::Serial { port, .. } => {
+                let Some(p) = port.as_mut() else { return };
                 // 1 ms read timeout: stop at the first empty read.
-                while let Ok(n) = p.read(&mut buf) {
-                    if n == 0 {
-                        break;
+                loop {
+                    match p.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            let rec = &mut self.rec;
+                            self.state
+                                .apply_datagram_with(self.time_us, &buf[..n], |h, m| {
+                                    if let Some(r) = rec.as_mut() {
+                                        r.message(*h, m);
+                                    }
+                                });
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => break,
+                        Err(_) => {
+                            // The device is gone (unplugged or restarting).
+                            *port = None;
+                            break;
+                        }
                     }
-                    let rec = &mut self.rec;
-                    self.state
-                        .apply_datagram_with(self.time_us, &buf[..n], |h, m| {
-                            if let Some(r) = rec.as_mut() {
-                                r.message(*h, m);
-                            }
-                        });
                 }
             }
         }
@@ -721,6 +804,7 @@ impl TelemetrySource for MavlinkSource {
         }
         self.receive();
         let link = self.state.link_state(self.time_us);
+        self.reopen_serial(link);
         if link != self.last_link {
             let t = match link {
                 LinkState::Connected => "MAVLink verisi alınıyor",
