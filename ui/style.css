@@ -42,7 +42,7 @@ button, input, select { font: inherit; color: inherit; }
   border-bottom: 1px solid var(--line); padding-left: 10px; }
 .brand { display: flex; align-items: center; gap: 7px; color: var(--text-dim); margin-right: 18px; }
 .brand b { color: var(--text); font-weight: 600; }
-.brand .logo { width: 14px; height: 14px; border: 2px solid var(--accent); transform: rotate(45deg); border-radius: 2px; }
+.brand .logo { width: 20px; height: 20px; display: block; }
 .brand .proto { font-size: 10px; color: var(--accent); border: 1px solid var(--accent); padding: 0 4px; border-radius: 2px; }
 #tabs { display: flex; }
 .tab { background: none; border: 0; border-bottom: 2px solid transparent; padding: 0 16px;
