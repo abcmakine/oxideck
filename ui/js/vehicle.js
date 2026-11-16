@@ -22,21 +22,33 @@ window.OxiVehicle = (function () {
     ["ports", /^(ports|port \d)/],
     ["vtxlv", /^vtx levels/],
     ["vtx", /^vtx/],
+    ["refusal", /^(arm refused|refused): /],
+    ["gyrocal", /^gyro calibration/],
+    ["accside", /^accel cal \d\/6/],
+    ["acccal", /^accel calibration/],
   ];
 
   function esc(t) {
     return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   }
-  const NA = (why) => '<b class="na">' + esc(why || "not reported") + "</b>";
+  // Trusted HTML travels as { html }; every other value is text and is
+  // escaped (STATUSTEXT, parameter names and imported files reach these).
+  const NA = (why) => ({ html: '<b class="na">' + esc(why || "not reported") + "</b>" });
+  const naHtml = (why) => NA(why).html;
   // An empty value is shown as "not reported", never as a blank or a zero.
   const row = (k, v, cls) => '<div class="prow"><span>' + k + "</span>" +
-    (v === "" ? "<b></b>" : v.startsWith("<b") ? v : "<b" + (cls ? ' class="' + cls + '"' : "") + ">" + esc(v) + "</b>") + "</div>";
+    (v && typeof v === "object" ? v.html : v === "" ? "<b></b>" : "<b" + (cls ? ' class="' + cls + '"' : "") + ">" + esc(v) + "</b>") + "</div>";
   const head = (t) => '<div class="pgroup-head">' + t + "</div>";
   const src = (t) => '<div class="src">' + t + "</div>";
 
   function create() {
     const $ = (id) => document.getElementById(id);
     const lines = {};          // kind -> latest text
+    let accelBusy = false;     // the six-side calibration is running
+    let accelMsg = "";         // why it did not start
+    let accelDone = false;     // it finished well: offer Save
+    let gyroBusy = false;      // a gyro calibration is running
+    let gyroMsg = "";          // why it did not start / no result
     let params = {};           // name -> value
     let frame = null;
     let key = "";
@@ -56,11 +68,11 @@ window.OxiVehicle = (function () {
       const f = frame;
       const linked = f && f.source !== "none" && f.link === "Connected";
       let h = head("BOOT (F15b)");
-      h += row("Status", lines.boot ? lines.boot.replace(/, reset: .*/, "") : "", "").replace("<b></b>", NA(linked ? "waiting for the line" : "no link"));
+      h += row("Status", lines.boot ? lines.boot.replace(/, reset: .*/, "") : "", "").replace("<b></b>", naHtml(linked ? "waiting for the line" : "no link"));
       const rc = resetCause();
       h += rc ? row("Reset cause (F15d)", rc, /WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : row("Reset cause (F15d)", NA());
       if (rc && /WATCHDOG|BROWNOUT/.test(rc)) h += src("Arming is refused (UnexpectedReset) until a deliberate restart.");
-      h += row("Heartbeat state", f && linked ? (f.vehicle_critical ? "CRITICAL" : "standby") : "", f && f.vehicle_critical ? "bad" : "").replace("<b></b>", NA());
+      h += row("Heartbeat state", f && linked ? (f.vehicle_critical ? "CRITICAL" : "standby") : "", f && f.vehicle_critical ? "bad" : "").replace("<b></b>", naHtml());
       h += head("FIRMWARE (F15h)");
       const fw = lines.firmware;
       h += fw ? row("Integrity stamp", fw.replace(/^firmware /i, ""), /MISMATCH/.test(fw) ? "bad" : /not stamped/.test(fw) ? "warn" : "good") : row("Integrity stamp", NA());
@@ -68,9 +80,9 @@ window.OxiVehicle = (function () {
       h += head("BOARD (F15a image)");
       h += row("Board / MCU / UID", NA("awaiting a board-info message"));
       h += src("The board image (pins, buses, sensors, motor timers) is on the board; it is not sent over MAVLink.");
-      h += row("Baro (F15f)", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", NA());
+      h += row("Baro (F15f)", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", naHtml());
       h += lines.ports ? row("Serial ports (ADR-0014)", lines.ports, /^port \d/.test(lines.ports) ? "bad" : "") : row("Serial ports (ADR-0014)", NA());
-      h += row("Parameter storage (F15g)", lines.params ? lines.params.replace(/^params: /, "") : "", lines.params && /FAILED|corrupt/.test(lines.params) ? "bad" : "").replace("<b></b>", NA());
+      h += row("Parameter storage (F15g)", lines.params ? lines.params.replace(/^params: /, "") : "", lines.params && /FAILED|corrupt/.test(lines.params) ? "bad" : "").replace("<b></b>", naHtml());
       h += head("CONTROL LOOP (1 kHz)");
       const lp = /last (\d+) max (\d+) overruns (\d+)(?: imu err (\d+))?/.exec(lines.loop || "");
       if (lp) {
@@ -97,12 +109,13 @@ window.OxiVehicle = (function () {
         f && f.logging ? "" : "OxiDeck refuses to send Arm without its log.");
       h += head("CONTROLLER (core order)");
       h += item("1 · No unexpected reset", rc ? (/WATCHDOG|BROWNOUT/.test(rc) ? "blocking" : "clear") : "", rc ? (/WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : "",
-        rc ? "Read from the boot STATUSTEXT (reset cause)." : "").replace("<b></b>", NA());
+        rc ? "Read from the boot STATUSTEXT (reset cause)." : "").replace("<b></b>", naHtml());
       h += item("2 · Estimator ready (attitude)", NA());
-      h += item("3 · Compliance (Remote ID, fence)", NA(), "", "Firmware requires Remote ID; without a transmitter the board cannot arm (bench profile planned).");
-      h += item("4 · RC present", NA(), "", "No RC input on the board yet (ELRS/CRSF planned).");
+      h += item("3 · Compliance (Remote ID, fence)", NA(), "", "Arming needs Remote ID broadcasting. The bench profile (BENCH_PROFILE = 1, from the next boot) skips Remote ID, caps the motors and limits the armed time; the vehicle says so in a STATUSTEXT.");
+      h += item("4 · RC present", NA(), "", "RC over CRSF / ExpressLRS works; the arm switch is RC_ARM_CH (Switches section, ADR-0017).");
       h += item("5 · Throttle low", NA());
-      h += '<div class="pnote">The core reports the first failing check as ArmRejected{reason}; over MAVLink OxiDeck only gets COMMAND_ACK DENIED. Awaiting controller support: a reason (e.g. STATUSTEXT per rejection) and a pre-arm status message.</div>';
+      h += lines.refusal ? item("Last refusal", lines.refusal, "bad") : "";
+      h += '<div class="pnote">The core checks in this order and refuses an arm with the first check that fails; the firmware sends it at once as STATUSTEXT "arm refused: reason" (shown above and in the event log). A per-check pre-arm status is not sent over MAVLink yet.</div>';
       return h;
     }
 
@@ -144,9 +157,9 @@ window.OxiVehicle = (function () {
       let h = head("INEKF FLAGS (core-types StateFlags)");
       for (const k of ["Initialised", "Attitude", "Heading", "Vertical", "Horizontal velocity", "Horizontal position"]) h += row(k, NA());
       h += head("SENSORS");
-      h += row("IMU", f && f.source !== "none" && /^Oxipilot /.test(lines.boot || "") ? "answered at boot" : "", "good").replace("<b></b>", NA());
-      h += row("Baro", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", NA());
-      h += row("GNSS", f && f.reported && f.reported.gnss ? f.gnss_sats + " satellites" : "", "").replace("<b></b>", NA("not used by the firmware yet"));
+      h += row("IMU", f && f.source !== "none" && /^Oxipilot /.test(lines.boot || "") ? "answered at boot" : "", "good").replace("<b></b>", naHtml());
+      h += row("Baro", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", naHtml());
+      h += row("GNSS", f && f.reported && f.reported.gnss ? f.gnss_sats + " satellites" : "", "").replace("<b></b>", naHtml("not used by the firmware yet"));
       h += row("Mag", NA());
       h += '<div class="pnote">Awaiting controller support: StateFlags, innovation ratios and per-sensor health over MAVLink (e.g. ESTIMATOR_STATUS, SYS_STATUS sensor bits); oxi-mavlink has none of them yet.</div>';
       return h;
@@ -322,7 +335,7 @@ window.OxiVehicle = (function () {
       let h = '<div class="mwarn"><b>Remove the propellers.</b> The test spins one motor while the vehicle is disarmed, for as long as you hold its button. A motor with a propeller can cut you or throw the vehicle.' +
         '<label><input type="checkbox" id="m-props"' + (propsOff ? " checked" : "") + "> Propellers are removed, I take responsibility</label></div>";
       if (frameErrors.length) {
-        return row("Motors", "frame table error in this OxiDeck build (" + esc(frameErrors.join(", ")) + "): motor setup disabled", "bad");
+        return row("Motors", "frame table error in this OxiDeck build (" + frameErrors.join(", ") + "): motor setup disabled", "bad");
       }
       const fcur = val("FRAME_TYPE") >= 0 ? val("FRAME_TYPE") : 0;
       let fopts = "";
@@ -334,6 +347,19 @@ window.OxiVehicle = (function () {
         "<li>If it turned against the arrow, tick <i>reversed</i>. Then save and reboot.</li></ol>";
       h += frameSvg(byPos);
       if (bad.length) h += '<div class="mbad">Arming is refused until each motor has exactly one output: ' + esc(bad.join(", ")) + ".</div>";
+      // Live outputs as the ESCs get them (SERVO_OUTPUT_RAW), also while
+      // armed: move the sticks and watch which motors answer.
+      if (linked() && frame.motor_out && frame.motor_out.some((u) => u > 0)) {
+        h += '<div class="rcbars">';
+        for (const k of outs) {
+          const us = frame.motor_out[k - 1] || 0;
+          const pct = Math.max(0, Math.min(100, (us - 1000) / 10));
+          const posName = (positions().find(([c]) => c === outCode(k)) || [0, "no motor"])[1];
+          h += '<div class="rcbar"><span class="rcn">M' + k + " " + esc(posName) + '</span><span class="rct"><i style="width:' +
+            pct.toFixed(0) + '%"></i></span><b>' + (us > 0 ? pct.toFixed(0) + " %" : "-") + "</b></div>";
+        }
+        h += "</div>";
+      }
       h += '<div class="mthr"><span>Test throttle</span><input type="range" id="m-thr" min="1" max="100" value="' + throttlePct +
         '"' + (propsOff ? "" : " disabled") + '><b id="m-thr-v">' + throttlePct + " %</b></div>";
       h += '<div class="mrow mhead"><span>Output</span><span>Test</span><span>Motor</span><span>Direction</span></div>';
@@ -349,8 +375,7 @@ window.OxiVehicle = (function () {
           '<select class="mselect" data-name="' + name + '">' + opts + "</select>" +
           '<label class="mrev"><input type="checkbox" class="revbox" data-bit="' + (k - 1) + '"' + (rev & (1 << (k - 1)) ? " checked" : "") + "> reversed</label></div>";
       }
-      h += '<div class="porthead"><button class="btn primary" id="m-save"' + (unsaved.size ? "" : " disabled") +
-        ">Save to the vehicle</button> <span>" + (unsaved.size ? "changes are live, not stored yet" : "") + "</span></div>";
+      h += liveSave();
       h += '<div class="pnote">Changes take effect at once, so the next test shows them; <i>Save to the vehicle</i> stores them (the vehicle restarts). The direction goes to the ESCs as DShot commands; nothing is written into the ESCs. ' +
         (motorMsg ? esc(motorMsg) : "") + "</div>";
       return h;
@@ -360,12 +385,55 @@ window.OxiVehicle = (function () {
     // old motor, so the assignment stays one output per motor.
     // Motor settings go to the vehicle at once (it applies them while
     // disarmed), so the next test shows the change; "Save" stores them.
+    // A change is shown as asked until the vehicle's PARAM_VALUE answer
+    // arrives; then the vehicle's value is shown, and a value other than
+    // the one asked for is reported as refused.
     const unsaved = new Set();
+    const liveReq = {};       // name -> { want, base, sent, at }
+    let liveMsg = "";
+    const LIVE_WAIT_MS = 2500;
+    const updatesOf = (name) => { const p = plist.find((x) => x.name === name); return p ? p.updates || 0 : 0; };
+    const vehicleValue = (name) => { const p = plist.find((x) => x.name === name); return p ? Number(p.value) : undefined; };
     function sendLive(name, v) {
+      const old = liveReq[name];
+      liveReq[name] = { want: v, base: old ? old.base : updatesOf(name), sent: (old ? old.sent : 0) + 1, at: Date.now() };
       params[name] = v;
-      unsaved.add(name);
-      window.OxiBridge.setParam(name, v).then((err) => { if (err) { motorMsg = err; key = ""; render(); } });
+      liveMsg = "";
+      window.OxiBridge.setParam(name, v).then((err) => {
+        if (!err) return;
+        delete liveReq[name];
+        const was = vehicleValue(name);
+        if (was === undefined) delete params[name]; else params[name] = was;
+        liveMsg = name + ": " + err;
+        key = ""; render();
+      });
     }
+    // Settles the writes the vehicle has answered; called with each new
+    // parameter list and twice a second (for the ones never answered).
+    function settleLive() {
+      let changed = false;
+      for (const [name, r] of Object.entries(liveReq)) {
+        const p = plist.find((x) => x.name === name);
+        if (p && (p.updates || 0) - r.base >= r.sent) {
+          delete liveReq[name];
+          changed = true;
+          if (Math.fround(Number(p.value)) === Math.fround(r.want)) unsaved.add(name);
+          else liveMsg = name + " refused by the vehicle: it keeps " + fmt(p.value);
+        } else if (Date.now() - r.at > LIVE_WAIT_MS) {
+          delete liveReq[name];
+          changed = true;
+          const was = vehicleValue(name);
+          if (was === undefined) delete params[name]; else params[name] = was;
+          liveMsg = name + ": no answer from the vehicle";
+        } else params[name] = r.want;
+      }
+      return changed;
+    }
+    setInterval(() => { if (settleLive()) { key = ""; render(); } }, 500);
+    const linked = () => !!frame && frame.source !== "none" && frame.link === "Connected";
+    // The save row under every live-edited section.
+    const liveSave = () => '<div class="porthead"><button class="btn primary vsave"' + (unsaved.size ? "" : " disabled") +
+      ">Save to the vehicle</button> <span>" + esc([liveMsg, unsaved.size ? "changes are live, not stored yet" : ""].filter(Boolean).join(" · ")) + "</span></div>";
 
     function assignMotor(k, pos) {
       const old = outCode(k);
@@ -408,11 +476,72 @@ window.OxiVehicle = (function () {
     ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, () => { if (spinning) stopSpin(); }));
     window.addEventListener("blur", () => { if (spinning) stopSpin(); });
     document.addEventListener("click", async (e) => {
-      if (e.target && (e.target.id === "m-save" || (e.target.classList && e.target.classList.contains("vsave")))) {
+      if (e.target && e.target.classList && e.target.classList.contains("accelcal")) {
+        if (accelBusy || !linked() || frame.armed) return;
+        accelBusy = true;
+        accelDone = false;
+        accelMsg = "";
+        delete lines.accside;
+        delete lines.acccal;
+        render();
+        const err = await window.OxiBridge.calibrateAccel();
+        if (err) {
+          accelBusy = false;
+          accelMsg = "Not started: " + err;
+          render();
+          return;
+        }
+        // The vehicle ends it (done, failed, or its one-minute timeout
+        // per side); stop waiting when the link is gone.
+        const wait = setInterval(async () => {
+          if (!lines.acccal && linked() && !frame.armed) return;
+          clearInterval(wait);
+          accelBusy = false;
+          accelDone = /done/.test(lines.acccal || "");
+          if (accelDone) {
+            // The vehicle wrote the result itself: read it back and mark
+            // it as not stored yet.
+            ACC_PARAMS.forEach((k) => unsaved.add(k));
+            await window.OxiBridge.requestParams();
+          } else if (!lines.acccal) {
+            accelMsg = "Stopped: " + (linked() ? "the vehicle armed" : "no link to the vehicle");
+          }
+          render();
+        }, 200);
+        return;
+      }
+      if (e.target && e.target.classList && e.target.classList.contains("gyrocal")) {
+        if (gyroBusy || !linked() || frame.armed) return;
+        gyroBusy = true;
+        gyroMsg = "";
+        delete lines.gyrocal;
+        render();
+        const err = await window.OxiBridge.calibrateGyro();
+        if (err) {
+          gyroBusy = false;
+          gyroMsg = "Not started: " + err;
+          render();
+          return;
+        }
+        // The vehicle reports within about two seconds; give up after five.
+        const t0 = Date.now();
+        const wait = setInterval(() => {
+          if (lines.gyrocal || Date.now() - t0 > 5000) {
+            clearInterval(wait);
+            gyroBusy = false;
+            gyroMsg = lines.gyrocal ? "" : "No result from the vehicle";
+            render();
+          }
+        }, 200);
+        return;
+      }
+      if (e.target && e.target.classList && e.target.classList.contains("vsave")) {
         stopSpin();
+        liveMsg = "saving...";
+        key = ""; render();
         const err = await window.OxiBridge.saveParams();
-        motorMsg = err || "stored; the vehicle restarts";
-        if (!err) unsaved.clear();
+        if (err) liveMsg = "not stored: " + err;
+        else { unsaved.clear(); liveMsg = "stored; the vehicle restarts"; }
         key = "";
         render();
         return;
@@ -446,7 +575,7 @@ window.OxiVehicle = (function () {
     // ---------- switches (Oxipilot ADR-0015, ADR-0017) ----------
     // PX4 / QGroundControl style: each function gets a channel, found by
     // moving the switch ("Detect"); the mode switch has six slots.
-    const MODES = [[2, "Stabilize"], [3, "AltHold"], [4, "PositionHold"], [5, "Mission"], [6, "Return"]];
+    const MODES = [[1, "Manual (rate)"], [2, "Stabilize"], [3, "AltHold"], [4, "PositionHold"], [5, "Mission"], [6, "Return"]];
     // Same bands as the vehicle: midpoints of the common six-position pulses.
     const SLOT_EDGES = [1230, 1360, 1490, 1620, 1750];
     const modePos = (us) => SLOT_EDGES.filter((e) => us >= e).length;
@@ -460,11 +589,18 @@ window.OxiVehicle = (function () {
     // Detect: remember the channels when the button is pressed; the first
     // channel that then moves by more than 300 us is the one.
     let detect = null;        // { name, base: [us...], until }
+    let detectMsg = "";
 
     function detectStep() {
       if (!detect) return;
       if (Date.now() > detect.until) { detect = null; key = ""; return; }
-      if (!frame || !(frame.rc_count > 0)) return;
+      if (!linked() || frame.armed) {
+        detect = null;
+        detectMsg = linked() ? "Detect stopped: the vehicle armed." : "Detect stopped: no link to the vehicle.";
+        key = "";
+        return;
+      }
+      if (!(frame.rc_count > 0)) return;
       for (let i = 0; i < 16; i++) {
         const us = frame.rc_channels[i], was = detect.base[i];
         if (us !== 65535 && was !== 65535 && Math.abs(us - was) > 300) {
@@ -486,17 +622,23 @@ window.OxiVehicle = (function () {
     function switchRow(name, label, state) {
       const detecting = detect && detect.name === name;
       return '<div class="swrow"><b>' + label + (unsaved.has(name) ? " *" : "") + "</b>" + chanSelect(name, name.startsWith("RC_MAP") ? false : true) +
-        '<button class="spinbtn detect' + (detecting ? " on" : "") + '" data-name="' + name + '">' + (detecting ? "Move it now..." : "Detect") + "</button>" +
+        '<button class="spinbtn detect' + (detecting ? " on" : "") + '" data-name="' + name + '"' + (frame && frame.armed ? " disabled" : "") + ">" +
+        (detecting ? "Move it now..." : "Detect") + "</button>" +
         "<span>" + state + "</span></div>";
     }
 
     function modes() {
       if (!("RC_ARM_CH" in params)) return row("Switches", NA("no RC_ARM_CH from the vehicle (yet)"));
-      const live = frame && frame.rc_count > 0;
+      const live = linked() && frame.rc_count > 0;
       const us = (ch) => (live && ch > 0 && frame.rc_channels[ch - 1] !== 65535 ? frame.rc_channels[ch - 1] : null);
       const hl = (v) => (v === null ? '<i class="na">no signal</i>' : v >= 1700 ? "<b>high</b> · " + v : v < 1300 ? "low · " + v : "middle · " + v);
       let h = "";
-      if (!live) h += '<div class="pnote">The transmitter is not connected: Detect needs live channels.</div>';
+      const armCh = params.RC_ARM_CH;
+      h += '<div class="mwarn"><b>Remove the propellers before using Detect.</b> Detect asks you to move switches while the receiver is live: flipping the arm switch' +
+        (armCh > 0 ? " (now channel " + armCh + ")" : "") + " can arm the vehicle and start the motors. Detect is refused while the vehicle is armed.</div>";
+      if (detectMsg) h += '<div class="mbad">' + esc(detectMsg) + "</div>";
+      if (!linked()) h += '<div class="pnote">No link to the vehicle: Detect needs live channels.</div>';
+      else if (!live) h += '<div class="pnote">The transmitter is not connected: Detect needs live channels.</div>';
       h += head("SWITCHES");
       for (const [name, label] of SWITCHES) {
         if (!(name in params)) continue;
@@ -526,8 +668,7 @@ window.OxiVehicle = (function () {
         if (c > 0) used[c] = n;
       }
       if (clash) h += '<div class="mbad">Arming is refused: ' + esc(clash) + ".</div>";
-      h += '<div class="porthead"><button class="btn primary vsave"' + (unsaved.size ? "" : " disabled") +
-        ">Save to the vehicle</button> <span>" + (unsaved.size ? "changes are live, not stored yet" : "") + "</span></div>";
+      h += liveSave();
       h += '<div class="pnote">Press <i>Detect</i> and move the switch or stick on the transmitter: its channel is found. A 3-position mode switch lands on slots 1, 4 and 6; the slot the switch is in is highlighted. ' +
         "A switch already high when the vehicle starts must be cycled before it arms. Changes apply at once; <i>Save to the vehicle</i> stores them.</div>";
       return h;
@@ -540,9 +681,137 @@ window.OxiVehicle = (function () {
       const b = e.target.closest && e.target.closest(".detect");
       if (!b) return;
       if (detect && detect.name === b.dataset.name) detect = null;
-      else if (frame && frame.rc_count > 0) detect = { name: b.dataset.name, base: frame.rc_channels.slice(), until: Date.now() + 15000 };
+      else if (frame && frame.armed) detectMsg = "Detect is refused while the vehicle is armed: disarm first.";
+      else if (linked() && frame.rc_count > 0) {
+        detectMsg = "";
+        detect = { name: b.dataset.name, base: frame.rc_channels.slice(), until: Date.now() + 15000 };
+      }
       key = "";
       render();
+    });
+
+    // ---------- rates and expo (Manual mode) ----------
+    // The vehicle's curve (Oxipilot core `expo`): rate = max * ((1 - e) x + e x^3).
+    const expoCurve = (x, e) => (1 - e) * x + e * x * x * x;
+    function curveSvg(maxRate, e, live) {
+      let d = "";
+      for (let i = 0; i <= 40; i++) {
+        const x = -1 + i / 20, y = expoCurve(x, e);
+        d += (i ? "L" : "M") + (60 + x * 55).toFixed(1) + " " + (60 - y * 55).toFixed(1);
+      }
+      let dot = "";
+      if (live !== null && Number.isFinite(live)) {
+        const y = expoCurve(live, e);
+        dot = '<circle cx="' + (60 + live * 55).toFixed(1) + '" cy="' + (60 - y * 55).toFixed(1) + '" r="3.5" class="cdot"/>';
+      }
+      return '<svg class="rcurve" viewBox="0 0 120 120"><line x1="5" y1="60" x2="115" y2="60" class="cax"/><line x1="60" y1="5" x2="60" y2="115" class="cax"/>' +
+        '<path d="' + d + '" class="cline"/>' + dot + '<text x="62" y="12">' + Math.round(maxRate) + " deg/s</text></svg>";
+    }
+    function numField(name, label, step) {
+      return '<label class="rnum"><span>' + label + (unsaved.has(name) ? " *" : "") + '</span><input type="number" class="livenum" data-name="' + name +
+        '" step="' + step + '" value="' + params[name] + '"></label>';
+    }
+    // Six-side accelerometer calibration, as PX4/QGC, ArduPilot and INAV
+    // do it. The vehicle decides which side it is resting on and reports
+    // each one ("accel cal 3/6: nose up done [x-x--x]", flags in the
+    // order of ACC_SIDES); the result lands in ACC_OFF_* / ACC_SCALE_*.
+    const ACC_SIDES = [
+      ["Level", "upright, as it flies", 0, false],
+      ["Upside down", "on its back", 180, false],
+      ["Nose up", "tail on the table", -90, true],
+      ["Nose down", "nose on the table", 90, true],
+      ["Left side down", "resting on its left side", -90, false],
+      ["Right side down", "resting on its right side", 90, false],
+    ];
+    const ACC_PARAMS = ["ACC_OFF_X", "ACC_OFF_Y", "ACC_OFF_Z", "ACC_SCALE_X", "ACC_SCALE_Y", "ACC_SCALE_Z"];
+    // The vehicle seen from the side (nose marked) or from behind, turned
+    // to the pose; the line is the table.
+    function sideSvg(deg, fromSide) {
+      const body = fromSide
+        ? '<rect class="body" x="16" y="17" width="26" height="8" rx="3"/><path class="nose" d="M42 14 L51 21 L42 28 Z"/>'
+        : '<rect class="body" x="12" y="18" width="40" height="6" rx="3"/><rect class="body" x="27" y="11" width="10" height="7" rx="2"/>';
+      return '<svg viewBox="0 0 64 44"><g transform="rotate(' + deg + ' 32 21)">' + body + '</g><line class="gnd" x1="4" y1="42" x2="60" y2="42"/></svg>';
+    }
+    function accel() {
+      if (!("ACC_OFF_X" in params)) return row("Accelerometer", NA("no ACC_OFF_X from the vehicle (yet)"));
+      const live = linked();
+      const m = /\[([x-]{6})\]/.exec(lines.accside || "");
+      const flags = accelBusy && m ? m[1] : accelDone ? "xxxxxx" : "------";
+      const n = flags.split("x").length - 1;
+      let h = '<div class="pnote">Hold the vehicle still on each of its six sides, in any order, about two seconds each; a table edge or a wall helps. ' +
+        "It need not be exact (within about 20 degrees). The vehicle notices each side by itself and ticks it off; it gives up after a minute without a new side. Remove the propellers and the battery; USB power is enough.</div>";
+      h += '<div class="sides">';
+      ACC_SIDES.forEach(([name, how, deg, fromSide], i) => {
+        const ok = flags[i] === "x";
+        h += '<div class="side' + (ok ? " done" : "") + '">' + sideSvg(deg, fromSide) + "<b>" + name + "</b><span>" + (ok ? "measured" : how) + "</span></div>";
+      });
+      h += "</div>";
+      const blocked = !live ? "no link to the vehicle" : frame.armed ? "disarm first" : "";
+      const state = blocked || accelMsg || (accelBusy ? n + " of 6 sides measured: turn it to the next side" : lines.acccal ? "Vehicle: " + lines.acccal : "");
+      h += '<div class="porthead"><button class="btn primary accelcal"' + (blocked || accelBusy ? " disabled" : "") + ">" +
+        (accelBusy ? "Calibrating..." : "Start calibration") + "</button><span>" + esc(state) + "</span></div>";
+      const f3 = (a, b, c) => [a, b, c].map((k) => (params[k] === undefined ? "?" : Number(params[k]).toFixed(3))).join(", ");
+      h += row("Offsets x, y, z (m/s^2)", esc(f3("ACC_OFF_X", "ACC_OFF_Y", "ACC_OFF_Z")));
+      h += row("Scales x, y, z", esc(f3("ACC_SCALE_X", "ACC_SCALE_Y", "ACC_SCALE_Z")));
+      if (ACC_PARAMS.every((k) => k.startsWith("ACC_OFF") ? params[k] === 0 : params[k] === 1)) {
+        h += '<div class="pnote">Not calibrated yet (offsets 0, scales 1): the vehicle flies on the raw sensor and the estimator absorbs small offsets by itself.</div>';
+      }
+      if (accelDone) h += '<div class="pnote">The new values are in effect now. <b>Save to the vehicle</b> keeps them across a restart.</div>' + liveSave();
+      return h;
+    }
+    // Gyro calibration: the vehicle measures the gyro bias by itself at
+    // every start and tracks it in flight; the button repeats that
+    // measurement (disarmed, still, about two seconds). Nothing is stored.
+    function gyro() {
+      const live = linked();
+      const dps = (i) => (live && frame.rate_rps ? (frame.rate_rps[i] * 180 / Math.PI) : null);
+      const names = ["Roll", "Pitch", "Yaw"];
+      let h = '<div class="pnote">The vehicle measures the gyro offset by itself every time it starts and keeps tracking it, so this is not a setup step. ' +
+        "Use it when the rates below do not read zero with the vehicle at rest (it was moved while starting, or it warmed up). " +
+        "Put the vehicle down, do not touch it, press the button: it averages the gyro for two seconds and refuses the result if the vehicle moved. Nothing is stored; the next start measures again.</div>";
+      h += '<div class="rcbars">';
+      for (let i = 0; i < 3; i++) {
+        const d = dps(i);
+        // Bar: +-5 deg/s full scale around the centre.
+        const pct = d === null ? 50 : Math.max(0, Math.min(100, 50 + d * 10));
+        const lo = Math.min(50, pct), w = Math.abs(pct - 50);
+        h += '<div class="rcbar"><span class="rcn">' + names[i] + ' rate</span><span class="rct"><i style="margin-left:' + lo.toFixed(1) + "%;width:" +
+          Math.max(1, w).toFixed(1) + '%"></i></span><b>' + (d === null ? "-" : d.toFixed(2) + " deg/s") + "</b></div>";
+      }
+      h += "</div>";
+      const blocked = !live ? "no link to the vehicle" : frame.armed ? "disarm first" : "";
+      h += '<div class="porthead"><button class="btn primary gyrocal"' + (blocked || gyroBusy ? " disabled" : "") + ">" +
+        (gyroBusy ? "Calibrating, keep it still..." : "Calibrate gyro") + "</button>" +
+        "<span>" + esc(blocked || gyroMsg || (lines.gyrocal ? "Vehicle: " + lines.gyrocal : "")) + "</span></div>";
+      return h;
+    }
+    function rates() {
+      if (!("ACRO_RATE" in params)) return row("Rates", NA("no ACRO_RATE from the vehicle (yet)"));
+      const live = linked() && frame.rc_count > 0;
+      const stick = (n) => {
+        const ch = params[n];
+        const us = live && ch > 0 ? frame.rc_channels[ch - 1] : 65535;
+        return us === 65535 ? null : Math.max(-1, Math.min(1, (us - 1500) / 500));
+      };
+      let h = '<div class="rates">';
+      h += '<div class="rcol"><b>Roll and pitch</b>' + curveSvg(params.ACRO_RATE, params.ACRO_EXPO || 0, stick("RC_MAP_ROLL")) +
+        numField("ACRO_RATE", "Rate at full stick, deg/s", 10) + numField("ACRO_EXPO", "Expo, 0..1", 0.05) + "</div>";
+      if ("ACRO_YAW_RATE" in params) {
+        h += '<div class="rcol"><b>Yaw</b>' + curveSvg(params.ACRO_YAW_RATE, params.ACRO_EXPO_Y || 0, stick("RC_MAP_YAW")) +
+          numField("ACRO_YAW_RATE", "Rate at full stick, deg/s", 10) + numField("ACRO_EXPO_Y", "Expo, 0..1", 0.05) + "</div>";
+      }
+      h += "</div>";
+      h += liveSave();
+      h += '<div class="pnote">Manual mode turns the sticks into rotation rates: the curve shows the rate for each stick position (the dot is the stick now). ' +
+        "Expo softens the centre for fine control and keeps the full rate at the end of the stick. Same curve as PX4 (MC_ACRO_EXPO). Stabilize is set by STAB_TILT_MAX and STAB_YAW_RATE.</div>";
+      return h;
+    }
+    document.addEventListener("change", (e) => {
+      const t = e.target;
+      if (t.classList && t.classList.contains("livenum")) {
+        const v = Number(t.value);
+        if (Number.isFinite(v)) { sendLive(t.dataset.name, v); key = ""; shownHtml["vh-rates"] = null; render(); }
+      }
     });
 
     // ---------- video transmitter (ADR-0017) ----------
@@ -659,10 +928,9 @@ window.OxiVehicle = (function () {
           '</span><label class="mrev"><input type="checkbox" class="livebox" data-name="VTX_PIT"' + (params.VTX_PIT ? " checked" : "") + "> on</label></div>";
       }
       h += "</div>";
-      h += '<div class="porthead"><button class="btn primary vsave"' + (unsaved.size ? "" : " disabled") +
-        ">Save to the vehicle</button> <span>" + (unsaved.size ? "changes are live, not stored yet" : "") + "</span></div>";
+      h += liveSave();
       h += head("VTX TABLE");
-      h += row("In use", esc(vtxTable.name) + " · " + vtxTable.bands.length + " bands" + (vtxTable.labels.length ? " · " + vtxTable.labels.length + " power labels" : ""));
+      h += row("In use", vtxTable.name + " · " + vtxTable.bands.length + " bands" + (vtxTable.labels.length ? " · " + vtxTable.labels.length + " power labels" : ""));
       h += '<div class="porthead"><button class="btn" id="vtx-import">Import a Betaflight VTX table...</button>' +
         '<button class="btn" id="vtx-std"' + (vtxTable === STANDARD_TABLE ? " disabled" : "") + ">Use the standard table</button> <span>" + esc(vtxMsg) + '</span><input type="file" id="vtx-file" accept=".json,application/json" hidden></div>';
       h += '<div class="pnote">Changes apply at once; <i>Save to the vehicle</i> stores them (a protocol change needs the restart that saving causes). ' +
@@ -762,8 +1030,10 @@ window.OxiVehicle = (function () {
         if (err) { portMsg = err; render(); return; }
       }
       const err = await window.OxiBridge.saveParams();
-      portMsg = err || "saved; the vehicle restarts and applies them";
+      if (err) { portMsg = "not saved: " + err; render(); return; }
+      portMsg = "saved; the vehicle restarts and applies them";
       for (const k of Object.keys(pending)) delete pending[k];
+      unsaved.clear(); accelDone = false; accelBusy = false; gyroBusy = false;
       render();
     }
 
@@ -780,12 +1050,16 @@ window.OxiVehicle = (function () {
       if (e.target && e.target.classList && e.target.classList.contains("ports-save")) savePorts();
     });
 
-    // CRSF/ExpressLRS default order (AETR) and the arm switch on AUX1, as
-    // the board had it in Betaflight.
-    const RC_NAMES = ["Roll", "Pitch", "Throttle", "Yaw", "AUX1 (arm)", "AUX2 (mode)", "AUX3", "AUX4"];
+    // A channel's name: the function the vehicle maps to it (RC_MAP_*,
+    // RC_*_CH), else its AUX number (CRSF / ExpressLRS order AETR).
+    function rcName(i) {
+      for (const [n, label] of STICKS.concat(SWITCHES)) if (params[n] === i + 1) return label;
+      return i < 4 ? "" : "AUX" + (i - 3);
+    }
 
     function rcInput() {
-      if (!frame || !frame.reported || !frame.reported.rc) {
+      if (!linked()) return row("Receiver", NA("no link to the vehicle"));
+      if (!frame.reported || !frame.reported.rc) {
         return row("Receiver", NA("vehicle sends no RC_CHANNELS")) +
           '<div class="pnote">Oxipilot firmware sends RC_CHANNELS from F15 on; the simulator does not.</div>';
       }
@@ -802,18 +1076,18 @@ window.OxiVehicle = (function () {
         const live = frame.rc_count > 0 && us !== 65535;
         // 1000..2000 us shown as 0..100 %, clamped (CRSF spans ~988..2012).
         const pct = live ? Math.max(0, Math.min(100, (us - 1000) / 10)) : 0;
-        const name = RC_NAMES[i] || "AUX" + (i - 3);
+        const name = rcName(i);
         h += '<div class="rcbar' + (live ? "" : " off") + '"><span class="rcn">CH' + (i + 1) +
           " " + esc(name) + '</span><span class="rct"><i style="width:' + pct.toFixed(0) +
           '%"></i></span><b>' + (live ? us : "-") + "</b></div>";
       }
       h += "</div>";
-      h += '<div class="pnote">Shown as the vehicle receives them. The core does not use RC yet: no arming from the radio until the next step.</div>';
+      h += '<div class="pnote">Shown as the vehicle receives them. The core flies on them: sticks by RC_MAP_*, arm, mode, Return and kill switches by RC_*_CH (Switches section, ADR-0017); RC loss starts the failsafe after RC_TIMEOUT_T.</div>';
       return h;
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, detect && detect.name, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, unsaved.size, frame && [frame.link, frame.source, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -821,13 +1095,16 @@ window.OxiVehicle = (function () {
       const put = (id, html) => {
         if (shownHtml[id] === html) return;
         shownHtml[id] = html;
-        $(id).innerHTML = html.split("<b></b>").join(NA());
+        $(id).innerHTML = html.split("<b></b>").join(naHtml());
       };
       put("vh-board", board());
       put("vh-ports", ports());
       put("vh-rcproto", rcProtocol());
       put("vh-rc", rcInput());
       put("vh-modes", modes());
+      put("vh-rates", rates());
+      put("vh-gyro", gyro());
+      put("vh-accel", accel());
       put("vh-motors", motors());
       put("vh-vtx", vtx());
       put("vh-arm", armChecks());
@@ -916,9 +1193,11 @@ window.OxiVehicle = (function () {
         const err = await window.OxiBridge.setParam(name, Number(pedits[name]));
         if (err) { pnote(name + ": " + err); return; }
       }
+      pnote("saving...");
       const err = await window.OxiBridge.saveParams();
-      if (err) { pnote(err); return; }
+      if (err) { pnote("not stored: " + err); return; }
       for (const name of names) delete pedits[name];
+      unsaved.clear();
       pnote((names.length ? names.length + " written and " : "") + "stored; the vehicle restarts");
       pkey = "";
       renderParams();
@@ -950,9 +1229,21 @@ window.OxiVehicle = (function () {
     showSection(section);
     return {
       update(f) {
-        if (frame && f.source !== frame.source) for (const k of Object.keys(lines)) delete lines[k];
+        const was = linked();
+        const now = f.source !== "none" && f.link === "Connected";
+        if (frame && (f.source !== frame.source || (was && !now))) {
+          // The link dropped (or the source changed): what was shown about
+          // the vehicle is stale, and live changes not stored are gone
+          // once it restarts.
+          for (const k of Object.keys(lines)) delete lines[k];
+          for (const k of Object.keys(pending)) delete pending[k];
+          for (const k of Object.keys(liveReq)) delete liveReq[k];
+          unsaved.clear();
+          detect = null;
+          if (spinning) { frame = f; stopSpin(); }
+        }
         frame = f;
-        if (f.status_text) lines[kindOf(f.status_text)] = f.status_text;
+        if (now && f.status_text) lines[kindOf(f.status_text)] = f.status_text;
         detectStep();
         if (document.getElementById("vehicle-view").hidden) return;
         render();
@@ -961,6 +1252,7 @@ window.OxiVehicle = (function () {
         params = {};
         for (const p of list) params[p.name] = Number(p.value);
         plist = list;
+        settleLive();
         render();
         renderParams();
       },

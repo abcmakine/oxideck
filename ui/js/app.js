@@ -12,8 +12,9 @@
   const $ = (id) => document.getElementById(id);
   const HISTORY_MAX = 30 * 60 * 10; // 10 min at 30 Hz
   const RAD2DEG = 57.29578;
-  const MODE_LABEL = { Stabilize: "Stabilize", AltHold: "AltHold", PositionHold: "PositionHold", Land: "Land",
-    ReturnToLaunch: "Return", Mission: "Mission" };
+  // Same names as the back end's FlightMode::label.
+  const MODE_LABEL = { Disarmed: "Disarmed", Manual: "Manual", Stabilize: "Stabilize", AltHold: "Altitude hold",
+    PositionHold: "Position hold", Land: "Land", ReturnToLaunch: "Return", Mission: "Mission", SafetyOverride: "Safety override" };
   const LINK_LABEL = { Connected: "Connected", Waiting: "Waiting for data", Disconnected: "No link" };
   const NOT_REPORTED = '<b class="na">not reported</b>';
 
@@ -41,6 +42,9 @@
   const num = (v, d, u) => v.toFixed(d) + (u ? " " + u : "");
   const shown = () => (live || cursor < 0 ? history[history.length - 1] : history[cursor]);
   const rep = (f, k) => !!(f.reported && f.reported[k]);
+  // Vehicle data is shown only while it is flowing; otherwise the last
+  // values would look live.
+  const isLive = (f) => !!f && f.source !== "none" && f.link === "Connected";
 
   // ---------- properties panel ----------
   function group(title, rows) {
@@ -73,7 +77,7 @@
   function alerts(f) {
     const a = [];
     if (f.source !== "none" && !f.logging) a.push('<div class="alert bad">GCS log not recording: arming is blocked</div>');
-    if (f.vehicle_critical) a.push('<div class="alert bad">Vehicle CRITICAL' + (f.status_text ? ": " + esc(f.status_text) : "") +
+    if (isLive(f) && f.vehicle_critical) a.push('<div class="alert bad">Vehicle CRITICAL' + (f.status_text ? ": " + esc(f.status_text) : "") +
       ' <small>(details: VEHICLE tab)</small></div>');
     if (rep(f, "battery") && f.battery_pct < 30) a.push('<div class="alert">Battery low: ' + f.battery_pct.toFixed(0) + " %</div>");
     return a.length ? a.join("") : '<div class="pnote">No alerts.</div>';
@@ -85,7 +89,7 @@
     const alt = -f.pos_ned_m[2], vs = -f.vel_ned_mps[2];
     const gs = Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]);
     const pos = rep(f, "position");
-    let html = "";
+    let html = isLive(f) ? "" : '<div class="alert">No live link: the values below are the last ones received.</div>';
     const s = selection;
     if (s === "vehicle") {
       html += group("ATTITUDE", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw (heading)", hdg(f.yaw_rad).toFixed(1) + "°"]]);
@@ -185,31 +189,38 @@
     if (!f) return;
     view.update(f, live);
     const alt = -f.pos_ned_m[2];
-    $("hud-alt").textContent = rep(f, "position") ? alt.toFixed(1) : "--";
-    $("hud-vs").textContent = rep(f, "position") ? (-f.vel_ned_mps[2]).toFixed(1) : "--";
-    $("hud-hdg").textContent = String(Math.round(hdg(f.yaw_rad))).padStart(3, "0");
-    $("hud-gs").textContent = rep(f, "position") ? Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]).toFixed(1) : "--";
+    // A frame without a live link: instruments greyed, numbers blanked.
+    const on = isLive(f);
+    const pos = on && rep(f, "position");
+    for (const id of ["hud", "compass", "horizon"]) $(id).classList.toggle("stale", !on);
+    $("hud-alt").textContent = pos ? alt.toFixed(1) : "--";
+    $("hud-vs").textContent = pos ? (-f.vel_ned_mps[2]).toFixed(1) : "--";
+    $("hud-hdg").textContent = on ? String(Math.round(hdg(f.yaw_rad))).padStart(3, "0") : "---";
+    $("hud-gs").textContent = pos ? Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]).toFixed(1) : "--";
     // Home is the origin of the local frame: distance, and the bearing to fly back.
     const homeD = Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1]);
-    $("hud-home").textContent = rep(f, "position") ? homeD.toFixed(homeD < 100 ? 1 : 0) : "--";
-    $("hud-homedir").textContent = rep(f, "position") && homeD > 1
+    $("hud-home").textContent = pos ? homeD.toFixed(homeD < 100 ? 1 : 0) : "--";
+    $("hud-homedir").textContent = pos && homeD > 1
       ? "m " + String(Math.round(hdg(Math.atan2(-f.pos_ned_m[1], -f.pos_ned_m[0])))).padStart(3, "0") + "°" : "m";
     $("compass-tape").style.transform = "translateX(" + (140 - (hdg(f.yaw_rad) + 180) * COMPASS_PX).toFixed(1) + "px)";
     $("hz-roll").setAttribute("transform", "rotate(" + (-f.roll_rad * RAD2DEG).toFixed(1) + ")");
     $("hz-pitch").setAttribute("transform", "translate(0," + (Math.max(-40, Math.min(40, f.pitch_rad * RAD2DEG)) * 1.2).toFixed(1) + ")");
     renderProps(f);
     $("scrub-time").textContent = fmtTime(f.time_us);
-    for (const b of document.querySelectorAll("#mode-buttons .rbtn")) b.classList.toggle("active", rep(f, "mode") && b.dataset.mode === f.mode);
-    $("btn-arm").classList.toggle("active", f.armed);
+    for (const b of document.querySelectorAll("#mode-buttons .rbtn")) b.classList.toggle("active", on && rep(f, "mode") && b.dataset.mode === f.mode);
+    $("btn-arm").classList.toggle("active", on && f.armed);
     $("st-gnss").className = "dot" + (rep(f, "gnss") ? (f.gnss_sats >= 8 ? " ok" : " warn") : "");
     // status bar: always the latest frame
     const lf = history[history.length - 1];
     $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + lf.source;
     $("sb-link-dot").className = "dot " + (lf.link === "Connected" ? "ok" : lf.link === "Waiting" ? "warn" : "bad");
-    $("sb-mode").textContent = rep(lf, "mode") ? MODE_LABEL[lf.mode] || lf.mode : "-";
+    const lon = isLive(lf);
+    $("sb-mode").textContent = lon && rep(lf, "mode") ? MODE_LABEL[lf.mode] || lf.mode : "-";
     const arm = $("sb-arm");
-    arm.textContent = lf.armed ? "ARMED" : "DISARMED";
-    arm.className = lf.armed ? "armed" : "disarmed";
+    // Without a live link the arm state is unknown, not "disarmed".
+    arm.textContent = !lon ? "ARM ?" : lf.armed ? "ARMED" : "DISARMED";
+    arm.className = !lon ? "stale" : lf.armed ? "armed" : "disarmed";
+    arm.title = lon ? "" : "No vehicle data: the last known state is not shown";
     $("sb-batt").textContent = rep(lf, "battery") ? lf.battery_pct.toFixed(0) + " % · " + lf.battery_v.toFixed(1) + " V" : "-";
     $("sb-runtime").textContent = "t = " + fmtTime(lf.time_us);
     // Parameter download on connect: commands wait until it is complete.
@@ -254,11 +265,15 @@
   for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => selectTab(t.dataset.tab));
 
   // ---------- ribbon ----------
+  // The bridge resolves when the vehicle answers; the back end logs every
+  // refusal and "no answer" in the event log, so the operator sees them.
   async function send(cmd) {
     const err = await window.OxiBridge.command(cmd);
-    if (err && window.OxiBridge.kind === "tauri") console.warn(err); // the back end logs refusals
+    if (err && window.OxiBridge.kind === "tauri") console.warn(err);
   }
-  $("btn-arm").addEventListener("click", () => send({ kind: "arm" }));
+  $("btn-arm").addEventListener("click", () => {
+    if (confirm("Arm the vehicle? The motors start spinning. Make sure nobody is near the propellers.")) send({ kind: "arm" });
+  });
   $("btn-disarm").addEventListener("click", () => send({ kind: "disarm" }));
   $("btn-dfu").addEventListener("click", () => {
     if (confirm("Reboot the flight controller into the USB DFU bootloader? It stops flying software until reflashed or power-cycled.")) {

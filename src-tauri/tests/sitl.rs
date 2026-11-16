@@ -150,19 +150,27 @@ fn only_reported_fields_are_flagged_as_data() {
     let mut s = MavlinkState::new();
     assert_eq!(s.frame().reported, Reported::default());
     // Oxipilot firmware: heartbeat with custom_mode 0 (disarmed), no
-    // SYS_STATUS, no position.
+    // SYS_STATUS, no position. Disarmed is a mode the vehicle reports.
     let mut hb = heartbeat();
     if let MavMessage::HEARTBEAT(h) = &mut hb {
         h.custom_mode = 0;
     }
     s.apply_datagram(1, &frame(&hb));
     let r = s.frame().reported;
-    assert!(!r.mode && !r.battery && !r.position && !r.gnss);
+    assert!(r.mode && !r.battery && !r.position && !r.gnss);
+    assert_eq!(s.frame().mode, FlightMode::Disarmed);
+    // A number outside the contract is not shown as a mode.
     if let MavMessage::HEARTBEAT(h) = &mut hb {
-        h.custom_mode = 3;
+        h.custom_mode = 42;
     }
     s.apply_datagram(2, &frame(&hb));
+    assert!(!s.frame().reported.mode);
+    if let MavMessage::HEARTBEAT(h) = &mut hb {
+        h.custom_mode = 8;
+    }
+    s.apply_datagram(3, &frame(&hb));
     assert!(s.frame().reported.mode);
+    assert_eq!(s.frame().mode, FlightMode::SafetyOverride);
 }
 
 #[test]

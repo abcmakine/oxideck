@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Oxipilot yer kontrol istasyonu (GCS) prototipi — Tauri v2 arka ucu.
+//! Oxipilot ground control station (GCS): the Tauri v2 back end.
 //!
-//! Modüller:
-//! - [`telemetry`]: kaynaktan bağımsız tipler ve `TelemetrySource` sözleşmesi,
-//! - [`mavlink_link`]: MAVLink 2 / UDP kaynağı (hazırlık katmanı),
-//! - [`hub`]: etkin kaynak + olay geçmişi.
+//! Modules:
+//! - [`telemetry`]: source-independent types (frame, events, commands,
+//!   command answers) and the `TelemetrySource` contract,
+//! - [`mavlink_link`]: the MAVLink 2 source over UDP or a serial / USB port,
+//! - [`hub`]: the active source and the event backlog,
+//! - [`recorder`]: the GCS log (`.tlog`) of every connection,
+//! - [`mcp`]: the read-only AI interface (MCP over HTTP on localhost),
+//! - [`webview_dir`]: picks a writable WebView2 data folder.
 //!
-//! Ön yüze ~30 Hz `telemetry` olayı ve gerektikçe `gcs-events` olayı
-//! gönderilir; komutlar `arm`, `disarm`, `set_mode`, `select_source`,
-//! `event_backlog`'dur.
+//! The front end gets a `telemetry` event at ~30 Hz, `gcs-events` when there
+//! are new log lines and `command-result` when the vehicle answers (or does
+//! not answer) a command. Commands that send a `COMMAND_LONG` return a
+//! ticket that the matching `command-result` carries.
 //!
 //! Lisans: GPL-3.0-or-later + ticari (README "Lisans"). Çekirdek crate'lerine
 //! (core-*, oxi-log...) şimdilik bağımlı değildir: sözleşme MAVLink 2'dir.
@@ -41,19 +46,19 @@ impl AppState {
 }
 
 #[tauri::command]
-fn arm(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.hub().command(Command::Arm)
+fn arm(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::Arm)
 }
 
 #[tauri::command]
-fn disarm(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.hub().command(Command::Disarm)
+fn disarm(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::Disarm)
 }
 
 #[tauri::command]
-fn set_mode(state: tauri::State<'_, AppState>, mode: String) -> Result<(), String> {
-    let m = FlightMode::parse(&mode).ok_or_else(|| format!("Bilinmeyen mod: {mode}"))?;
-    state.hub().command(Command::SetMode(m))
+fn set_mode(state: tauri::State<'_, AppState>, mode: String) -> Result<Option<u32>, String> {
+    let m = FlightMode::parse(&mode).ok_or_else(|| format!("unknown mode: {mode}"))?;
+    state.hub().command_tracked(Command::SetMode(m))
 }
 
 #[tauri::command]
@@ -70,8 +75,8 @@ fn select_source(
 }
 
 #[tauri::command]
-fn reboot_bootloader(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.hub().command(Command::RebootToBootloader)
+fn reboot_bootloader(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::RebootToBootloader)
 }
 
 #[tauri::command]
@@ -80,8 +85,18 @@ fn serial_ports() -> Vec<String> {
 }
 
 #[tauri::command]
-fn save_params(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.hub().command(Command::SaveParams)
+fn save_params(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::SaveParams)
+}
+
+#[tauri::command]
+fn calibrate_gyro(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::CalibrateGyro)
+}
+
+#[tauri::command]
+fn calibrate_accel(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::CalibrateAccel)
 }
 
 #[tauri::command]
@@ -90,11 +105,11 @@ fn motor_test(
     output: u8,
     percent: f32,
     timeout_s: f32,
-) -> Result<(), String> {
+) -> Result<Option<u32>, String> {
     if !(percent.is_finite() && (0.0..=100.0).contains(&percent)) {
         return Err("motor test: throttle must be 0..100 %".into());
     }
-    state.hub().command(Command::MotorTest {
+    state.hub().command_tracked(Command::MotorTest {
         output,
         percent,
         timeout_s: timeout_s.clamp(0.1, 3.0),
@@ -135,12 +150,19 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
                 let now = Instant::now();
                 let dt = now.duration_since(last).as_secs_f32();
                 last = now;
-                let (frame, events) = state.hub().tick(dt);
+                let (frame, events, results) = {
+                    let mut hub = state.hub();
+                    let (f, e) = hub.tick(dt);
+                    (f, e, hub.drain_results())
+                };
                 if app.emit("telemetry", frame).is_err() {
                     break; // uygulama kapanıyor
                 }
                 if !events.is_empty() {
                     let _ = app.emit("gcs-events", events);
+                }
+                if !results.is_empty() {
+                    let _ = app.emit("command-result", results);
                 }
                 let now = Instant::now();
                 if next > now {
@@ -258,6 +280,8 @@ pub fn run() {
             reboot_bootloader,
             request_params,
             save_params,
+            calibrate_gyro,
+            calibrate_accel,
             motor_test,
             set_param,
             params,

@@ -11,45 +11,60 @@
 
 use serde::{Deserialize, Serialize};
 
-/// Uçuş modu. Adlar çekirdekteki Faz 1 modlarıyla aynı anlamı taşır.
+/// Flight mode, as the Oxipilot contract numbers them (`custom_mode`,
+/// ADR-0011). The names match the core's Phase 1 modes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FlightMode {
-    /// Elle yönelim kontrolü.
+    /// Disarmed (custom mode 0): motors off.
+    Disarmed,
+    /// Rate mode: the sticks command body rates, nothing levels the vehicle.
+    Manual,
+    /// Self-levelling attitude control.
     Stabilize,
-    /// İrtifa tutma.
+    /// Altitude hold.
     AltHold,
-    /// Konum tutma.
+    /// Position hold.
     PositionHold,
-    /// İniş (elle veya failsafe).
+    /// Landing (commanded or failsafe).
     Land,
     /// Return to launch.
     ReturnToLaunch,
     /// Mission.
     Mission,
+    /// Safety override (custom mode 8): the vehicle's own failsafe has
+    /// taken over; entered by the vehicle, never commanded.
+    SafetyOverride,
 }
 
 impl FlightMode {
-    /// Arayüzde gösterilen Türkçe ad.
+    /// Name shown in the UI and the event log.
     pub fn label(self) -> &'static str {
         match self {
+            FlightMode::Disarmed => "Disarmed",
+            FlightMode::Manual => "Manual",
             FlightMode::Stabilize => "Stabilize",
-            FlightMode::AltHold => "İrtifa tutma",
-            FlightMode::PositionHold => "Konum tutma",
-            FlightMode::Land => "İniş",
+            FlightMode::AltHold => "Altitude hold",
+            FlightMode::PositionHold => "Position hold",
+            FlightMode::Land => "Land",
             FlightMode::ReturnToLaunch => "Return",
             FlightMode::Mission => "Mission",
+            FlightMode::SafetyOverride => "Safety override",
         }
     }
 
-    /// Ön yüzden gelen metni moda çevirir; bilinmeyen ad `None` döner.
+    /// Mode from the name the front end sends (the serde name); an unknown
+    /// name is `None`.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
+            "Disarmed" => Some(FlightMode::Disarmed),
+            "Manual" => Some(FlightMode::Manual),
             "Stabilize" => Some(FlightMode::Stabilize),
             "AltHold" => Some(FlightMode::AltHold),
             "PositionHold" => Some(FlightMode::PositionHold),
             "Land" => Some(FlightMode::Land),
             "ReturnToLaunch" => Some(FlightMode::ReturnToLaunch),
             "Mission" => Some(FlightMode::Mission),
+            "SafetyOverride" => Some(FlightMode::SafetyOverride),
             _ => None,
         }
     }
@@ -138,6 +153,12 @@ pub struct TelemetryFrame {
     pub rc_channels: [u16; 16],
     /// Channels the receiver delivers (0: no RC).
     pub rc_count: u8,
+    /// Body rates as the vehicle reports them (ATTITUDE roll/pitch/yaw
+    /// speed), rad/s: the gyro with the estimated bias taken off.
+    pub rate_rps: [f32; 3],
+    /// What the first eight outputs get, us (SERVO_OUTPUT_RAW; 1000 = stop
+    /// or idle, 2000 = full; 0 until the vehicle reports it).
+    pub motor_out: [u16; 8],
     /// RC link quality 0..=100 percent (255: unknown).
     pub rc_lq_pct: u8,
     /// GNSS uydu sayısı.
@@ -178,6 +199,8 @@ impl TelemetryFrame {
             rc_ok: false,
             rc_channels: [u16::MAX; 16],
             rc_count: 0,
+            rate_rps: [0.0; 3],
+            motor_out: [0; 8],
             rc_lq_pct: 255,
             gnss_sats: 0,
             vehicle_critical: false,
@@ -243,6 +266,58 @@ pub struct ParamEntry {
     pub index: u16,
     /// Number of parameters on the vehicle.
     pub count: u16,
+    /// How many times the vehicle has reported this parameter. It changes
+    /// with every PARAM_VALUE, so the UI sees the answer to a PARAM_SET even
+    /// when the value stayed the same (a refused change).
+    pub updates: u32,
+}
+
+/// How the vehicle answered a command (MAVLink `COMMAND_ACK`), or that it
+/// did not answer in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum AckOutcome {
+    /// `MAV_RESULT_ACCEPTED`.
+    Accepted,
+    /// `MAV_RESULT_TEMPORARILY_REJECTED`.
+    TemporarilyRejected,
+    /// `MAV_RESULT_DENIED`.
+    Denied,
+    /// `MAV_RESULT_UNSUPPORTED` (and the other "not this way" results).
+    Unsupported,
+    /// `MAV_RESULT_FAILED`.
+    Failed,
+    /// `MAV_RESULT_CANCELLED`.
+    Cancelled,
+    /// No `COMMAND_ACK` within the timeout (link lost, vehicle restarted
+    /// before answering, or the vehicle ignores the command).
+    NoAnswer,
+}
+
+impl AckOutcome {
+    /// Short English description for the event log.
+    pub fn describe(self) -> &'static str {
+        match self {
+            AckOutcome::Accepted => "accepted",
+            AckOutcome::TemporarilyRejected => "temporarily rejected",
+            AckOutcome::Denied => "denied",
+            AckOutcome::Unsupported => "not supported",
+            AckOutcome::Failed => "failed",
+            AckOutcome::Cancelled => "cancelled",
+            AckOutcome::NoAnswer => "no answer",
+        }
+    }
+}
+
+/// The vehicle's answer to one command sent by the GCS, matched by the
+/// ticket [`TelemetrySource::take_ticket`] handed out when it was sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CommandResult {
+    /// Ticket of the command.
+    pub id: u32,
+    /// What was sent (e.g. "Arm", "SaveParams").
+    pub command: String,
+    /// The answer.
+    pub outcome: AckOutcome,
 }
 
 fn text50<S: serde::Serializer>(t: &[u8; 50], s: S) -> Result<S::Ok, S::Error> {
@@ -268,6 +343,18 @@ pub enum Command {
     /// (`MAV_CMD_PREFLIGHT_STORAGE`, param1 1); Oxipilot firmware restarts
     /// to write them, so choices that apply at boot take effect.
     SaveParams,
+    /// Measure the gyro bias again (`MAV_CMD_PREFLIGHT_CALIBRATION`,
+    /// param1 1). The vehicle must be disarmed and still; it reports the
+    /// result about two seconds later as a STATUSTEXT ("gyro calibration
+    /// done" / "... failed: vehicle moved"). Nothing is stored.
+    CalibrateGyro,
+    /// Start the six-side accelerometer calibration
+    /// (`MAV_CMD_PREFLIGHT_CALIBRATION`, param5 1). Disarmed; the vehicle
+    /// reports each measured side and the end as STATUSTEXT ("accel cal
+    /// 3/6: nose up done [x-x--x]", "accel calibration done: Save to keep
+    /// it"). The result is in `ACC_OFF_*` / `ACC_SCALE_*`, live until
+    /// saved.
+    CalibrateAccel,
     /// Spin one output while disarmed (`MAV_CMD_DO_MOTOR_TEST`, Oxipilot
     /// ADR-0015); `percent` 0 stops it. The UI repeats it while the button
     /// is held, so a lost link stops the motor within `timeout_s`.
@@ -298,10 +385,20 @@ pub trait TelemetrySource: Send {
     fn step(&mut self, dt_s: f32) -> TelemetryFrame;
     /// Son çağrıdan beri biriken olayları boşaltır.
     fn drain_events(&mut self) -> Vec<Event>;
-    /// Komut uygular; reddedilirse Türkçe gerekçe döner.
+    /// Sends a command; a refusal comes back as an English reason.
     fn command(&mut self, cmd: Command) -> Result<(), String>;
     /// Parameters known so far, by index (empty if the source has none).
     fn params(&self) -> Vec<ParamEntry> {
+        Vec::new()
+    }
+    /// Ticket of the command the last successful [`command`](Self::command)
+    /// sent, when the vehicle is expected to answer it (`COMMAND_ACK`);
+    /// its answer comes later from [`drain_results`](Self::drain_results).
+    fn take_ticket(&mut self) -> Option<u32> {
+        None
+    }
+    /// Answers (or timeouts) of ticketed commands since the last call.
+    fn drain_results(&mut self) -> Vec<CommandResult> {
         Vec::new()
     }
 }

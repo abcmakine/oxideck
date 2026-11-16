@@ -238,6 +238,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .sb-spacer { flex: 1; }
 #sb-arm.armed { color: var(--accent); }
 #sb-arm.disarmed { color: var(--text-dim); }
+#sb-arm.stale { color: var(--text-faint); }
+/* Instruments without a live link: the last frame, greyed. */
+#hud.stale, #compass.stale, #horizon.stale { opacity: 0.35; filter: grayscale(1); }
 #sb-params.ok { color: var(--ok); }
 #sb-params.warn { color: var(--warn); }
 
@@ -423,3 +426,28 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .ptools .btn[disabled] { opacity: 0.45; cursor: default; }
 .ptable .prow.changed { background: var(--accent-soft); }
 .ptable .prow.changed input.pval { border-color: var(--accent); }
+
+/* Rates and expo */
+.rates { display: flex; gap: 18px; flex-wrap: wrap; padding: 6px 16px; }
+.rcol { display: grid; gap: 6px; font-size: 12px; }
+.rcurve { width: 160px; height: 160px; background: var(--bg-0); border: 1px solid var(--line); border-radius: 4px; }
+.rcurve .cax { stroke: #3a3d43; stroke-width: 0.6; }
+.rcurve .cline { fill: none; stroke: var(--accent); stroke-width: 1.6; }
+.rcurve .cdot { fill: #6fa8dc; }
+.rcurve text { fill: var(--text-dim); font-size: 7px; font-family: var(--mono); }
+.rnum { display: grid; grid-template-columns: 1fr 80px; gap: 6px; align-items: center; }
+.rnum input { background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; padding: 3px 6px; }
+
+/* Six-side accelerometer calibration: one tile per side. */
+.sides { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+.side { border: 1px solid #44474d; border-radius: 6px; padding: 10px 8px; text-align: center; background: #232528; }
+.side svg { width: 64px; height: 44px; display: block; margin: 0 auto 6px; }
+.side svg .body { fill: none; stroke: #9aa0a6; stroke-width: 2; }
+.side svg .nose { fill: #9aa0a6; }
+.side svg .gnd { stroke: #5f6368; stroke-width: 2; }
+.side b { display: block; font-size: 12px; }
+.side span { font-size: 11px; color: var(--muted, #9aa0a6); }
+.side.done { border-color: #4caf50; background: rgba(76, 175, 80, 0.12); }
+.side.done svg .body { stroke: #4caf50; }
+.side.done svg .nose { fill: #4caf50; }
+.side.done span { color: #4caf50; }

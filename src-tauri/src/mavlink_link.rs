@@ -1,16 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! MAVLink 2 / UDP telemetri kaynağı (hazırlık katmanı).
+//! MAVLink 2 telemetry source (UDP or a serial / USB port).
 //!
-//! Firmware'de henüz MAVLink yok; bu modül GCS tarafını hazır tutar:
-//! gelen HEARTBEAT, ATTITUDE, GLOBAL_POSITION_INT, LOCAL_POSITION_NED,
-//! SYS_STATUS, GPS_RAW_INT iletilerini [`TelemetryFrame`]'e çevirir; Arm /
-//! Disarm komutunu `COMMAND_LONG(MAV_CMD_COMPONENT_ARM_DISARM)` olarak yollar
-//! ve 1 Hz GCS HEARTBEAT'i gönderir.
+//! Turns the vehicle's HEARTBEAT, ATTITUDE, GLOBAL_POSITION_INT,
+//! LOCAL_POSITION_NED, SYS_STATUS, GPS_RAW_INT, RC_CHANNELS,
+//! SERVO_OUTPUT_RAW, STATUSTEXT, PARAM_VALUE and COMMAND_ACK messages into a
+//! [`TelemetryFrame`], sends the operator's commands as `COMMAND_LONG` /
+//! `PARAM_SET` and a 1 Hz GCS HEARTBEAT.
 //!
-//! Kodlama/çözme `mavlink` crate'iyle (MIT/Apache-2.0) yapılır; tamamı bu
-//! dosyada, [`TelemetrySource`] arayüzünün arkasındadır. Projenin kendi
-//! `oxi-mavlink` crate'i (crates/mavlink, Apache-2.0) commit edilince yalnızca
-//! bu modül ona geçirilir; arayüz ve ön yüz değişmez.
+//! Encoding and decoding use the `mavlink` crate (MIT/Apache-2.0), all of it
+//! in this file behind the [`TelemetrySource`] contract; moving to the
+//! project's own `oxi-mavlink` crate would only touch this module.
+//!
+//! **Commands and answers:** every `COMMAND_LONG` gets a ticket and waits
+//! for the vehicle's `COMMAND_ACK` for [`ACK_TIMEOUT_US`]; the answer (or
+//! "no answer") is handed out by [`TelemetrySource::drain_results`] and
+//! logged, so the UI never reports a command as done just because its bytes
+//! were written.
 //!
 //! **Mode numbers** follow the Oxipilot contract (`oxi_mavlink::custom_mode`,
 //! ADR-0011): 0 Disarmed, 1 Manual, 2 Stabilize, 3 AltHold, 4 PositionHold,
@@ -28,12 +33,12 @@
 //! effect, which replaces the stored one.
 
 use crate::telemetry::{
-    Command, Event, EventKind, FlightMode, FlightPhase, LinkState, ParamEntry, TelemetryFrame,
-    TelemetrySource,
+    AckOutcome, Command, CommandResult, Event, EventKind, FlightMode, FlightPhase, LinkState,
+    ParamEntry, TelemetryFrame, TelemetrySource,
 };
 use mavlink::dialects::common::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavParamType,
-    MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
+    MavResult, MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
 };
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
@@ -53,16 +58,22 @@ const PARAM_RETRY_US: u64 = 1_500_000;
 /// Missing parameters asked for at once.
 const PARAM_READ_BATCH: usize = 16;
 
-/// `custom_mode` -> mode shown in the UI (Oxipilot contract; modes the UI
-/// does not show are `None`).
+/// How long a command waits for the vehicle's `COMMAND_ACK` before it is
+/// reported as "no answer".
+pub const ACK_TIMEOUT_US: u64 = 1_500_000;
+
+/// `custom_mode` -> mode (Oxipilot contract; unknown numbers are `None`).
 pub fn mode_from_custom(custom_mode: u32) -> Option<FlightMode> {
     match custom_mode {
+        0 => Some(FlightMode::Disarmed),
+        1 => Some(FlightMode::Manual),
         2 => Some(FlightMode::Stabilize),
         3 => Some(FlightMode::AltHold),
         4 => Some(FlightMode::PositionHold),
         5 => Some(FlightMode::Mission),
         6 => Some(FlightMode::ReturnToLaunch),
-        7 | 8 => Some(FlightMode::Land),
+        7 => Some(FlightMode::Land),
+        8 => Some(FlightMode::SafetyOverride),
         _ => None,
     }
 }
@@ -70,38 +81,91 @@ pub fn mode_from_custom(custom_mode: u32) -> Option<FlightMode> {
 /// Mode -> `custom_mode` (Oxipilot contract).
 pub fn custom_from_mode(m: FlightMode) -> u32 {
     match m {
+        FlightMode::Disarmed => 0,
+        FlightMode::Manual => 1,
         FlightMode::Stabilize => 2,
         FlightMode::AltHold => 3,
         FlightMode::PositionHold => 4,
         FlightMode::Mission => 5,
         FlightMode::ReturnToLaunch => 6,
         FlightMode::Land => 7,
+        FlightMode::SafetyOverride => 8,
     }
 }
 
-/// İletilerden derlenen araç durumu. Ağdan bağımsızdır; test edilebilir.
+/// Maps a `COMMAND_ACK` result; `None` for `IN_PROGRESS` (keep waiting).
+pub fn ack_outcome(r: MavResult) -> Option<AckOutcome> {
+    Some(match r {
+        MavResult::MAV_RESULT_ACCEPTED => AckOutcome::Accepted,
+        MavResult::MAV_RESULT_TEMPORARILY_REJECTED => AckOutcome::TemporarilyRejected,
+        MavResult::MAV_RESULT_DENIED | MavResult::MAV_RESULT_NOT_IN_CONTROL => AckOutcome::Denied,
+        MavResult::MAV_RESULT_FAILED => AckOutcome::Failed,
+        MavResult::MAV_RESULT_IN_PROGRESS => return None,
+        MavResult::MAV_RESULT_CANCELLED => AckOutcome::Cancelled,
+        _ => AckOutcome::Unsupported,
+    })
+}
+
+/// A command sent and not answered yet.
+#[derive(Debug, Clone)]
+struct PendingAck {
+    id: u32,
+    command: MavCmd,
+    label: String,
+    sent_us: u64,
+}
+
+/// Messages only a ground station sends (never the vehicle): another GCS on
+/// the same network must not be taken for the vehicle.
+fn gcs_only(msg: &MavMessage) -> bool {
+    matches!(
+        msg,
+        MavMessage::COMMAND_LONG(_)
+            | MavMessage::COMMAND_INT(_)
+            | MavMessage::PARAM_SET(_)
+            | MavMessage::PARAM_REQUEST_LIST(_)
+            | MavMessage::PARAM_REQUEST_READ(_)
+    )
+}
+
+/// Vehicle state built from the messages. Independent of the network, so
+/// it can be tested.
 #[derive(Debug, Clone)]
 pub struct MavlinkState {
     frame: TelemetryFrame,
-    /// Son alınan iletinin zamanı (µs); hiç alınmadıysa `None`.
+    /// Time of the last message from the vehicle (us); `None` before one.
     last_rx_us: Option<u64>,
-    /// Aracın sistem/bileşen kimliği (ilk HEARTBEAT'ten).
+    /// The vehicle's system/component id (from its first autopilot
+    /// HEARTBEAT).
     target: Option<(u8, u8)>,
     events: Vec<Event>,
     /// Parameters by index.
     params: BTreeMap<u16, (ParamEntry, MavParamType)>,
-    /// STATUSTEXT kinds already logged (see [`status_key`]).
-    status_seen: Vec<String>,
+    /// STATUSTEXT kinds (see [`status_key`]) and when each was last seen.
+    status_seen: Vec<(String, u64)>,
+    /// Messages accepted from the vehicle so far (the UDP source learns
+    /// the vehicle's address only from these).
+    vehicle_msgs: u64,
+    /// Commands waiting for their `COMMAND_ACK`, oldest first.
+    acks: Vec<PendingAck>,
+    /// Answers not handed out yet.
+    results: Vec<CommandResult>,
 }
 
-/// Most STATUSTEXT kinds remembered before the memory is reset.
+/// Most STATUSTEXT kinds remembered.
 const STATUS_KINDS_MAX: usize = 64;
+/// A warning or error repeated within this time (since it was last seen)
+/// is logged once: the firmware may send the same refusal in a burst, but a
+/// second refusal a few seconds later is a new event.
+pub const STATUS_REPEAT_ALERT_US: u64 = 2_000_000;
+/// Informational lines: Oxipilot firmware rotates its status lines (boot,
+/// loop timing, baro, parameters, ports...) every 14 s, so an informational
+/// kind seen again within this time is the rotation, not news.
+pub const STATUS_REPEAT_INFO_US: u64 = 20_000_000;
 
 /// Kind of a STATUSTEXT line: its text with the digits removed, plus whether
-/// it is an error. Oxipilot firmware rotates several 1 Hz status lines (boot,
-/// loop timing, baro, parameters, firmware CRC) whose numbers change, so
-/// comparing with the previous text logged every line again; the event log
-/// now gets each kind once and the latest text stays in the frame.
+/// it is an error. The rotating status lines carry changing numbers, so the
+/// event log compares kinds, not texts; the latest text stays in the frame.
 pub fn status_key(severity: u8, text: &str) -> String {
     let mut k: String = text.chars().filter(|c| !c.is_ascii_digit()).collect();
     k.push(if severity <= 3 { '!' } else { '.' });
@@ -115,7 +179,7 @@ impl Default for MavlinkState {
 }
 
 impl MavlinkState {
-    /// Boş durum.
+    /// Empty state.
     pub fn new() -> Self {
         Self {
             frame: TelemetryFrame::grounded("mavlink-udp"),
@@ -124,15 +188,23 @@ impl MavlinkState {
             events: Vec::new(),
             params: BTreeMap::new(),
             status_seen: Vec::new(),
+            vehicle_msgs: 0,
+            acks: Vec::new(),
+            results: Vec::new(),
         }
     }
 
-    /// Hedef araç (sistem, bileşen).
+    /// Target vehicle (system, component).
     pub fn target(&self) -> Option<(u8, u8)> {
         self.target
     }
 
-    /// Güncel kare.
+    /// Messages accepted from the vehicle's own system id so far.
+    pub fn vehicle_messages(&self) -> u64 {
+        self.vehicle_msgs
+    }
+
+    /// Current frame.
     pub fn frame(&self) -> &TelemetryFrame {
         &self.frame
     }
@@ -145,13 +217,99 @@ impl MavlinkState {
         });
     }
 
-    /// Tek bir iletiyi duruma uygular.
-    pub fn apply(&mut self, now_us: u64, header: &MavHeader, msg: &MavMessage) {
-        // Başka bir GCS'nin yayınını araç sanma.
-        if let MavMessage::HEARTBEAT(hb) = msg
-            && hb.mavtype == MavType::MAV_TYPE_GCS
+    /// Whether a STATUSTEXT of this kind is news (and remembers it).
+    fn status_is_new(&mut self, now_us: u64, severity: u8, key: String) -> bool {
+        let window = if severity <= 4 {
+            STATUS_REPEAT_ALERT_US
+        } else {
+            STATUS_REPEAT_INFO_US
+        };
+        if let Some((_, seen)) = self.status_seen.iter_mut().find(|(k, _)| *k == key) {
+            let new = now_us.saturating_sub(*seen) >= window;
+            *seen = now_us;
+            return new;
+        }
+        if self.status_seen.len() >= STATUS_KINDS_MAX
+            && let Some(i) = (0..self.status_seen.len()).min_by_key(|&i| self.status_seen[i].1)
         {
-            return;
+            // Forget the kind seen longest ago.
+            self.status_seen.swap_remove(i);
+        }
+        self.status_seen.push((key, now_us));
+        true
+    }
+
+    /// Waits for the vehicle's answer to a command sent at `now_us`.
+    pub fn expect_ack(&mut self, now_us: u64, id: u32, command: MavCmd, label: String) {
+        self.acks.push(PendingAck {
+            id,
+            command,
+            label,
+            sent_us: now_us,
+        });
+    }
+
+    fn resolve(&mut self, now_us: u64, p: PendingAck, outcome: AckOutcome) {
+        // A held motor test repeats every 250 ms: only its problems are logged.
+        let quiet = p.command == MavCmd::MAV_CMD_DO_MOTOR_TEST && outcome == AckOutcome::Accepted;
+        if !quiet {
+            let (kind, text) = match outcome {
+                AckOutcome::Accepted => (EventKind::Link, format!("Vehicle accepted: {}", p.label)),
+                AckOutcome::NoAnswer => (
+                    EventKind::Rejected,
+                    format!("No answer from the vehicle to: {}", p.label),
+                ),
+                o => (
+                    EventKind::Rejected,
+                    format!("Vehicle {}: {}", o.describe(), p.label),
+                ),
+            };
+            self.push(now_us, kind, text);
+        }
+        self.results.push(CommandResult {
+            id: p.id,
+            command: p.label,
+            outcome,
+        });
+    }
+
+    /// Reports the commands that waited longer than [`ACK_TIMEOUT_US`] as
+    /// "no answer".
+    pub fn expire_acks(&mut self, now_us: u64) {
+        while let Some(i) = self
+            .acks
+            .iter()
+            .position(|p| now_us.saturating_sub(p.sent_us) > ACK_TIMEOUT_US)
+        {
+            let p = self.acks.remove(i);
+            self.resolve(now_us, p, AckOutcome::NoAnswer);
+        }
+    }
+
+    /// Takes the answers received or timed out since the last call.
+    pub fn drain_results(&mut self) -> Vec<CommandResult> {
+        core::mem::take(&mut self.results)
+    }
+
+    /// Applies one message. Returns whether it came from the vehicle (its
+    /// system id, once its autopilot HEARTBEAT named it).
+    pub fn apply(&mut self, now_us: u64, header: &MavHeader, msg: &MavMessage) -> bool {
+        // Another ground station on the network (its HEARTBEAT, its
+        // commands) or a component that is not an autopilot is not the
+        // vehicle.
+        if let MavMessage::HEARTBEAT(hb) = msg
+            && (hb.mavtype == MavType::MAV_TYPE_GCS
+                || hb.autopilot == MavAutopilot::MAV_AUTOPILOT_INVALID)
+        {
+            return false;
+        }
+        if gcs_only(msg) {
+            return false;
+        }
+        if let Some((sys, _)) = self.target
+            && header.system_id != sys
+        {
+            return false;
         }
         self.last_rx_us = Some(now_us);
         let f = &mut self.frame;
@@ -163,7 +321,7 @@ impl MavlinkState {
                         time_us: now_us,
                         kind: EventKind::Link,
                         text: format!(
-                            "Araç bulundu: sistem {}, bileşen {}",
+                            "Vehicle found: system {}, component {}",
                             header.system_id, header.component_id
                         ),
                     });
@@ -173,7 +331,7 @@ impl MavlinkState {
                     .contains(MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED);
                 if armed != f.armed {
                     f.armed = armed;
-                    let t = if armed { "Arm edildi" } else { "Disarm" };
+                    let t = if armed { "Armed" } else { "Disarmed" };
                     self.push(now_us, EventKind::Arming, t.into());
                 }
                 let critical = hb.system_status == MavState::MAV_STATE_CRITICAL;
@@ -200,10 +358,25 @@ impl MavlinkState {
                     );
                 }
             }
+            MavMessage::COMMAND_ACK(ack) => match ack_outcome(ack.result) {
+                Some(outcome) => {
+                    if let Some(i) = self.acks.iter().position(|p| p.command == ack.command) {
+                        let p = self.acks.remove(i);
+                        self.resolve(now_us, p, outcome);
+                    }
+                }
+                None => {
+                    // IN_PROGRESS: the vehicle is working on it.
+                    if let Some(p) = self.acks.iter_mut().find(|p| p.command == ack.command) {
+                        p.sent_us = now_us;
+                    }
+                }
+            },
             MavMessage::ATTITUDE(a) => {
                 f.roll_rad = a.roll;
                 f.pitch_rad = a.pitch;
                 f.yaw_rad = a.yaw;
+                f.rate_rps = [a.rollspeed, a.pitchspeed, a.yawspeed];
             }
             MavMessage::LOCAL_POSITION_NED(p) => {
                 f.pos_ned_m = [p.x, p.y, p.z];
@@ -218,6 +391,18 @@ impl MavlinkState {
                     f32::from(g.vx) * 0.01,
                     f32::from(g.vy) * 0.01,
                     f32::from(g.vz) * 0.01,
+                ];
+            }
+            MavMessage::SERVO_OUTPUT_RAW(o) => {
+                f.motor_out = [
+                    o.servo1_raw,
+                    o.servo2_raw,
+                    o.servo3_raw,
+                    o.servo4_raw,
+                    o.servo5_raw,
+                    o.servo6_raw,
+                    o.servo7_raw,
+                    o.servo8_raw,
                 ];
             }
             MavMessage::RC_CHANNELS(r) => {
@@ -264,14 +449,10 @@ impl MavlinkState {
                 self.frame.status_text = text;
                 let end = text.iter().position(|&b| b == 0).unwrap_or(50);
                 let msg = String::from_utf8_lossy(&text[..end]).into_owned();
-                // Each kind of status line is logged once (see `status_key`).
-                let key = status_key(st.severity as u8, &msg);
-                if !self.status_seen.contains(&key) {
-                    if self.status_seen.len() >= STATUS_KINDS_MAX {
-                        self.status_seen.clear();
-                    }
-                    self.status_seen.push(key);
-                    let kind = if (st.severity as u8) <= 3 {
+                // Repeats of a kind are logged once (see `status_is_new`).
+                let sev = st.severity as u8;
+                if self.status_is_new(now_us, sev, status_key(sev, &msg)) {
+                    let kind = if sev <= 3 {
                         EventKind::Failsafe
                     } else {
                         EventKind::Link
@@ -281,11 +462,17 @@ impl MavlinkState {
             }
             MavMessage::PARAM_VALUE(p) => {
                 let name = p.param_id.to_str().unwrap_or("").to_string();
+                let updates = self
+                    .params
+                    .get(&p.param_index)
+                    .map_or(0, |(e, _)| e.updates)
+                    .wrapping_add(1);
                 let entry = ParamEntry {
                     name,
                     value: p.param_value,
                     index: p.param_index,
                     count: p.param_count,
+                    updates,
                 };
                 self.params.insert(p.param_index, (entry, p.param_type));
             }
@@ -298,6 +485,12 @@ impl MavlinkState {
                 };
             }
             _ => {}
+        }
+        if self.target.is_some() {
+            self.vehicle_msgs += 1;
+            true
+        } else {
+            false
         }
     }
 
@@ -334,7 +527,37 @@ impl MavlinkState {
         n
     }
 
-    /// `now_us` anındaki bağlantı durumu.
+    /// Applies the frames completed by `bytes`, a piece of a byte stream
+    /// (serial port): a frame split across reads is finished from `rx`,
+    /// which keeps the unfinished tail for the next call. Returns the
+    /// number of messages decoded.
+    pub fn apply_stream_with(
+        &mut self,
+        now_us: u64,
+        rx: &mut FrameBuffer,
+        bytes: &[u8],
+        mut sink: impl FnMut(&MavHeader, &MavMessage),
+    ) -> usize {
+        let mut n = 0;
+        rx.feed(bytes, |frame| {
+            let mut reader = MavlinkReader::new(frame);
+            match reader.read_any_message::<MavMessage>() {
+                Ok((h, m)) => {
+                    sink(&h, &m);
+                    self.apply(now_us, &h, &m);
+                    n += 1;
+                    true
+                }
+                // No CRC-valid frame here: a start byte inside other data.
+                Err(mavlink::error::MessageReadError::Io(_)) => false,
+                // A valid frame this dialect cannot decode: skip it whole.
+                Err(_) => true,
+            }
+        });
+        n
+    }
+
+    /// Link state at `now_us`.
     pub fn link_state(&self, now_us: u64) -> LinkState {
         match self.last_rx_us {
             Some(t) if now_us.saturating_sub(t) <= LINK_TIMEOUT_US => LinkState::Connected,
@@ -392,6 +615,91 @@ impl MavlinkState {
             .values()
             .find(|(e, _)| e.name == name)
             .map_or(MavParamType::MAV_PARAM_TYPE_REAL32, |(_, t)| *t)
+    }
+}
+
+/// Reassembles MAVLink frames from a byte stream whose reads can end in the
+/// middle of a frame (a serial port): the unfinished tail is kept for the
+/// next read instead of being dropped.
+#[derive(Debug, Default, Clone)]
+pub struct FrameBuffer {
+    buf: Vec<u8>,
+}
+
+const STX_V1: u8 = 0xFE;
+const STX_V2: u8 = 0xFD;
+/// Bytes kept at most; a MAVLink frame is at most 280 bytes.
+const FRAME_BUFFER_MAX: usize = 4096;
+
+/// Length of the frame starting at `b[0]` (a start byte), or `None` while
+/// its header is not complete.
+fn frame_len(b: &[u8]) -> Option<usize> {
+    match *b.first()? {
+        STX_V2 => {
+            let len = usize::from(*b.get(1)?);
+            let signed = *b.get(2)? & 0x01 != 0;
+            Some(10 + len + 2 + if signed { 13 } else { 0 })
+        }
+        STX_V1 => Some(6 + usize::from(*b.get(1)?) + 2),
+        _ => None,
+    }
+}
+
+impl FrameBuffer {
+    /// Bytes waiting for the rest of their frame.
+    pub fn pending(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// Drops what is kept (the port was reopened).
+    pub fn clear(&mut self) {
+        self.buf.clear();
+    }
+
+    /// Appends `bytes` and hands every complete candidate frame to `frame`,
+    /// which says whether it was a real frame. If not, the search goes on
+    /// from the byte after its start byte.
+    pub fn feed(&mut self, bytes: &[u8], mut frame: impl FnMut(&[u8]) -> bool) {
+        self.buf.extend_from_slice(bytes);
+        let mut start = 0;
+        loop {
+            let Some(off) = self.buf[start..]
+                .iter()
+                .position(|&b| b == STX_V1 || b == STX_V2)
+            else {
+                start = self.buf.len();
+                break;
+            };
+            start += off;
+            let rest = &self.buf[start..];
+            let Some(len) = frame_len(rest) else { break };
+            if rest.len() < len {
+                // Either the frame is still arriving, or this start byte
+                // was noise with a large length: a complete, valid frame
+                // after it proves the latter, so the wait does not stall.
+                let later = (start + 1..self.buf.len()).find_map(|j| {
+                    let r = &self.buf[j..];
+                    let l = frame_len(r)?;
+                    (r.len() >= l && frame(&r[..l])).then_some(j + l)
+                });
+                match later {
+                    Some(end) => {
+                        start = end;
+                        continue;
+                    }
+                    None => break,
+                }
+            }
+            if frame(&rest[..len]) {
+                start += len;
+            } else {
+                start += 1;
+            }
+        }
+        self.buf.drain(..start);
+        if self.buf.len() > FRAME_BUFFER_MAX {
+            self.buf.clear();
+        }
     }
 }
 
@@ -459,6 +767,29 @@ pub fn save_params(target: (u8, u8)) -> MavMessage {
     MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
         param1: 1.0,
         command: MavCmd::MAV_CMD_PREFLIGHT_STORAGE,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
+/// COMMAND_LONG that starts a gyro calibration (param1 1).
+pub fn calibrate_gyro(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: 1.0,
+        command: MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
+/// COMMAND_LONG that starts the six-side accelerometer calibration
+/// (param5 1).
+pub fn calibrate_accel(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param5: 1.0,
+        command: MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
         target_system: target.0,
         target_component: target.1,
         ..COMMAND_LONG_DATA::DEFAULT
@@ -536,6 +867,8 @@ enum Transport {
         name: String,
         /// When the port was last (re)opened or tried, source time.
         tried_us: u64,
+        /// Bytes of a frame not complete yet (reads end anywhere).
+        rx: FrameBuffer,
     },
 }
 
@@ -564,6 +897,10 @@ pub struct MavlinkSource {
     /// Parameter download: time of the last request or progress, and how
     /// many had arrived then (`None`: not started).
     param_sync: Option<(u64, u16)>,
+    /// Ticket of the command just sent (see `take_ticket`).
+    ticket: Option<u32>,
+    /// Next ticket number.
+    next_ticket: u32,
 }
 
 /// The UDP flavour keeps its old name for callers and tests.
@@ -592,6 +929,7 @@ impl MavlinkSource {
                 port: Some(p),
                 name: port.to_string(),
                 tried_us: 0,
+                rx: FrameBuffer::default(),
             },
             "mavlink-serial",
             text,
@@ -625,6 +963,8 @@ impl MavlinkSource {
             seq: 0,
             last_link: LinkState::Waiting,
             param_sync: None,
+            ticket: None,
+            next_ticket: 1,
         }
     }
 
@@ -714,6 +1054,7 @@ impl MavlinkSource {
             port,
             name,
             tried_us,
+            rx,
         } = &mut self.transport
         else {
             return;
@@ -731,6 +1072,7 @@ impl MavlinkSource {
         match open_port(name) {
             Ok(p) => {
                 *port = Some(p);
+                rx.clear();
                 if !had {
                     self.state.push(
                         self.time_us,
@@ -757,19 +1099,21 @@ impl MavlinkSource {
             Transport::Udp { socket, peer } => {
                 while let Ok((n, from)) = socket.recv_from(&mut buf) {
                     let rec = &mut self.rec;
-                    let got = self
-                        .state
+                    let before = self.state.vehicle_messages();
+                    self.state
                         .apply_datagram_with(self.time_us, &buf[..n], |h, m| {
                             if let Some(r) = rec.as_mut() {
                                 r.message(*h, m);
                             }
                         });
-                    if got > 0 {
+                    // Replies go only where the vehicle itself sends from,
+                    // never to another ground station on the network.
+                    if self.state.vehicle_messages() > before {
                         *peer = Some(from);
                     }
                 }
             }
-            Transport::Serial { port, .. } => {
+            Transport::Serial { port, rx, .. } => {
                 let Some(p) = port.as_mut() else { return };
                 // 1 ms read timeout: stop at the first empty read.
                 loop {
@@ -778,7 +1122,7 @@ impl MavlinkSource {
                         Ok(n) => {
                             let rec = &mut self.rec;
                             self.state
-                                .apply_datagram_with(self.time_us, &buf[..n], |h, m| {
+                                .apply_stream_with(self.time_us, rx, &buf[..n], |h, m| {
                                     if let Some(r) = rec.as_mut() {
                                         r.message(*h, m);
                                     }
@@ -788,6 +1132,7 @@ impl MavlinkSource {
                         Err(_) => {
                             // The device is gone (unplugged or restarting).
                             *port = None;
+                            rx.clear();
                             break;
                         }
                     }
@@ -797,18 +1142,37 @@ impl MavlinkSource {
     }
 }
 
+/// Short name of a command for the event log and the UI.
+fn command_label(cmd: &Command) -> String {
+    match cmd {
+        Command::Arm => "Arm".into(),
+        Command::Disarm => "Disarm".into(),
+        Command::SetMode(m) => format!("mode {}", m.label()),
+        Command::RebootToBootloader => "reboot to bootloader".into(),
+        Command::RequestParams => "read parameters".into(),
+        Command::SaveParams => "save parameters".into(),
+        Command::CalibrateGyro => "gyro calibration".into(),
+        Command::CalibrateAccel => "accelerometer calibration".into(),
+        Command::MotorTest {
+            output, percent, ..
+        } => format!("motor test M{output} {percent:.0} %"),
+        Command::SetParam { name, value } => format!("set {name} = {value}"),
+    }
+}
+
 impl TelemetrySource for MavlinkSource {
     fn step(&mut self, dt_s: f32) -> TelemetryFrame {
         if dt_s.is_finite() && dt_s > 0.0 {
             self.time_us += (dt_s.min(0.5) * 1e6) as u64;
         }
         self.receive();
+        self.state.expire_acks(self.time_us);
         let link = self.state.link_state(self.time_us);
         self.reopen_serial(link);
         if link != self.last_link {
             let t = match link {
-                LinkState::Connected => "MAVLink verisi alınıyor",
-                _ => "MAVLink verisi kesildi (2 s)",
+                LinkState::Connected => "MAVLink data flowing",
+                _ => "MAVLink data stopped (2 s)",
             };
             self.state.push(self.time_us, EventKind::Link, t.into());
             if link != LinkState::Connected {
@@ -857,81 +1221,91 @@ impl TelemetrySource for MavlinkSource {
         self.state.params()
     }
 
+    fn take_ticket(&mut self) -> Option<u32> {
+        self.ticket.take()
+    }
+
+    fn drain_results(&mut self) -> Vec<CommandResult> {
+        self.state.drain_results()
+    }
+
     fn command(&mut self, cmd: Command) -> Result<(), String> {
-        let r = match cmd {
+        self.ticket = None;
+        let target = self.state.target();
+        let need = || target.ok_or_else(|| String::from("no vehicle HEARTBEAT yet"));
+        let msg: Result<MavMessage, String> = match &cmd {
             // GCS interlock: no arming without a ground-station log, so a
             // flight can always be reconstructed from the ground side.
             // Disarm is never blocked.
             Command::Arm if self.rec.is_none() => Err(
                 "arming blocked: the GCS log is not recording (see the log folder event)".into(),
             ),
+            Command::SetMode(FlightMode::SafetyOverride) => {
+                Err("safety override is entered by the vehicle; it cannot be commanded".into())
+            }
             // Like Mission Planner / QGroundControl: act on the vehicle only
             // once its parameters are known. Disarm and the bootloader
             // reboot never wait.
             Command::Arm | Command::SetMode(_) | Command::SetParam { .. } | Command::SaveParams
-                if self.state.target().is_some() && !self.state.params_complete() =>
+                if target.is_some() && !self.state.params_complete() =>
             {
                 let (got, total) = self.state.param_progress();
                 Err(format!(
                     "parameters still loading ({got}/{total}); commands wait for the full list"
                 ))
             }
-            Command::Arm | Command::Disarm => match self.state.target() {
-                Some(t) => self.send(&arm_command(t, cmd == Command::Arm)),
-                None => Err("Araç HEARTBEAT'i alınmadı".into()),
-            },
-            Command::SetMode(m) => match self.state.target() {
-                Some(t) => self.send(&mode_command(t, m)),
-                None => Err("Araç HEARTBEAT'i alınmadı".into()),
-            },
-            Command::RebootToBootloader => match self.state.target() {
-                Some(t) => self.send(&reboot_to_bootloader(t)),
-                None => Err("Araç HEARTBEAT'i alınmadı".into()),
-            },
-            Command::SaveParams => match self.state.target() {
-                Some(t) => self.send(&save_params(t)),
-                None => Err("Araç HEARTBEAT'i alınmadı".into()),
-            },
+            Command::Arm | Command::Disarm => need().map(|t| arm_command(t, cmd == Command::Arm)),
+            Command::SetMode(m) => need().map(|t| mode_command(t, *m)),
+            Command::RebootToBootloader => need().map(reboot_to_bootloader),
+            Command::SaveParams => need().map(save_params),
+            Command::CalibrateGyro => need().map(calibrate_gyro),
+            Command::CalibrateAccel => need().map(calibrate_accel),
             Command::MotorTest {
                 output,
                 percent,
                 timeout_s,
-            } => match self.state.target() {
-                Some(t) => self.send(&motor_test(t, output, percent, timeout_s)),
-                None => Err("no vehicle HEARTBEAT yet".into()),
-            },
-            Command::RequestParams => match self.state.target() {
-                Some((s, c)) => {
-                    self.send(&MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
-                        target_system: s,
-                        target_component: c,
-                    }))
-                }
-                None => Err("Araç HEARTBEAT'i alınmadı".into()),
-            },
-            Command::SetParam { ref name, value } => match self.state.target() {
-                Some((s, c)) => {
-                    let ty = self.state.param_type(name);
-                    self.send(&MavMessage::PARAM_SET(PARAM_SET_DATA {
-                        param_value: value,
-                        target_system: s,
-                        target_component: c,
-                        param_id: name.as_str().into(),
-                        param_type: ty,
-                    }))
-                }
-                None => Err("Araç HEARTBEAT'i alınmadı".into()),
-            },
+            } => need().map(|t| motor_test(t, *output, *percent, *timeout_s)),
+            Command::RequestParams => need().map(|(s, c)| {
+                MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
+                    target_system: s,
+                    target_component: c,
+                })
+            }),
+            Command::SetParam { name, value } => need().map(|(s, c)| {
+                MavMessage::PARAM_SET(PARAM_SET_DATA {
+                    param_value: *value,
+                    target_system: s,
+                    target_component: c,
+                    param_id: name.as_str().into(),
+                    param_type: self.state.param_type(name),
+                })
+            }),
         };
         let now = self.time_us;
-        match &r {
-            Ok(()) => self
-                .state
-                .push(now, EventKind::Link, format!("Komut gönderildi: {cmd:?}")),
-            Err(e) => self
-                .state
-                .push(now, EventKind::Rejected, format!("Komut reddedildi: {e}")),
+        let label = command_label(&cmd);
+        match msg.and_then(|m| self.send(&m).map(|()| m)) {
+            Ok(m) => {
+                if let MavMessage::COMMAND_LONG(c) = &m {
+                    let id = self.next_ticket;
+                    self.next_ticket = self.next_ticket.wrapping_add(1).max(1);
+                    self.state.expect_ack(now, id, c.command, label.clone());
+                    self.ticket = Some(id);
+                }
+                // A held motor test repeats every 250 ms: not logged.
+                if !matches!(cmd, Command::MotorTest { .. }) {
+                    self.state
+                        .push(now, EventKind::Link, format!("Command sent: {label}"));
+                }
+                Ok(())
+            }
+            Err(e) => {
+                self.state.push(
+                    now,
+                    EventKind::Rejected,
+                    format!("Command refused: {label}: {e}"),
+                );
+                Err(e)
+            }
         }
-        r
     }
 }

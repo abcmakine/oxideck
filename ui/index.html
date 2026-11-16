@@ -272,6 +272,7 @@
       <button data-sec="ports">Ports</button>
       <button data-sec="radio">Radio</button>
       <button data-sec="motors">Motors</button>
+      <button data-sec="sensors">Sensors</button>
       <button data-sec="vtx">VTX</button>
       <button data-sec="params">Parameters</button>
       <div class="vnav-head">PLANNED</div>
@@ -323,9 +324,25 @@
           <div class="panel-head">SWITCHES AND FLIGHT MODES <span class="chip live">RC_*_CH / RC_MODEn / RC_MAP_*</span></div>
           <div class="card-body" id="vh-modes"></div>
         </section>
+        <section class="card" id="card-rates">
+          <div class="panel-head">RATES AND EXPO (MANUAL MODE) <span class="chip live">ACRO_*</span></div>
+          <div class="card-body" id="vh-rates"></div>
+        </section>
         <section class="card" id="card-rc">
           <div class="panel-head">RC INPUT <span class="chip live">RC_CHANNELS</span></div>
           <div class="card-body" id="vh-rc"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="sensors" hidden>
+      <div class="cards single">
+        <section class="card" id="card-accel">
+          <div class="panel-head">ACCELEROMETER CALIBRATION <span class="chip live">ACC_OFF_* / ACC_SCALE_* / PREFLIGHT_CALIBRATION</span></div>
+          <div class="card-body" id="vh-accel"></div>
+        </section>
+        <section class="card" id="card-gyro">
+          <div class="panel-head">GYRO CALIBRATION <span class="chip live">PREFLIGHT_CALIBRATION / ATTITUDE</span></div>
+          <div class="card-body" id="vh-gyro"></div>
         </section>
       </div>
     </div>
@@ -385,7 +402,7 @@
   <footer id="statusbar">
     <span class="sb-item"><span class="dot" id="sb-link-dot"></span><span id="sb-link">No link</span></span>
     <span class="sb-item">Mode: <b id="sb-mode">-</b></span>
-    <span class="sb-item"><b id="sb-arm" class="disarmed">DISARMED</b></span>
+    <span class="sb-item"><b id="sb-arm" class="stale">ARM ?</b></span>
     <span class="sb-item">Battery: <span id="sb-batt">-</span></span>
     <span class="sb-item" id="sb-params-item" title="Vehicle parameters, read on connect; commands wait until all have arrived">Params: <b id="sb-params">-</b></span>
     <span class="sb-spacer"></span>
