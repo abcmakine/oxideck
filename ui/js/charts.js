@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Canlı grafik şeridi: irtifa, dikey hız, roll/pitch — son 30 s.
-// Bağımlılıksız canvas çizimi; geçmişte gezinirken imleç çizgisi gösterir.
+// Live chart strip: altitude, vertical speed, roll/pitch — last 30 s.
+// Dependency-free canvas drawing; shows a cursor line while browsing the past.
 "use strict";
 
 window.OxiCharts = (function () {
@@ -28,7 +28,7 @@ window.OxiCharts = (function () {
         { key: (f) => f.pitch_rad * 57.2958, color: "--c-pitch" }], min: -10, max: 10, zero: true },
     ];
 
-    // frames: zaman sıralı kare dizisi; cursorUs: geçmişte gezinirken seçili an (yoksa null)
+    // frames: time-ordered array of frames; cursorUs: selected moment while browsing the past (null if none)
     function draw(frames, cursorUs) {
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, w, h);
@@ -38,14 +38,14 @@ window.OxiCharts = (function () {
       const padL = 112, padR = 8;
       const laneH = h / lanes.length;
       const x = (t) => padL + (t - startUs) / (WINDOW_S * 1e6) * (w - padL - padR);
-      // görünen pencerenin ilk karesi (ikili arama)
+      // first frame of the visible window (binary search)
       let lo = 0, hi = frames.length - 1;
       while (lo < hi) { const m = (lo + hi) >> 1; if (frames[m].time_us < startUs) lo = m + 1; else hi = m; }
 
       g.font = "10px Segoe UI, sans-serif";
       lanes.forEach((lane, li) => {
         const top = li * laneH, bot = top + laneH;
-        // ölçek: pencere içi en büyük değere göre genişler, varsayılan aralığın altına inmez
+        // scale: grows with the largest value in the window, never below the default range
         let mn = lane.min, mx = lane.max;
         for (let i = lo; i < frames.length; i++) for (const s of lane.series) {
           const v = s.key(frames[i]); if (v < mn) mn = v; if (v > mx) mx = v;
@@ -59,7 +59,7 @@ window.OxiCharts = (function () {
         g.fillStyle = css("--text-faint");
         g.fillText(mx.toFixed(1), 10, top + 28);
         g.fillText(mn.toFixed(1), 10, bot - 6);
-        // son değer
+        // last value
         const lf = frames[frames.length - 1];
         lane.series.forEach((s, si) => {
           g.fillStyle = css(s.color);
@@ -75,7 +75,7 @@ window.OxiCharts = (function () {
           g.stroke();
         }
       });
-      // saniye işaretleri
+      // second ticks
       g.fillStyle = css("--text-faint");
       for (let s = 0; s <= WINDOW_S; s += 5) {
         const px = padL + s / WINDOW_S * (w - padL - padR);

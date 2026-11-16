@@ -1,0 +1,396 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# Architecture
+
+How OxiDeck is put together: the processes and threads, the objects that
+own state, and the two paths that matter most, a byte from the vehicle to
+a pixel and a button click to the vehicle. Everything here is checked
+against the code; file and function names are the real ones.
+
+Related pages: [ui.md](ui.md) (the front end in detail),
+[contract.md](contract.md) (what the vehicle must send),
+[howto.md](howto.md) (step guides).
+
+## Process model
+
+OxiDeck is one Windows process: a Rust back end (`src-tauri/`, crate
+`oxideck`) and a WebView2 window that loads `ui/` (Tauri v2,
+`frontendDist: ../ui` in `src-tauri/tauri.conf.json`). The two halves talk
+only through Tauri events (back end → UI) and Tauri commands (`invoke`,
+UI → back end).
+
+```
++--------------------------------- oxideck.exe ----------------------------------+
+|                                                                                 |
+|  main thread (Tauri event loop)          "telemetri" thread (pump, 30 Hz)       |
+|  - window, webview                       - Hub::tick(dt), Hub::drain_results    |
+|  - #[tauri::command] handlers  --lock--> - app.emit("telemetry" | "gcs-events"  |
+|    (arm, set_param, ...)          |      |             | "command-result")      |
+|                                   v      v                                      |
+|                        AppState(Arc<Mutex<Hub>>)                                |
+|                          Hub { source: Box<dyn TelemetrySource>,                |
+|                                backlog: Vec<Event> (500), last: TelemetryFrame } |
+|                                   ^                                             |
+|  "mcp" thread (127.0.0.1:7845) ---+  (read-only: status, events, params, logs)  |
+|                                                                                 |
+|  WebView2: ui/index.html + js/*.js  <== events ==   ==> invoke ==>  main thread |
++---------------------------------------------------------------------------------+
+         | UDP socket or serial port (owned by the active source)
+         v
+     vehicle (Oxipilot SITL or firmware)
+```
+
+Threads, all created in `run()` (`src-tauri/src/lib.rs`):
+
+| Thread | Created by | Does |
+|---|---|---|
+| main | Tauri | Event loop, window, runs every `#[tauri::command]` handler (they lock the hub, act and return at once). |
+| `telemetri` | `spawn_pump` | Every `TICK` (33 333 µs, ~30 Hz): locks the hub, `tick(dt)` + `drain_results()`, releases it, emits the three events. Stops when `emit` fails (app closing). If it falls behind it does not try to catch up. |
+| `mcp` | `mcp::spawn` | Blocking `TcpListener` on `127.0.0.1`; serves one HTTP request at a time; reads the hub through the `mcp::Context` trait implemented by `AppState`. |
+
+There are no other threads: the MAVLink source has no reader thread of its
+own. Its sockets are non-blocking (UDP) or have a 1 ms read timeout
+(serial), and it reads whatever has arrived inside `step()`, on the pump
+thread.
+
+`AppState` is `Arc<Mutex<Hub>>`. `AppState::hub()` ignores lock poisoning
+(`unwrap_or_else(|e| e.into_inner())`): the data is display data, so a
+panic in one holder must not take the app down.
+
+### Start-up
+
+`run()` (in order): create `AppState`, `manage` it, then in `setup`:
+`spawn_pump`, start MCP (`OXIDECK_MCP_PORT` or `mcp::DEFAULT_PORT` 7845;
+the result is written to the hub backlog with `Hub::note`), and
+`open_main_window`. The window is declared in `tauri.conf.json` with
+`create: false`; `open_main_window` builds it itself with a WebView2 data
+folder from `webview_dir::candidates`, trying each candidate that passes
+`webview_dir::writable` until one works (`OXIDECK_WEBVIEW_DIR` is tried
+first).
+
+The hub starts with `IdleSource`: no vehicle, every command refused. The
+app never simulates a vehicle.
+
+## The hub and the source contract
+
+`src-tauri/src/hub.rs`, `Hub`:
+
+| Method | Called from | Does |
+|---|---|---|
+| `tick(dt_s)` | pump | `source.step(dt)`, stores the frame in `last`, `source.drain_events()`, appends them to `backlog` (at most `BACKLOG_MAX` = 500). Returns `(frame, events)`. |
+| `drain_results()` | pump | `source.drain_results()`: COMMAND_ACK answers and timeouts since the last call. |
+| `command(cmd)` | Tauri commands without a ticket (`request_params`, `set_param`) | `source.command(cmd)`. |
+| `command_tracked(cmd)` | Tauri commands that send a `COMMAND_LONG` | `source.command(cmd)?` then `source.take_ticket()`; returns `Option<u32>`. |
+| `select(kind, addr)` | `select_source` | Builds the new source first; on error the old one stays. `SourceKind::parse`: `"mavlink"` → UDP, `"serial"` → serial, `"none"` → idle. Dropping the old source closes its socket/port and its log files. |
+| `params()`, `backlog()`, `last_frame()` | Tauri commands, MCP | Copies. |
+| `note(kind, text)`, `note_rejected(text)` | `run()`, `select_source` | Add a GCS-side event to the backlog only. |
+
+Note: events written with `note` / `note_rejected` go to the backlog but
+not through `tick`, so the pump does not emit them as `gcs-events`; the UI
+sees them only through `event_backlog` (called once in `OxiBridge.init`).
+The MCP start-up line therefore appears; a failed source change is shown
+because `app.js` adds the returned error text itself. They are not in the
+`.events.txt` file either (only source events are).
+
+`src-tauri/src/telemetry.rs`, `TelemetrySource` (the trait every source
+implements; `Send` so it can live in the mutex):
+
+```rust
+fn step(&mut self, dt_s: f32) -> TelemetryFrame;   // advance, return the frame
+fn drain_events(&mut self) -> Vec<Event>;          // log lines since the last call
+fn command(&mut self, cmd: Command) -> Result<(), String>;
+fn params(&self) -> Vec<ParamEntry>                // default: empty
+fn take_ticket(&mut self) -> Option<u32>           // default: None
+fn drain_results(&mut self) -> Vec<CommandResult>  // default: empty
+```
+
+Time is an argument: the pump measures `dt` with `Instant` and passes it
+in; sources add it to their own `time_us` (`MavlinkSource::step` clamps a
+step to 0.5 s and ignores non-finite or negative `dt`). The wall clock is
+read only for log time stamps (`recorder::wall_us`).
+
+Implementations today: `IdleSource` (hub.rs) and `MavlinkSource`
+(mavlink_link.rs; `MavlinkUdpSource` is a type alias of it).
+
+## The MAVLink link
+
+`src-tauri/src/mavlink_link.rs` has two layers:
+
+- `MavlinkState`: the vehicle model built from messages. No I/O, so tests
+  feed it bytes directly (`apply_datagram`, `apply_stream_with`). Holds the
+  frame, the target `(system, component)`, the parameter table
+  (`BTreeMap<u16, (ParamEntry, MavParamType)>` by index), the STATUSTEXT
+  repeat filter (`status_seen`), pending ACKs (`acks`) and their answers
+  (`results`), queued events.
+- `MavlinkSource`: the `TelemetrySource`. Owns a `Transport`
+  (`Udp { socket, peer }` or `Serial { port, name, tried_us, rx }`), the
+  `MavlinkState`, the `Recorder` (GCS log), the GCS sequence number, the
+  parameter-download state (`param_sync`) and the ticket counter.
+
+Constructors: `MavlinkSource::bind(addr)` (UDP, non-blocking;
+`DEFAULT_LISTEN` = `0.0.0.0:14550`) and `MavlinkSource::open_serial(port)`
+(115 200 baud, 1 ms read timeout, DTR raised because USB CDC devices often
+send only after the host raises it). Both go through `with()`, which also
+starts the `Recorder` in `recorder::log_dir()`; if that fails the source
+still opens, `rec` is `None` and arming is refused.
+
+### `MavlinkSource::step` (once per pump tick)
+
+```
+time_us += dt
+receive()                  drain the socket / port into MavlinkState (and the .tlog)
+state.expire_acks(now)     commands older than ACK_TIMEOUT_US -> NoAnswer
+link = state.link_state()  Connected if a vehicle message came in the last 2 s
+reopen_serial(link)        serial only: while not Connected, close + reopen the
+                           port by name every SERIAL_REOPEN_US (1 s)
+on link change             event; if not Connected: forget_params(), param_sync = None
+GCS HEARTBEAT              every HEARTBEAT_PERIOD_US (1 s) once there is a peer/port
+sync_params()              while Connected, until the list is complete
+build the frame            copy of state.frame + time_us, link, phase Unknown,
+                           rc_ok, logging (rec.is_some()), params_received/total
+```
+
+### Vehicle identification
+
+`MavlinkState::apply` drops, before anything else:
+
+- a HEARTBEAT from a GCS (`MAV_TYPE_GCS`) or a non-autopilot
+  (`MAV_AUTOPILOT_INVALID`);
+- any message only a GCS sends (`gcs_only`: `COMMAND_LONG`,
+  `COMMAND_INT`, `PARAM_SET`, `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`);
+- once a target is known, anything from another system id.
+
+The first remaining HEARTBEAT sets the target. Only after that does a
+message count as a vehicle message (`vehicle_messages()`); on UDP the
+reply address `peer` is set to the sender of a datagram that raised that
+count, so commands never go to another ground station. Before the first
+HEARTBEAT, telemetry is still applied to the frame (and keeps the link
+"Connected"), but commands fail with "no vehicle HEARTBEAT yet".
+
+### Parameter download
+
+`sync_params` (called each step while Connected): the first call sends
+`PARAM_REQUEST_LIST`; when `PARAM_RETRY_US` (1.5 s) passes without a new
+parameter it asks again: up to `PARAM_READ_BATCH` (16) missing indices
+with `PARAM_REQUEST_READ` (`param_read`), or the whole list again when
+nothing is known to be missing. `param_progress()` is `(received, total)`
+with total = the largest `param_count` seen. The list is dropped when the
+link stops (the vehicle may come back with other values).
+
+### GCS log
+
+`src-tauri/src/recorder.rs`. `Recorder::start(dir)` creates
+`<YYYY-MM-DD_HH-MM-SS UTC>.tlog` and `.events.txt`. `message()` is called
+for every decoded message received (the `sink` closure in `receive()`) and
+every message sent (`MavlinkSource::send`), and writes an 8-byte
+big-endian wall-clock µs stamp + the re-encoded MAVLink 2 packet.
+`events()` is called from `drain_events()`. Buffers are flushed at least
+once a second (`maybe_flush`) and on drop. `list_logs` and `summarize`
+serve the MCP tools.
+
+### MCP server
+
+`src-tauri/src/mcp.rs`. A minimal HTTP/1.1 server (one request per
+connection, `Connection: close`) for MCP "Streamable HTTP" with JSON
+replies, protocol `PROTOCOL_VERSION` 2025-06-18. `handle()` is the
+network-free JSON-RPC part (`initialize`, `ping`, `tools/list`,
+`tools/call`; notifications get no body, HTTP 202). `origin_ok` refuses a
+non-loopback `Origin` (403); only `POST /mcp` is served. The five tools
+(`get_vehicle_status`, `get_events`, `get_parameters`, `list_logs`,
+`summarize_log`) are read-only by design; `log_summary` in `lib.rs`
+accepts only a bare `.tlog` file name.
+
+## From a serial byte to a pixel
+
+```
+ USB CDC / UART bytes
+        |
+        v
+ MavlinkSource::receive()          (pump thread, inside step)
+   p.read(&mut buf[2048])          until a read times out (1 ms) or returns 0
+        |
+        v
+ MavlinkState::apply_stream_with(now, &mut rx, bytes, sink)
+        |
+        v
+ FrameBuffer::feed(bytes, |frame| ...)
+   - append to buf; find STX 0xFD (v2) or 0xFE (v1)
+   - frame_len(): v2 = 10 + len + 2 (+13 if signed); v1 = 6 + len + 2
+   - incomplete -> keep the tail for the next read, unless a complete
+     CRC-valid frame later proves this start byte was noise
+   - complete candidate -> MavlinkReader::read_any_message
+       Ok            -> sink (Recorder::message) + apply(); consumed
+       Io error      -> not a frame (CRC fails): skip one byte
+       other error   -> valid frame of another dialect: skip it whole
+   - more than 4096 bytes kept -> cleared
+        |
+        v
+ MavlinkState::apply(now, header, msg)
+   filters (above), last_rx_us = now, then per message:
+   HEARTBEAT  armed, vehicle_critical, mode (+ events)   ATTITUDE  roll/pitch/yaw, rate_rps
+   LOCAL_POSITION_NED  pos/vel                            GLOBAL_POSITION_INT  height, velocity
+   SYS_STATUS  battery                                    GPS_RAW_INT  gnss_sats
+   RC_CHANNELS  rc_channels, rc_count, rc_lq_pct          SERVO_OUTPUT_RAW  motor_out
+   STATUSTEXT  status_text (+ event once per kind)        PARAM_VALUE  params[index], updates += 1
+   COMMAND_ACK  resolve the pending ticket
+        |
+        v
+ step() returns a TelemetryFrame (Copy)  -> Hub::tick -> pump
+        |
+        v
+ app.emit("telemetry", frame)  serde JSON (status_text as a string, enums as names)
+ app.emit("gcs-events", [Event])        only when there are new ones
+ app.emit("command-result", [CommandResult])  only when there are answers
+        |
+        v
+ bridge.js: tauri.event.listen("telemetry", e => onFrame(e.payload))
+        |
+        v
+ app.js onFrame(f)
+   - source changed or time went back -> clear history and trail, go live
+   - showLink(f)       Connect button colour/label
+   - history.push(f)   (10 min at 30 Hz)
+   - vehicle.update(f) vehicle.js: STATUSTEXT kind, Detect, render() if the tab is visible
+   - mission.update(f)
+   - once per animation frame: redraw() + charts.draw(history, cursor)
+        |
+        v
+ redraw(): view.update(f, live) (three.js scene; viewport.js runs its own
+           requestAnimationFrame loop for the camera), HUD numbers, compass,
+           horizon, renderProps(f), mode buttons, status bar (always the
+           newest frame)
+        |
+        v
+ vehicle.js render(): one key over everything shown; if unchanged, nothing;
+           else put(cardId, html) rewrites only cards whose html changed
+```
+
+UDP is the same from `apply` on; `receive()` reads whole datagrams and
+uses `apply_datagram_with` (a fresh `MavlinkReader` per datagram, no
+carry-over buffer, a frame split across datagrams is lost).
+
+Parameters take a separate, polled path: `app.js` calls
+`OxiBridge.params()` (Tauri command `params`) every 500 ms, compares the
+JSON with the previous list and, when it changed, passes it to
+`vehicle.params(list)` and `mission.params(list)`.
+
+Only the **latest** STATUSTEXT is in the frame (`status_text`, 50 bytes).
+If the vehicle sends two within one pump tick (33 ms), the UI's
+`vehicle.js` sees only the second; the event log (built in the back end)
+sees both.
+
+## From a button click to the vehicle
+
+```
+ click "Land" (ribbon MODE, data-mode="Land")
+        |
+        v
+ app.js send({kind: "mode", mode: "Land"})
+        |
+        v
+ bridge.js command(cmd) -> tracked("set_mode", {mode: "Land"})
+   id = await tauri.core.invoke("set_mode", {mode})
+        |
+        v
+ lib.rs #[tauri::command] set_mode(state, mode)        (main thread)
+   FlightMode::parse("Land") -> Command::SetMode(Land)
+   state.hub().command_tracked(cmd)
+        |
+        v
+ Hub::command_tracked -> MavlinkSource::command(cmd)
+   ticket = None
+   refusals: Arm without a log; SetMode(SafetyOverride);
+             Arm/SetMode/SetParam/SaveParams while the parameter list is incomplete;
+             no target yet ("no vehicle HEARTBEAT yet")
+   build the message: mode_command(target, m)  -> COMMAND_LONG DO_SET_MODE
+                                                  param1 1, param2 custom mode
+   send(): Recorder::message + encode(seq) + UDP send_to(peer) / serial write_all
+   COMMAND_LONG -> ticket id = next_ticket; state.expect_ack(now, id, MavCmd, label)
+   event "Command sent: ..."  (not for the motor test)
+   -> Ok(()) ; Hub returns take_ticket() = Some(id)
+   (on any error: event "Command refused: ...", Err(text) back to the UI)
+        |
+        v
+ bridge.js: id known; if the answer already arrived (early map) resolve now,
+            else wait in `waiting` (gives up after ANSWER_WAIT_MS = 4 s)
+        |
+        :   vehicle answers COMMAND_ACK { command: DO_SET_MODE, result }
+        v
+ MavlinkState::apply: ack_outcome(result)
+   IN_PROGRESS -> restart that ticket's clock, keep waiting
+   otherwise   -> the oldest pending ack with the same MavCmd: resolve()
+                  event ("Vehicle accepted: ..." / "Vehicle denied: ..."),
+                  results.push(CommandResult { id, command: label, outcome })
+   no ACK within ACK_TIMEOUT_US (1.5 s) -> expire_acks -> outcome NoAnswer
+        |
+        v
+ pump: Hub::drain_results -> app.emit("command-result", [..])
+        |
+        v
+ bridge.js onResults: resolve the promise with null (Accepted) or a reason
+ (WHY table) -> the caller (app.js send logs a warning; vehicle.js shows it)
+```
+
+Commands without a `COMMAND_LONG` (`request_params` → `PARAM_REQUEST_LIST`,
+`set_param` → `PARAM_SET`) get no ticket; the Tauri command returns `()`
+and the bridge resolves with `null` as soon as the bytes are written. A
+`PARAM_SET` is confirmed by the vehicle's `PARAM_VALUE` echo, which the UI
+detects through `ParamEntry.updates` (see [ui.md](ui.md#live-parameter-writes)).
+
+ACKs are matched by command id (`MavCmd`) only, oldest first, because
+`COMMAND_ACK` carries no sequence. Two outstanding commands of the same
+kind (the motor test, repeated every 250 ms) are answered in order.
+
+## Tauri commands
+
+All registered in `tauri::generate_handler!` in `run()`. Argument names in
+JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
+
+| Command | Args | Returns | Back end |
+|---|---|---|---|
+| `arm` | - | `Result<Option<u32>, String>` | `Command::Arm` |
+| `disarm` | - | ticket | `Command::Disarm` |
+| `set_mode` | `mode` (FlightMode serde name) | ticket | `Command::SetMode` |
+| `reboot_bootloader` | - | ticket | `Command::RebootToBootloader` |
+| `save_params` | - | ticket | `Command::SaveParams` |
+| `calibrate_gyro` | - | ticket | `Command::CalibrateGyro` |
+| `calibrate_accel` | - | ticket | `Command::CalibrateAccel` |
+| `motor_test` | `output: u8, percent: f32, timeout_s: f32` | ticket | `Command::MotorTest`; percent must be 0..100, timeout clamped to 0.1..3 s |
+| `request_params` | - | `Result<(), String>` | `Command::RequestParams` |
+| `set_param` | `name: String, value: f32` | `Result<(), String>` | `Command::SetParam`; value must be finite |
+| `select_source` | `kind: "mavlink" \| "serial" \| "none"`, `addr: Option<String>` | `Result<(), String>` | `Hub::select` |
+| `serial_ports` | - | `Vec<String>` | `mavlink_link::serial_ports` (natural order) |
+| `params` | - | `Vec<ParamEntry>` | `Hub::params` |
+| `event_backlog` | - | `Vec<Event>` | `Hub::backlog` |
+
+## Events to the webview
+
+| Event | Payload | When |
+|---|---|---|
+| `telemetry` | `TelemetryFrame` | Every pump tick (~30 Hz), even with no source (`source: "none"`, `link: "Disconnected"`). |
+| `gcs-events` | `Vec<Event>` (`time_us`, `kind`, `text`) | When the source queued new events. |
+| `command-result` | `Vec<CommandResult>` (`id`, `command`, `outcome`) | When ticketed commands were answered or timed out. |
+
+`TelemetryFrame` JSON fields (see `telemetry.rs` for the docs of each):
+`time_us`, `source` (`"none"`, `"mavlink-udp"`, `"mavlink-serial"`),
+`link` (`Connected` / `Waiting` / `Disconnected`), `armed`, `mode`
+(FlightMode name), `phase` (always `Unknown` over MAVLink), `roll_rad`,
+`pitch_rad`, `yaw_rad`, `pos_ned_m[3]`, `vel_ned_mps[3]`, `battery_v`,
+`battery_pct`, `rc_ok`, `rc_channels[16]` (65535 = unused), `rc_count`,
+`rate_rps[3]`, `motor_out[8]`, `rc_lq_pct` (255 = unknown), `gnss_sats`,
+`vehicle_critical`, `logging`, `params_received`, `params_total`,
+`status_text` (string), `reported { mode, battery, position, gnss, rc }`.
+
+A field whose `reported` flag is false holds a start-up placeholder and the
+UI must show "not reported", never the value.
+
+## Tests
+
+| File | Needs | Covers |
+|---|---|---|
+| `src-tauri/tests/birim.rs` | nothing (loopback UDP sockets) | telemetry types, decoding, `FrameBuffer`, ACK matching and timeout, STATUSTEXT repeat window, other GCS ignored, parameter gating and retries, hub |
+| `src-tauri/tests/log_and_mcp.rs` | nothing; one `#[ignore]` test needs a board (`OXIDECK_TEST_PORT`) | recorder files, arming interlock without a log, MCP over a real socket |
+| `src-tauri/tests/sitl.rs` | nothing, except two `#[ignore]` tests: Oxipilot `sim-runner --mavlink 127.0.0.1:14560`, or a board on `OXIDECK_TEST_PORT` | parameters, STATUSTEXT, `reported` flags, end to end |
+
+The library has `test = false` (`src-tauri/Cargo.toml`): `#[cfg(test)]`
+modules inside `src/` are not compiled or run. Put tests in `tests/`
+(see [howto.md](howto.md#add-a-test)).

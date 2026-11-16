@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kaynaktan bağımsız telemetri tipleri ve kaynak sözleşmesi.
+//! Source-independent telemetry types and the source contract.
 //!
 //! The front end only sees these types (as JSON). Every data source (MAVLink
 //! over UDP or serial) implements the same [`TelemetrySource`] contract, so
 //! sources plug in without changing the UI.
 //!
-//! Birimler alan adının son ekindedir (`_rad`, `_m`, `_mps`, `_v`), çerçeve de
-//! (`_ned`). Otopilotla sözleşme kod değil MAVLink 2 olduğu için çekirdeğin
-//! `core-types`'ı yerine burada ayrı, küçük bir tip kümesi tutulur.
+//! Units are the suffix of the field name (`_rad`, `_m`, `_mps`, `_v`), and so is the frame
+//! (`_ned`). The contract with the autopilot is MAVLink 2, not code, so a
+//! separate small set of types is kept here instead of the core's `core-types`.
 
 use serde::{Deserialize, Serialize};
 
@@ -75,28 +75,28 @@ impl FlightMode {
 pub enum FlightPhase {
     /// Yerde, disarm.
     Idle,
-    /// Arm edildi, motorlar dönüyor, henüz kalkmadı.
+    /// Armed, motors spinning, not yet taken off.
     Spool,
-    /// Kalkış / tırmanış.
+    /// Takeoff / climb.
     Climb,
     /// Hedef irtifada tutma.
     Hold,
-    /// Alçalma.
+    /// Descent.
     Descend,
-    /// Yere değdi, otomatik disarm bekleniyor.
+    /// Touched down, waiting for the automatic disarm.
     Landed,
-    /// Kaynak evre bildirmiyor (ör. MAVLink).
+    /// The source does not report a phase (e.g. MAVLink).
     Unknown,
 }
 
-/// Bağlantı durumu.
+/// Link state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkState {
-    /// Veri akıyor.
+    /// Data flowing.
     Connected,
-    /// Kaynak açık ama bir süredir veri yok.
+    /// Source open but no data for a while.
     Waiting,
-    /// Kaynak kapalı.
+    /// Source closed.
     Disconnected,
 }
 
@@ -120,31 +120,31 @@ pub struct Reported {
 /// One telemetry frame, sent to the front end at about 30 Hz.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct TelemetryFrame {
-    /// Kaynağın başlangıcından beri geçen süre (µs).
+    /// Time since the source started (µs).
     pub time_us: u64,
     /// Source name ("none", "mavlink-udp", "mavlink-serial").
     pub source: &'static str,
-    /// Bağlantı durumu.
+    /// Link state.
     pub link: LinkState,
     /// Arm durumu.
     pub armed: bool,
-    /// Uçuş modu.
+    /// Flight mode.
     pub mode: FlightMode,
-    /// Uçuş evresi.
+    /// Flight phase.
     pub phase: FlightPhase,
-    /// Yatış (sağ kanat aşağı pozitif).
+    /// Roll (right wing down positive).
     pub roll_rad: f32,
-    /// Yunuslama (burun yukarı pozitif).
+    /// Pitch (nose up positive).
     pub pitch_rad: f32,
-    /// Sapma (kuzeyden saat yönünde).
+    /// Yaw (clockwise from north).
     pub yaw_rad: f32,
-    /// Ev noktasına göre konum, NED.
+    /// Position relative to home, NED.
     pub pos_ned_m: [f32; 3],
-    /// Hız, NED.
+    /// Velocity, NED.
     pub vel_ned_mps: [f32; 3],
     /// Pil gerilimi.
     pub battery_v: f32,
-    /// Kalan pil yüzdesi (0..100).
+    /// Remaining battery percent (0..100).
     pub battery_pct: f32,
     /// RC receiver delivering channels (from RC_CHANNELS). Until a vehicle
     /// reports RC_CHANNELS this follows the link, as before.
@@ -161,7 +161,7 @@ pub struct TelemetryFrame {
     pub motor_out: [u16; 8],
     /// RC link quality 0..=100 percent (255: unknown).
     pub rc_lq_pct: u8,
-    /// GNSS uydu sayısı.
+    /// GNSS satellite count.
     pub gnss_sats: u8,
     /// The vehicle reports a critical state (MAVLink `MAV_STATE_CRITICAL`,
     /// e.g. a failed boot check on Oxipilot firmware).
@@ -180,7 +180,7 @@ pub struct TelemetryFrame {
 }
 
 impl TelemetryFrame {
-    /// Yerdeki, disarm bir aracın karesi.
+    /// Frame of a vehicle on the ground, disarmed.
     pub fn grounded(source: &'static str) -> Self {
         Self {
             time_us: 0,
@@ -212,46 +212,46 @@ impl TelemetryFrame {
         }
     }
 
-    /// Yerden yükseklik (NED aşağı ekseninin tersi).
+    /// Height above ground (inverse of the NED down axis).
     pub fn altitude_m(&self) -> f32 {
         -self.pos_ned_m[2]
     }
 
-    /// Dikey hız, yukarı pozitif.
+    /// Vertical speed, up positive.
     pub fn climb_rate_mps(&self) -> f32 {
         -self.vel_ned_mps[2]
     }
 }
 
-/// Olay türü; ön yüz renk/simge seçimi için kullanır.
+/// Event kind; the front end uses it to pick a color/icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventKind {
     /// Arm / disarm.
     Arming,
-    /// Mod değişimi.
+    /// Mode change.
     ModeChange,
-    /// Evre değişimi (kalkış, iniş...).
+    /// Phase change (takeoff, landing...).
     Phase,
-    /// RC kaybı veya geri gelişi.
+    /// RC loss or recovery.
     Rc,
     /// Failsafe tetiklendi.
     Failsafe,
-    /// Pil uyarısı.
+    /// Battery warning.
     Battery,
-    /// Bağlantı / kaynak.
+    /// Link / source.
     Link,
     /// Reddedilen komut.
     Rejected,
 }
 
-/// Olay günlüğü kaydı.
+/// Event log entry.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Event {
-    /// Kaynak zamanı (µs).
+    /// Source time (µs).
     pub time_us: u64,
-    /// Tür.
+    /// Kind.
     pub kind: EventKind,
-    /// Türkçe açıklama.
+    /// Description.
     pub text: String,
 }
 
@@ -325,14 +325,14 @@ fn text50<S: serde::Serializer>(t: &[u8; 50], s: S) -> Result<S::Ok, S::Error> {
     s.serialize_str(core::str::from_utf8(&t[..end]).unwrap_or(""))
 }
 
-/// Araca gönderilen komut.
+/// Command sent to the vehicle.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
-    /// Motorları arm et.
+    /// Arm the motors.
     Arm,
-    /// Motorları disarm et.
+    /// Disarm the motors.
     Disarm,
-    /// Mod değiştir.
+    /// Change mode.
     SetMode(FlightMode),
     /// Reboot the flight controller into its USB DFU bootloader (for
     /// flashing firmware or a board image).
@@ -375,15 +375,15 @@ pub enum Command {
     },
 }
 
-/// Telemetri kaynağı sözleşmesi.
+/// Telemetry source contract.
 ///
-/// Zaman argümandır (çekirdekle aynı disiplin): kaynak duvar saatine kendisi
-/// bakmaz, çağıran geçen süreyi verir. Bu, üreticiyi deterministik ve
-/// test edilebilir kılar.
+/// Time is an argument (same discipline as the core): the source does not
+/// look at the wall clock itself, the caller supplies the elapsed time. This
+/// keeps the producer deterministic and testable.
 pub trait TelemetrySource: Send {
-    /// Kaynağı `dt_s` kadar ilerletir ve güncel kareyi döndürür.
+    /// Advances the source by `dt_s` and returns the current frame.
     fn step(&mut self, dt_s: f32) -> TelemetryFrame;
-    /// Son çağrıdan beri biriken olayları boşaltır.
+    /// Drains the events accumulated since the last call.
     fn drain_events(&mut self) -> Vec<Event>;
     /// Sends a command; a refusal comes back as an English reason.
     fn command(&mut self, cmd: Command) -> Result<(), String>;

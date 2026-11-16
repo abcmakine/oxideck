@@ -1,0 +1,418 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+# The user interface
+
+The front end is plain HTML/CSS/JS in `ui/`, with no build step and no
+framework (the reason is in the README, "Front-end technology decision").
+This page explains how it is organised and the rules every piece follows.
+The data that reaches it is described in [architecture.md](architecture.md);
+how to add to it, in [howto.md](howto.md).
+
+## Files and load order
+
+`ui/index.html` holds all markup (every tab, panel and card shell exists
+in the page from the start; only card bodies are generated). The scripts
+load in this order at the end of `<body>`, without modules:
+
+| Order | File | Exposes | Role |
+|---|---|---|---|
+| 1 | `vendor/three/three.min.js` | `window.THREE` | three.js r160, UMD build |
+| 2 | `js/bridge.js` | `window.OxiBridge` | The only door to the back end |
+| 3 | `js/viewport.js` | `window.OxiViewport.create(canvas, cubeCanvas, ui)` | 3D scene |
+| 4 | `js/charts.js` | `window.OxiCharts.create(canvas)` | Strip charts |
+| 5 | `js/mission.js` | `window.OxiMission.create()` | MISSION tab |
+| 6 | `js/vehicle.js` | `window.OxiVehicle.create()` | VEHICLE tab |
+| 7 | `js/app.js` | nothing (IIFE) | Creates the four objects above, wires the page, calls `OxiBridge.init` |
+
+Each module is an IIFE in `"use strict"` mode that puts one object on
+`window`; `create()` returns the module's small API. `app.js` is the only
+script that calls `create()` and the only one that receives frames from
+the bridge; it forwards them:
+
+| API | Called by `app.js` | When |
+|---|---|---|
+| `view.update(frame, live)`, `clearTrail()`, `setCamera(m)`, `zoom(f)`, `fit()`, `home()`, `show(opts)`, `setMission(points)`, `setAccent(hex)`, `follow`, `onFollowChange`, `onCameraChange` | redraw, buttons, keys | |
+| `charts.draw(history, cursorUs)` | once per animation frame | |
+| `mission.update(frame)`, `mission.params(list)`, `mission.shown()`, `mission.route()`, `mission.example()` | each frame, on parameter change, on tab change | |
+| `vehicle.update(frame)`, `vehicle.params(list)`, `vehicle.shown()` | each frame, on parameter change, on tab change | |
+
+`style.css` is one file: colour tokens on `:root` (`--accent` orange by
+default, `:root[data-accent="blue"]` for blue), then a section per area.
+Event log rows get the class `k-<EventKind>` (for example `k-Rejected`),
+which colours their marker.
+
+## Tabs and views
+
+```
+#titlebar  .tab[data-tab]          FLIGHT | MISSION | VEHICLE | SETTINGS
+#ribbon    .ribbon-page[data-page] one ribbon per tab
+main.view[data-view]               #workspace (flight) | #mission-view | #vehicle-view
+#timeline                          event log + charts (CSS shows it on FLIGHT only)
+#statusbar                         always visible
+```
+
+`selectTab(name)` in `app.js` marks the tab and ribbon page, sets
+`#app[data-view]`, shows the matching `main.view` and hides the others.
+SETTINGS has its own ribbon but keeps the FLIGHT workspace (its controls
+change the 3D view). Entering FLIGHT passes `mission.route()` to the 3D
+view; entering MISSION or VEHICLE calls that module's `shown()`.
+
+Deep links: `index.html#mission`, `#vehicle`, `#settings`, and
+`#mission/example` (loads the example plan). Used for previews and
+screenshots.
+
+### FLIGHT
+
+- **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial`,
+  `#source-port` or `#source-addr`, `#btn-connect`), MOTORS (`#btn-arm`
+  with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
+  the value is the FlightMode serde name: `Stabilize`, `AltHold`,
+  `PositionHold`, `ReturnToLaunch`, `Land`), VIEW (`#btn-follow`,
+  `#btn-clear-trail`).
+- **Connect** (`#btn-connect`): when the latest frame's source is not
+  `"none"` it disconnects (`selectSource("none")`), otherwise it connects
+  to the chosen source. `showLink(f)` colours it: `link-ok` (Connected),
+  `link-wait` (source open, no data).
+- **Port list** (`refreshPorts`): every 1.5 s while the serial source is
+  selected, and when the list is opened. Keeps the current choice if it is
+  still present, else the last used port (`localStorage` `oxideck.port`),
+  else a newly appeared one.
+- **Browser tree** (`.tree .node[data-sel]`): `vehicle`, `imu`, `baro`,
+  `gnss`, `mag`, `wp:home`; the selection picks what `renderProps(f)`
+  writes into `#props-body`.
+- **Properties panel** (`renderProps`): built with `group(title, rows)`;
+  a row value of `null` is shown as "not reported". Alerts (`alerts(f)`):
+  GCS log not recording, vehicle CRITICAL (with the last STATUSTEXT),
+  battery under 30 % (only when reported).
+- **Timeline:** `history` holds the frames (`HISTORY_MAX` = 10 min at
+  30 Hz); `live` / `cursor` select the frame shown (`shown()`); the
+  slider, `#btn-live` and clicking an event (`seekTo`) move the cursor.
+  The history is cleared when the source changes or time goes back.
+- **Status bar:** always from the newest frame, never from the cursor:
+  link + source, mode (only if live and `reported.mode`), ARMED /
+  DISARMED (`ARM ?` without a live link), battery (only if reported),
+  parameter download (`params_received` / `params_total`), source time,
+  frames per second.
+- **3D view, HUD, compass, horizon:** `redraw()`; values are blanked
+  (`--`) and the instruments greyed (`stale` class) without a live link;
+  position-derived numbers need `reported.position`.
+- **Keys** (FLIGHT only, not while typing): 1 / 2 / 3 camera, F fit,
+  H home.
+
+"Live" in `app.js` means `isLive(f)`: source not `"none"` and link
+`Connected`. Without it the last values are not presented as current.
+
+### MISSION
+
+`mission.js`: a local plan (Takeoff, Waypoint, Land, Return) on a
+home-centred NED grid, kept in `localStorage` `oxideck.mission.v1`, with
+the core-mission checks (64 items, height 0..1000 m, take-off above 0,
+hold 0..3600 s, first item take-off, unreachable items) and the default
+fence drawn dashed. The Return leg uses `RTL_RETURN_ALT` once read
+(`mission.params`). Upload, Download and Start are disabled: there is no
+MISSION_* protocol in the back end.
+
+### SETTINGS
+
+Only the accent colour (`#opt-accent`, not stored). Scene layers live in
+the 3D view's Layers menu (`#layers`, stored in `oxideck.view.layers`).
+
+### VEHICLE
+
+A menu (`#vnav button[data-sec]`) shows one `.vsec[data-sec]` at a time
+(`showSection`, remembered in `localStorage` `oxideck.vehicle.section`).
+Each section holds cards: `<section class="card">` with a header (a chip
+says where the data comes from) and a `.card-body` whose id starts with
+`vh-`. Card bodies are generated by `vehicle.js`, one function per card.
+The menu also has a disabled *Sensors* entry under PLANNED, left over from
+before the live Sensors section.
+
+The VEHICLE ribbon: `#btn-dfu` (reboot to bootloader, with a `confirm()`),
+`#btn-save-params` (same as *Save to the vehicle* on the Parameters page),
+and two disabled buttons (Reboot, Flash).
+
+## VEHICLE cards
+
+"Lines" below are the latest STATUSTEXT of each kind, kept in `lines`
+(see [STATUSTEXT kinds](#statustext-kinds)). "Live write" and "pending"
+are the two write flows described in
+[Live parameter writes](#live-parameter-writes).
+
+### Summary
+
+| Card (body id, function) | Shows | Uses |
+|---|---|---|
+| BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, version and board identity ("awaiting"), baro, serial ports result, parameter storage result, control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
+| ARMING CHECKS (`vh-arm`, `armChecks()`) | OxiDeck checks: link, GCS log recording. Controller checks in the core's order: no unexpected reset (from the boot line), estimator, compliance, RC, throttle ("not reported" except the first); the last refusal | `frame.logging`, link, line `boot` (reset cause), line `refusal` |
+| FAILSAFE CHAIN (`vh-failsafe`, `failsafe()`) | RC loss → Hold → Return → Land → Descend → Disarm with the vehicle's values, other triggers (static text) | Parameters `RC_TIMEOUT_T`, `FS_HOLD_T`, `RTL_CLIMB_VEL`, `RTL_RETURN_ALT`, `RTL_LOITER_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T` through `pv(name, unit)` (a missing one shows `NAME ?`) |
+| ESTIMATOR AND SENSORS (`vh-est`, `estimator()`) | StateFlags rows (all "not reported"), IMU ("answered at boot" if the boot line starts with `Oxipilot `), baro line, GNSS satellites, mag | Lines `boot`, `baro`; `frame.reported.gnss`, `frame.gnss_sats` |
+| CORE EVENTS (`vh-events`, `coreEvents()`) | Static: the core's event categories | nothing |
+| COMPLIANCE (`vh-compliance`, `compliance()`) | Static placeholder: geofence defaults, Remote ID, national UAS compliance (planned, plan Phase 3) | nothing |
+
+### Ports
+
+| Card | Shows | Uses |
+|---|---|---|
+| PORTS (`vh-ports`, `ports()`) | One select per UART whose `SERn_ALLOW` > 0 (n = 1..6): *Board default* (-1) and the roles whose protocol bits fit the port (`ROLES`: 0 none, 1 telemetry, 2 RC receiver, 3 GPS, 4 VTX control), then *Save and reboot* | Parameters `SERn_ALLOW` (read-only, board), `SERn_FUNC`; **pending** flow (`.portsel`, `.ports-save`) |
+
+`SERn_ALLOW` bits: 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio,
+6 Tramp (`RC_BITS` = bits 2 and 3).
+
+### Radio
+
+| Card | Shows | Uses |
+|---|---|---|
+| RECEIVER (`vh-rcproto`, `rcProtocol()`) | `RC_PROTO`: board default, then the protocols (`RC_PROTOS`: 1 CRSF / ExpressLRS, 2 SBUS) the RC-role port can carry (all ports' bits while no port has the RC role), plus the current value | Parameters `RC_PROTO`, `SERn_ALLOW`, `SERn_FUNC` (pending values count); **pending** flow |
+| SWITCHES AND FLIGHT MODES (`vh-modes`, `modes()`) | Switch rows (`SWITCHES`: `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`; 0 = not used) with live position (low < 1300, high ≥ 1700), six mode slots `RC_MODE1..6` (options `MODES`: 1 Manual .. 6 Return) with pulse bands from `SLOT_EDGES` (1230, 1360, 1490, 1620, 1750) and the live slot highlighted, stick rows (`STICKS`: `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`, `RC_MAP_YAW`), a clash warning when two functions share a channel; *Detect* buttons | Parameters above; `frame.rc_channels`, `frame.rc_count`, `frame.armed`; **live write** (`.livesel`, `.detect`) |
+| RATES AND EXPO (`vh-rates`, `rates()`) | Roll/pitch and yaw curves `rate = max * ((1 - e) x + e x^3)` with the live stick as a dot, number fields | Parameters `ACRO_RATE`, `ACRO_EXPO`, `ACRO_YAW_RATE`, `ACRO_EXPO_Y`, `RC_MAP_ROLL`, `RC_MAP_YAW`; `frame.rc_channels`; **live write** (`.livenum`) |
+| RC INPUT (`vh-rc`, `rcInput()`) | Channel count, link quality, 16 bars (1000..2000 µs as 0..100 %); each channel named by the function mapped to it (`rcName`) or `AUXn` | `frame.reported.rc`, `rc_count`, `rc_lq_pct`, `rc_channels`; parameters `RC_MAP_*`, `RC_*_CH` |
+
+**Detect** (`detectStep`, run on every frame): pressing *Detect* stores a
+copy of the channels; the first channel that then moves more than 300 µs
+from that copy is written to the parameter (live write). It stops after
+15 s, when the link drops, or when the vehicle arms; it is refused while
+armed.
+
+### Motors
+
+| Card | Shows | Uses |
+|---|---|---|
+| MOTORS (`vh-motors`, `motors()`) | Propeller warning with the safety checkbox (`#m-props`), frame select (`#m-frame`), the frame picture (`frameSvg`: each position with its output(s), expected spin; clickable after a test), a warning when a position has not exactly one output, live output bars, test throttle slider (`#m-thr`, 1..100 %, default 5), one row per output: *Hold to spin* (`.spinbtn[data-out]`), motor position select (`.mselect`), *reversed* (`.revbox[data-bit]`) | Parameters `FRAME_TYPE`, `OUT1_FUNC..OUT8_FUNC`, `MOT_REV`; `frame.motor_out`; Tauri `motor_test`; **live write** |
+
+- `FRAMES` is a copy of the vehicle's frame tables
+  (`core_vehicle::Frame::geometry`): per frame, motors in the vehicle's
+  order as `[name, forward, right, spin]`. A self-check at load
+  (`frameErrors`: unit arms, positions and spins summing to zero) disables
+  the card if a table is wrong.
+- `OUTn_FUNC` = -1 means the board default: `defaultOut(k)` resolves it
+  (quad X follows Betaflight's numbering, others output n → motor n).
+  `assignMotor(k, pos)` gives output k the position and gives the output
+  that had it k's old position, writing both explicitly.
+- Motor test: `startSpin(k)` sends `motorTest(k, throttle, 0.5)` at once
+  and every 250 ms; `stopSpin()` (pointer up or cancel, window blur,
+  leaving the section, unticking the safety box, an error) sends throttle
+  0. Leaving the Motors section always resets the safety box.
+
+### Sensors
+
+| Card | Shows | Uses |
+|---|---|---|
+| ACCELEROMETER CALIBRATION (`vh-accel`, `accel()`) | Six side tiles (`ACC_SIDES`: level, upside down, nose up, nose down, left, right) ticked from the vehicle's flags, *Start calibration* (`.accelcal`), offsets and scales, a "not calibrated" note when they are 0 / 1 | Parameters `ACC_OFF_X/Y/Z`, `ACC_SCALE_X/Y/Z`; lines `accside`, `acccal`; Tauri `calibrate_accel`, then `request_params` |
+| GYRO CALIBRATION (`vh-gyro`, `gyro()`) | Live body rates (±5 deg/s bars), *Calibrate gyro* (`.gyrocal`), the vehicle's answer | `frame.rate_rps`; line `gyrocal`; Tauri `calibrate_gyro` |
+
+Accelerometer: after an accepted start, a 200 ms timer waits until an
+`acccal` line arrives, the link drops or the vehicle arms. A line
+containing `done` sets `accelDone`: the six `ACC_*` parameters are marked
+unsaved and the list is read again, so *Save to the vehicle* appears.
+Gyro: a 200 ms timer waits up to 5 s for a `gyrocal` line.
+
+### VTX
+
+| Card | Shows | Uses |
+|---|---|---|
+| VIDEO TRANSMITTER (`vh-vtx`, `vtx()`) | TRANSMITTER: protocol, channel, power (or pit mode) parsed from the `vtx` line, or "no answer". SETTINGS: protocol (`VTX_PROTO`), band (`#vtx-band`) and channel (`#vtx-chan`), power level (`VTX_LEVEL`, labels from the `vtx levels` line and the table), power limit (`VTX_POWER`, disabled while a level is chosen), `VTX_LOW_DISARM`, `VTX_PIT` (`.livebox`). VTX TABLE: name, import (`#vtx-import` → `#vtx-file`), back to standard (`#vtx-std`) | Parameters `VTX_POWER` (presence gate), `VTX_PROTO`, `VTX_BAND`, `VTX_CHANNEL`, `VTX_FREQ`, `VTX_LEVEL`, `VTX_LOW_DISARM`, `VTX_PIT`; lines `vtx`, `vtxlv`; **live write** |
+
+The VTX table lives in OxiDeck (`localStorage` `oxideck.vtx.table`),
+default `STANDARD_TABLE` (bands A, B, E, F, R). `importVtxTable` reads a
+Betaflight VTX table JSON (`vtx_table.bands_list`,
+`powerlevels_list`). `setVtxChannel(bi, ci)`: a band equal to a standard
+factory band (`stdBand`) is written as `VTX_FREQ` 0 + `VTX_BAND` +
+`VTX_CHANNEL`; any other as `VTX_BAND` 0 + `VTX_FREQ`.
+
+### Parameters
+
+| Card | Shows | Uses |
+|---|---|---|
+| PARAMETERS (`vh-params`, `renderParams()`) | Search (`#vh-pfilter`), Reload (`#vh-preload` → `request_params`), Save (`#vh-psave`), Discard (`#vh-pdiscard`), a note (`#vh-pnote`), one text field per parameter (`input.pval[data-name]`) | The whole list (`plist`); Tauri `set_param`, `save_params` |
+
+This card does not go through `render()` / `put`; it has its own key
+(`pkey` = list + filter + edits) and is not redrawn while a field has
+focus.
+
+## STATUSTEXT kinds
+
+`vehicle.update(f)` takes `f.status_text` (only while live) and files it
+under the first matching kind of `KINDS`; later lines of a kind replace
+earlier ones. `lines` is emptied when the link drops or the source
+changes. Order matters: `vtxlv` before `vtx`, `accside` before `acccal`.
+
+| Kind | Pattern (start of the text) | Read by | Further parsing |
+|---|---|---|---|
+| `boot` | `^(Oxipilot \|no board image\|board image \|imu )` | board, arm checks, estimator | `reset: ([A-Za-z-]+)` = reset cause; `WATCHDOG\|BROWNOUT` = bad; `, reset: .*` stripped for the status row; `^Oxipilot ` = IMU answered |
+| `firmware` | `^(firmware \|FIRMWARE )` | board | `MISMATCH` bad, `not stamped` warn, else good |
+| `params` | `^params: ` | board | `FAILED\|corrupt` bad |
+| `baro` | `^baro` | board, estimator | `^baro:? ?` stripped |
+| `loop` | `^loop us ` | board | `last (\d+) max (\d+) overruns (\d+)(?: imu err (\d+))?`; worst > 1000 µs bad, > 800 warn |
+| `est` | `^est us ` | board | prefix stripped |
+| `step` | `^step max us ` | board | prefix stripped |
+| `ports` | `^(ports\|port \d)` | board | `^port \d` = a problem (bad) |
+| `vtxlv` | `^vtx levels` | VTX | `^vtx levels ((?:\d+ )+)mW` = level list |
+| `vtx` | `^vtx` | VTX | `^vtx (sa[\d.]+\|tramp) (?:([A-Z]\d) )?(\d+)MHz (\S+)mW L(\S+)\/(\d+)( pit)?`; `no answer\|no SmartAudio answer` |
+| `refusal` | `^(arm refused\|refused): ` | arm checks | shown as is |
+| `gyrocal` | `^gyro calibration` | gyro | any line ends the wait |
+| `accside` | `^accel cal \d\/6` | accel | `\[([x-]{6})\]` = side flags in `ACC_SIDES` order |
+| `acccal` | `^accel calibration` | accel | `done` = finished well |
+| `other` | anything else | nothing | |
+
+The exact firmware strings are listed in [contract.md](contract.md#statustext).
+A wording change in the firmware needs a matching change here.
+
+## The render scheme in vehicle.js
+
+The VEHICLE tab is regenerated from state, not patched element by
+element. Two levels of caching keep that cheap and, more importantly,
+keep the DOM stable under the user's hands:
+
+1. **The key.** `render()` first builds `k = JSON.stringify([...])` over
+   everything any card shows: `lines`, `params`, `pending`, messages and
+   busy flags, Detect, VTX table state, motor test state, `liveReq` names,
+   `unsaved`, and the frame fields cards use (`link`, `source`, `armed`,
+   `logging`, `vehicle_critical`, `gnss_sats`, `reported`, `rc_channels`,
+   `rc_count`, `rc_lq_pct`, `motor_out`, `rate_rps` rounded to 3
+   decimals). If `k === key`, it returns: a frame that changes nothing
+   shown costs one `JSON.stringify`.
+2. **`put(id, html)`.** Otherwise every card function runs and `put`
+   writes a card's `innerHTML` only if its HTML differs from the last one
+   written (`shownHtml[id]`). This is the reason for the scheme: RC bars
+   change at the receiver's rate, and rewriting every card would close a
+   `<select>` the user has open in another card and lose focus and
+   caret. Only the card that changed is touched.
+
+   `put` also replaces every `<b></b>` (the empty-value placeholder from
+   `row`) with "not reported".
+
+Forcing a redraw:
+
+- `key = ""; render();` recomputes everything (used after every state
+  change made by a handler).
+- `shownHtml[id] = null` forces one card to be rewritten even if its HTML
+  is the same, for example to reset an `<input type="number">` the user
+  typed into (`vh-rates`) or to reflect a state the HTML string does not
+  capture (`vh-motors` when a spin starts, `vh-vtx` after an import).
+  `showSection` does it for `vh-vtx` and `vh-motors`.
+
+`vehicle.update(f)` calls `render()` only while `#vehicle-view` is
+visible; `vehicle.shown()` (tab entered) and `showSection` reset `key` and
+render. `vehicle.params(list)` rebuilds `params` (name → number) from the
+vehicle's list, re-applies pending live writes (`settleLive`) and renders.
+
+## Live parameter writes
+
+There are three ways a VEHICLE control writes parameters. All of them end
+in `MAV_CMD_PREFLIGHT_STORAGE` (`saveParams`), after which Oxipilot
+restarts to store and the link comes back by itself.
+
+```
+                 live write (sendLive)          pending (Ports, RC_PROTO)     edits (Parameters page)
+on change        PARAM_SET at once              pending[name] = value         pedits[name] = text
+shown as         the asked value until the      the chosen value, "*"         the typed text, row
+                 echo; "*" once confirmed                                     marked "changed"
+confirmed by     PARAM_VALUE echo (updates++)   -                             -
+saved by         .vsave "Save to the vehicle"   .ports-save "Save and reboot" #vh-psave / ribbon Save params
+                 -> saveParams                  -> setParam each, saveParams  -> setParam each, saveParams
+```
+
+### Live write in detail
+
+`sendLive(name, v)` (`vehicle.js`):
+
+1. Records `liveReq[name] = { want, base, sent, at }`: `base` is the
+   parameter's `updates` count when the first of a series was sent,
+   `sent` counts the writes of the series, `at` the time.
+2. Sets `params[name] = v` so the card shows the asked value at once
+   (**pending**).
+3. Calls `OxiBridge.setParam(name, v)`. If the back end refuses (for
+   example while parameters are loading), the request is dropped, the
+   vehicle's value is restored and the reason goes to `liveMsg`.
+
+`settleLive()` runs on every new parameter list and every 500 ms:
+
+- **Echo:** when the vehicle's entry has `updates - base >= sent`, every
+  write of the series was answered. `ParamEntry.updates` grows with every
+  `PARAM_VALUE`, so even an answer that repeats the old value counts. If
+  the value equals the asked one (compared with `Math.fround`, as f32),
+  the name goes into `unsaved` (**unsaved**: live on the vehicle, not
+  stored); otherwise `liveMsg` says the vehicle **refused** it and keeps
+  its value.
+- **No echo** within `LIVE_WAIT_MS` (2.5 s): the request is dropped, the
+  vehicle's value shown again, `liveMsg` says there was no answer.
+- Otherwise `params[name]` is set back to the asked value (the list just
+  rebuilt `params` from the vehicle).
+
+**Save:** `liveSave()` draws the button `.vsave` ("Save to the vehicle",
+enabled while `unsaved` is not empty) with `liveMsg`. The click stops a
+motor test, calls `saveParams()` and, if accepted, clears `unsaved`.
+Unsaved names show a `*` next to their label.
+
+When the link drops or the source changes, `vehicle.update` empties
+`lines`, `pending`, `liveReq` and `unsaved`: the vehicle may restart and
+lose what was not stored.
+
+Because the parameter list is polled every 500 ms (`app.js`), an echo is
+seen up to half a second after it arrives.
+
+### Pending and edits
+
+- **Pending** (`pending`, `saveRow()`, `savePorts()`): `SERn_FUNC` and
+  `RC_PROTO` apply only at the next boot, so they are not sent one by
+  one. A choice equal to the vehicle's value removes the entry. *Save and
+  reboot* sends each with `setParam` (stops at the first error), then
+  `saveParams`; success clears `pending` and `unsaved`.
+- **Edits** (`pedits`, `saveParamEdits()`): every field is text until
+  Save. A field equal to the vehicle's value is not an edit. Save checks
+  all are numbers, sends them with `setParam`, then `saveParams`; success
+  clears the edits and `unsaved`. Escape drops one field's edit, Enter
+  ends editing, Discard drops all. A refused value shows the vehicle's
+  value again after the restart, when the list is read again.
+
+Neither waits for the `PARAM_VALUE` echoes before sending
+`PREFLIGHT_STORAGE`.
+
+## Conventions
+
+- **Escape all text.** `esc(t)` (in `vehicle.js` and `app.js`) escapes
+  `& < > "`. Anything that comes from the vehicle (STATUSTEXT, parameter
+  names), from a file (VTX table) or from the user must go through it
+  before it is put into HTML. Trusted HTML travels as an object
+  `{ html }`.
+- **`row(label, value, cls)`** (`vehicle.js`) is the one row builder:
+  - `label` is inserted as HTML (it is a fixed string in the code; never
+    pass vehicle text as the label);
+  - `value` a string or number: escaped, wrapped in `<b class="cls">`;
+  - `value` `{ html }` (for example from `NA()`): inserted as is;
+  - `value` `""`: an empty `<b></b>`, which `put` turns into "not
+    reported". Callers that know why can replace it first:
+    `row(...).replace("<b></b>", naHtml("no link"))`.
+  - Do not pass `null` or `undefined`: they are printed as text.
+  - Classes in use: `good`, `warn`, `bad`.
+- **`NA(why)`** returns `{ html }` for "not reported" or a reason;
+  `naHtml(why)` the same as a string. A value the vehicle did not send is
+  shown this way, never as a blank or a zero (rule in
+  [roadmap.md](roadmap.md)).
+- **`head(t)`** a group heading, **`src(t)`** a small "where this comes
+  from" note, `<div class="pnote">` a paragraph note.
+- **Presence gates.** A card whose parameters the vehicle does not have
+  returns a single `row(..., NA("no X from the vehicle (yet)"))`, keyed on
+  one parameter (`SERn_ALLOW`, `RC_PROTO`, `RC_ARM_CH`, `ACRO_RATE`,
+  `ACC_OFF_X`, `OUT1_FUNC`, `VTX_POWER`). Older firmware therefore shows
+  the card as "not reported" rather than broken controls.
+- **Delegated handlers.** Card bodies are replaced through `innerHTML`, so
+  listeners on their elements would be lost. All card controls are handled
+  by listeners on `document` (`click`, `change`, `input`, `pointerdown`,
+  `pointerup`, `pointercancel`) that test a class or id on `e.target`:
+  `.livesel`, `.livenum`, `.livebox`, `.portsel`, `.ports-save`, `.vsave`,
+  `.accelcal`, `.gyrocal`, `.detect`, `.spinbtn`, `.mselect`, `.revbox`,
+  `.mpos.pick`, `#m-props`, `#m-frame`, `#m-thr`, `#vtx-band`, `#vtx-chan`,
+  `#vtx-import`, `#vtx-file`, `#vtx-std`. A control's parameter name is in
+  `data-name`. The Parameters page uses listeners on its stable container
+  `#vh-params`. Elements that are part of `index.html` (ribbon, tree,
+  tabs) get direct listeners in `app.js` and `vehicle.js`.
+- **After a state change** a handler sets `key = ""` and calls `render()`.
+- **`localStorage`** is optional: every access is in `try`/`catch` and the
+  page works without it. Keys: `oxideck.port`, `oxideck.view.layers`,
+  `oxideck.view.camera`, `oxideck.vehicle.section`, `oxideck.vtx.table`,
+  `oxideck.mission.v1`.
+- **Linked** in `vehicle.js` is `linked()`: frame source not `"none"` and
+  link `Connected`; controls that talk to the vehicle are disabled or
+  refused without it, and while armed where the vehicle would refuse.
+- **No sample data.** A design card names the data it waits for; it never
+  shows invented values as vehicle data.

@@ -1,103 +1,148 @@
 <p align="center"><img src="ui/img/logo.svg" width="112" alt="Oxipilot logo"></p>
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# OxiDeck — yer kontrol istasyonu prototipi
+# OxiDeck: ground control station prototype
 
-Tauri v2 masaüstü uygulaması; Autodesk Fusion 360 tarzı koyu bir çalışma
-alanında aracın yönelimini, konumunu, modunu ve olaylarını canlı gösterir.
+OxiDeck is a Tauri v2 desktop application that shows a vehicle's attitude,
+position, mode and events live, in a dark workspace in the style of
+Autodesk Fusion 360, and sets the vehicle up (ports, radio, motors,
+sensors, VTX, parameters).
 
-[Oxipilot](https://github.com/abcmakine/oxipilot) otopilotunun yer
-istasyonu. Ayrı depodadır: otopilotla sözleşme yalnızca **MAVLink 2**'dir
-(ağ protokolü), kod düzeyinde bağ yoktur; böylece Oxipilot'un katı
-bağımlılık politikası masaüstü yığınına (Tauri, WebView2) uygulanmaz.
-Lisans: GPL-3.0-or-later + ticari ([Lisans](#lisans)). Geçmiş, Oxipilot deposundaki `gcs/` dizininden
-`git subtree split` ile taşındı.
+It is the ground station of the [Oxipilot](https://github.com/abcmakine/oxipilot)
+autopilot. It lives in its own repository: the only contract with the
+autopilot is **MAVLink 2** (the wire protocol); there is no link at code
+level, so Oxipilot's strict dependency policy does not apply to the desktop
+stack (Tauri, WebView2). Licence: GPL-3.0-or-later + commercial
+([Licence](#licence)). The history was moved here from the `gcs/` directory
+of the Oxipilot repository with `git subtree split`.
 
 **This is a prototype**; not for flight. It starts **disconnected** (no
 simulated vehicle) and shows data only from a MAVLink source: Oxipilot
 firmware over USB/serial, or Oxipilot's SITL over UDP.
 
-![Ekran görüntüsü](docs/ekran-goruntusu.png)
+![Screenshot](docs/ekran-goruntusu.png)
+
+## Developer documentation
+
+| Page | What it answers |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Threads, the hub, sources, the MAVLink link, recorder, MCP server; a serial byte's path to a pixel and a click's path to the vehicle |
+| [docs/ui.md](docs/ui.md) | Tabs, every VEHICLE card (parameters, messages, STATUSTEXT patterns), the render cache, the live-parameter write flow, UI conventions |
+| [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
+| [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
+| [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
 
 ## Screen layout
 
 | Area | Content |
 |---|---|
-| Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **SETTINGS** (grid / trail / height line, accent orange/blue) |
-| Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), address, Connect · MOTORS: Arm, Disarm · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
+| Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **SETTINGS** (accent colour orange/blue; scene layers are in the 3D view's Layers menu) |
+| Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), port or address, Connect · MOTORS: Arm, Disarm · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
 | Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Mission (Home) |
 | Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the MISSION tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. No map tiles yet: the frame carries no latitude/longitude and the app's CSP allows no external images. |
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
 | Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
-| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, arming checks, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **VTX**, **Parameters**; Sensors is planned. `docs/screenshots/vehicle.png` |
-| Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, source time, frame rate |
+| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, arming checks, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Parameters**. `docs/screenshots/vehicle.png` |
+| Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
 [`docs/roadmap.md`](docs/roadmap.md).
 
-Fare: sol sürükle = döndür, sağ/orta sürükle (veya Shift + sol) = kaydır,
-tekerlek = yakınlaştır. Kaydırma yapınca "Takip" kapanır.
+Mouse in the 3D view: left drag = turn, right/middle drag (or Shift + left)
+= move, wheel = zoom. Moving the view turns *Follow* off.
 
-## Çalıştırma
+## Building and running
 
 ### A) In a browser (UI only)
 
 The front end is plain HTML/CSS/JS and can be opened from `ui/` with any
-static server to look at the layout; without the app it has no data source
-(MAVLink needs the desktop app).
+static server (or as a file) to look at the layout; without the app it has
+no data source (MAVLink needs the desktop app). To drive it with fake data,
+see [docs/howto.md](docs/howto.md#test-the-ui-in-a-browser-with-a-stubbed-bridge).
 
-### B) Masaüstü uygulaması (Tauri, Windows `x86_64-pc-windows-gnu`)
+### B) Desktop application (Tauri, Windows `x86_64-pc-windows-gnu`)
 
 ```
-bash derle.sh build                 # hata ayıklama derlemesi
-src-tauri/target/debug/oxideck.exe  # çalıştır (WebView2Loader.dll yanında olmalı; derleme koyar)
-bash derle.sh test                  # birim testleri
+bash derle.sh build                 # debug build
+src-tauri/target/debug/oxideck.exe  # run (WebView2Loader.dll must be next to it; the build puts it there)
+bash derle.sh test                  # unit tests
 bash derle.sh clippy --all-targets -- -D warnings
-bash derle.sh build --release --features custom-protocol   # dağıtım derlemesi
+bash derle.sh build --release --features custom-protocol   # release build
+bash derle.sh run                   # build and run
 ```
 
-Tauri CLI ve Node.js **gerekmez**; `cargo` + `tauri-build` yeterlidir. Linux /
-macOS / MSVC hedeflerinde `derle.sh` yalnızca `cargo`'yu çağırır.
+The Tauri CLI and Node.js are **not needed**; `cargo` + `tauri-build` are
+enough. `derle.sh` passes its arguments to `cargo` in `src-tauri/`. On
+Linux / macOS / MSVC targets it only calls `cargo` (CI runs on Windows
+with MSVC, `.github/workflows/ci.yml`). The toolchain is pinned to Rust
+1.94.0 (`rust-toolchain.toml`).
 
-#### Neden `derle.sh`? (MSVC'siz Windows derlemesinin iki engeli)
+#### Why `derle.sh`? (two obstacles to a Windows build without MSVC)
 
-Bu makinede MSVC Build Tools yok; araç zinciri `windows-gnu`. Rustup'ın
-getirdiği MinGW parçaları yalnızca *bağlayıcıdır*; iki araç eksik:
+This machine has no MSVC Build Tools; the toolchain is `windows-gnu`. The
+MinGW pieces rustup brings are only the *linker*; two tools are missing:
 
-1. **`dlltool` → `as` yok.** Tauri'nin bağımlılıkları (windows-link →
-   windows-sys, parking_lot) `raw-dylib` kullanır; rustc bunun için GNU
-   `dlltool` çağırır, o da GNU assembler'ı (`as`) ister. Çözüm:
-   araç zincirindeki `llvm-ar.exe`'nin `llvm-dlltool` kişiliği.
-   Ancak llvm-dlltool aynı DLL için her crate'te aynı
-   `__IMPORT_DESCRIPTOR_<dll>` sembolünü üretir ve GNU `ld` yalnızca birini
-   bağlar; diğer crate'in içe aktarmaları tanımlayıcısız kalır ve program
-   `main`'den önce `STATUS_ACCESS_VIOLATION` ile çöker (Tauri'nin derleme
-   betiğinde görüldü). `tools/dlltool_shim.rs` DLL adının harf büyüklüğünü
-   kütüphane başına deterministik olarak değiştirir (`kernel32.dll` →
-   `KerNel32.dll`); Windows DLL adlarını büyük/küçük harf duyarsız çözer,
-   semboller ise ayrışır.
-2. **`windres` yok.** tauri-build her zaman bir `.rc` derler (simge +
-   Common-Controls v6 manifesti + sürüm bilgisi). `tools/windres_shim.rs`
-   tauri-build'in ürettiği alt kümeyi (ICON, RT_MANIFEST) doğrudan bir COFF
-   `.rsrc` nesnesine yazan asgari yer tutucudur. **VERSIONINFO atlanır**
-   (exe Özellikler > Ayrıntılar boş). Manifest test ikililerine de bağlanır
-   (`build.rs`), yoksa test süreci `STATUS_ENTRYPOINT_NOT_FOUND` ile ölür;
-   bu yüzden birim testleri `tests/birim.rs`'tedir.
+1. **`dlltool` → no `as`.** Tauri's dependencies (windows-link →
+   windows-sys, parking_lot) use `raw-dylib`; for that rustc calls GNU
+   `dlltool`, which needs the GNU assembler (`as`). The fix: the
+   `llvm-dlltool` personality of the toolchain's `llvm-ar.exe`.
+   But llvm-dlltool generates the same `__IMPORT_DESCRIPTOR_<dll>` symbol
+   for the same DLL in every crate and GNU `ld` links only one of them;
+   the other crate's imports are left without a descriptor and the program
+   crashes before `main` with `STATUS_ACCESS_VIOLATION` (seen in Tauri's
+   build script). `tools/dlltool_shim.rs` changes the letter case of the
+   DLL name deterministically per library (`kernel32.dll` →
+   `KerNel32.dll`); Windows resolves DLL names case-insensitively, while
+   the symbols become distinct. `derle.sh` passes it to rustc with
+   `-Cdlltool=`.
+2. **No `windres`.** tauri-build always compiles an `.rc` (icon +
+   Common-Controls v6 manifest + version info). `tools/windres_shim.rs` is a
+   minimal stand-in that writes the subset tauri-build generates (ICON,
+   RT_MANIFEST) directly into a COFF `.rsrc` object. **VERSIONINFO is
+   skipped** (exe Properties > Details is empty). The manifest is linked
+   into the test binaries too (`src-tauri/build.rs`), otherwise the test
+   process dies with `STATUS_ENTRYPOINT_NOT_FOUND`; Cargo can pass that
+   link argument only to `tests/` targets, which is why the unit tests
+   live in `src-tauri/tests/birim.rs` and the library has `test = false`.
 
-Her iki yardımcı da `src-tauri/target/llvm-tools/` altına derlenir;
-sistemde hiçbir şey kurulmaz/değiştirilmez. Gerçek MinGW binutils (`as`,
-`windres`) veya MSVC kurulursa sarmalayıcılara gerek kalmaz (`derle.sh`
-PATH'te `windres` bulursa onu kullanır).
+Both helpers are built under `src-tauri/target/llvm-tools/`; nothing is
+installed or changed on the system. With real MinGW binutils (`as`,
+`windres`) or MSVC installed the shims are not needed (`derle.sh` uses a
+`windres` it finds on PATH).
 
-## Architecture
+### Connecting
 
-Data flow: the pump thread (30 Hz, `lib.rs`) calls `Hub::tick(dt)` →
+- **SITL (Oxipilot simulator, UDP):** in the oxipilot repository run
+  `cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14550`;
+  in OxiDeck choose *MAVLink UDP*, keep the address `0.0.0.0:14550` and
+  press *Connect*. The SITL sends HEARTBEAT, ATTITUDE,
+  GLOBAL_POSITION_INT, STATUSTEXT and PARAM_VALUE.
+- **Board over USB:** choose *MAVLink USB / serial* and pick the COM port
+  from the list (refreshed while the serial source is selected; the last
+  port used is chosen again). Oxipilot firmware reports its boot status as
+  STATUSTEXT (VEHICLE → Summary; a failed boot check also raises a
+  CRITICAL alert). *Bootloader* (VEHICLE ribbon) reboots the board into
+  USB DFU for flashing (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 3).
+  Serial I/O uses `serial2` (BSD-2-Clause OR Apache-2.0).
+- **Connect button** shows the link: grey *Connect* (no source), amber
+  *Waiting* (port open, no vehicle data), green *Connected*. Pressing it
+  while a source is open disconnects. A board that restarts (saving
+  parameters, new firmware) drops off USB and comes back as a new device:
+  while there is no data the serial source closes and reopens the port by
+  name once a second (`reopen_serial`), so the link returns by itself
+  within a few seconds.
+
+## Architecture in brief
+
+The pump thread (30 Hz, `lib.rs`) calls `Hub::tick(dt)` →
 `TelemetrySource::step` and emits `telemetry` (the frame), `gcs-events`
 (new log lines) and `command-result` (the vehicle's answers to commands)
 → `bridge.js` → `app.js`, `vehicle.js`, `mission.js`. Commands go the other
 way as Tauri `invoke` calls (`arm`, `disarm`, `set_mode`, `motor_test`,
-`save_params`, `set_param`, `select_source`, ...).
+`save_params`, `set_param`, `select_source`, ...). Full picture:
+[docs/architecture.md](docs/architecture.md).
 
 Time is an argument (the same discipline as the Oxipilot core): sources
 never read the wall clock, they get `step(dt)`. The GCS is not the core;
@@ -119,10 +164,10 @@ default, SITL) or a serial / USB port (Oxipilot firmware on a board). It:
 - reassembles frames split across serial reads (`FrameBuffer`);
 - sends a 1 Hz GCS HEARTBEAT and reports "waiting" after 2 s without data;
 - gives every `COMMAND_LONG` (arm, disarm, mode, motor test, save,
-  bootloader reboot) a ticket and waits 1.5 s for its `COMMAND_ACK`. The
-  answer (accepted, denied, failed, unsupported, or no answer) goes to the
-  event log and to the UI, which reports a command as done only when the
-  vehicle accepted it;
+  calibration, bootloader reboot) a ticket and waits 1.5 s for its
+  `COMMAND_ACK`. The answer (accepted, denied, failed, unsupported, or no
+  answer) goes to the event log and to the UI, which reports a command as
+  done only when the vehicle accepted it;
 - logs repeated STATUSTEXT once: warnings and errors within 2 s, the
   informational lines the firmware rotates within 20 s.
 
@@ -142,6 +187,9 @@ end stay as they are.
 | `src-tauri/src/recorder.rs` | The GCS log of each connection: `.tlog` (every MAVLink message received or sent) and `.events.txt`, under `Documents/OxiDeck/logs`. Arming is refused without it. |
 | `src-tauri/src/mcp.rs` | Read-only AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, logs. It cannot command the vehicle. |
 | `src-tauri/src/webview_dir.rs` | Chooses a writable WebView2 data folder (probing candidates) so a locked default folder does not stop the window from opening. |
+| `src-tauri/build.rs` | Runs `tauri_build::build()` and links the Windows resource (manifest) into the test binaries. |
+| `src-tauri/tauri.conf.json` | Window (`main`, created by code: `create: false`), CSP, `frontendDist: ../ui`, `withGlobalTauri: true` (gives the UI `window.__TAURI__`). |
+| `src-tauri/patches/option-ext` | Our replacement for the MPL-2.0 `option-ext` crate ([Licence](#licence)). |
 | `src-tauri/tests/birim.rs` | Unit tests: telemetry types, MAVLink decoding, frames split across reads, COMMAND_ACK matching and timeouts, STATUSTEXT repeats, other GCS ignored, hub. |
 | `src-tauri/tests/log_and_mcp.rs` | The GCS log files, the arming interlock without a log, and the MCP server over a real socket. |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
@@ -155,68 +203,7 @@ end stay as they are.
 | `ui/js/charts.js` | Canvas strip charts (height, climb, roll/pitch) over the last 30 s. |
 | `ui/vendor/three/` | three.js r160 (MIT), unmodified: `three.min.js`, its `LICENSE`, and `KAYNAK.txt`, the source note (download URL, version, date, why the UMD build). |
 | `derle.sh` | `cargo` wrapper for `x86_64-pc-windows-gnu` without MSVC: builds the `dlltool` and `windres` shims from `tools/` under `src-tauri/target/llvm-tools` and runs `cargo` in `src-tauri/`. |
-
-## Lisans
-
-OxiDeck, Oxipilot çekirdeğiyle aynı modelle dağıtılır: **GPL-3.0-or-later**
-(`LICENSE`, her dosyada SPDX başlığı) **+ ticari lisans**. Ticari lisans
-açık lisansın yerine değil yanına satılır (Oxipilot `docs/lisanslama.md` §8);
-kapsamı ve metni hazırlanıyor, sorular için proje sahibi.
-
-Çift lisans ancak telif tek elde toplandığı sürece mümkündür. Bu yüzden:
-
-- **Katkılar CLA ister** ([CONTRIBUTING.md](CONTRIBUTING.md)); CLA metni
-  hazır olana kadar dış katkı kabul edilmez.
-- **Temiz oda:** başka yer istasyonlarının (QGroundControl, Mission Planner…)
-  veya otopilotların kodu alınmaz; yalnızca yayımlanmış spesifikasyonlardan
-  (MAVLink) yazılır.
-- **Üçüncü taraf bağımlılıklar** hem GPL hem kapalı (ticari) dağıtıma uygun
-  olmalıdır: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, Unlicense, CC0, 0BSD.
-  GPL/LGPL/AGPL bir bağımlılık ticari sürümü imkânsız kılar ve reddedilir.
-  MPL-2.0 yalnızca **derleme anında** ve değiştirilmeden kullanılan, adıyla
-  listelenmiş crate'ler için kabul edilir (aşağıda); sevk edilen ikiliye
-  copyleft üçüncü taraf kodu girmez. Kural CI'da `tools/lisans-kapisi.sh`
-  ile denetlenir.
-
-Bileşenler:
-
-- three.js r160 — MIT (`ui/vendor/three/LICENSE`, kaynak:
-  `https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js`).
-  r160'ın UMD derlemesi açılışta konsola bir "deprecated" uyarısı basar;
-  ES modülü sürümü `file://` ile açılamadığı için bilinçli seçildi.
-- `mavlink` 0.19 (+ mavlink-core, mavlink-bindgen) — MIT/Apache-2.0.
-- Tauri 2.x ve bağımlılık ağacı — MIT/Apache-2.0/BSD/ISC/Zlib, icu_* —
-  Unicode-3.0.
-- **`option-ext` yerine kendi crate'imiz:** Tauri → dirs → dirs-sys zinciri
-  çalışma anında MPL-2.0 `option-ext` 0.2 getiriyordu. Yerine
-  `src-tauri/patches/option-ext` (GPL-3.0-or-later, bizim telifimiz) konur
-  (`[patch.crates-io]`); özgün kaynağa bakılmadan, yalnızca dirs-sys'in
-  kullandığı API'den (`OptionExt::contains`) yazılmıştır.
-- **Yalnızca derleme anında MPL-2.0:** `selectors`, `cssparser`,
-  `cssparser-macros`, `dtoa-short` (tauri-build / tauri-codegen /
-  tauri-macros → tauri-utils → dom_query). Proc-macro ve build betiğinde
-  çalışırlar, exe'ye girmezler ve dağıtılmazlar; değiştirilmezler.
-- `WebView2Loader.dll` (Microsoft WebView2 SDK, webview2-com-sys'in getirdiği
-  yeniden dağıtılabilir ikili) exe'nin yanına kopyalanır. **Açık iş:** GPLv3
-  ikilinin bu kapalı bileşenle birlikte dağıtımı için §7 ek izni
-  (sistem kütüphanesi istisnası belirsiz). Metni fikri mülkiyet avukatı
-  yazar; ilk açık dağıtımdan önce eklenmelidir.
-
-### Ön yüz teknolojisi kararı
-
-Makinede Node.js/npm yok ve kurulmaması istendi; bu yüzden React/Vite gibi
-derleme adımı isteyen bir yığın yerine **derlemesiz düz HTML/CSS/JS**
-seçildi. Kazanımlar: Tauri olmadan dosyayı açıp değerlendirebilmek, sıfır JS
-araç zinciri, çevrimdışı çalışma (tek üçüncü taraf kütüphane three.js,
-`vendor/` altında). Bedeli: tip denetimi yok, bileşen sistemi yok; arayüz
-büyürse (görev planlayıcı, parametre editörü) TypeScript + paketleyiciye
-geçmek mantıklı olur.
-
-### Girdi-tam `.oxl` log görüntüleme — henüz YOK
-
-`.oxl` biçimini çözen `oxi-log` GPL-3.0'dır. OxiDeck de GPL-3.0-or-later ve
-aynı sahibin çift lisansında olduğu için lisans artık engel değildir; kalan
-iş, private `oxipilot` deposuna derleme ve CI erişimidir.
+| `tools/lisans-kapisi.sh` | Third-party licence gate (CI): every dependency must suit both GPL and closed distribution. |
 
 ## Parameters and modes (MAVLink)
 
@@ -224,24 +211,23 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   Oxipilot repository): 0 Disarmed, 1 Manual, 2 Stabilize, 3 AltHold,
   4 PositionHold, 5 Mission, 6 Return, 7 Land, 8 Safety override (entered
   by the vehicle, never commanded). Mode buttons send `MAV_CMD_DO_SET_MODE`
-  with the number; a mode the vehicle refuses (for example Land, while the
-  firmware does not take mode 7 from the ground) comes back as a
+  with the number; a mode the vehicle refuses comes back as a
   `COMMAND_ACK` that is not ACCEPTED and is shown in the event log.
 - **Parameters are read on connect** (`src-tauri/src/mavlink_link.rs`,
   `sync_params`): the first vehicle HEARTBEAT starts `PARAM_REQUEST_LIST`;
   indices still missing after 1.5 s are asked one by one
   (`PARAM_REQUEST_READ`). Arm, mode, parameter and save commands are
-  refused until the list is complete (disarm and the bootloader reboot
-  never wait). The list is dropped when the link times out and read again
-  when the vehicle is back, so a reboot never leaves stale values. Progress
-  is in the status bar.
+  refused until the list is complete (disarm, the bootloader reboot,
+  calibration and the motor test never wait). The list is dropped when the
+  link times out and read again when the vehicle is back, so a reboot never
+  leaves stale values. Progress is in the status bar.
 - **Editing parameters:** VEHICLE → *Parameters*: search, change one or
   more values (changed rows are marked), then *Save to the vehicle*: each
   change is written (`PARAM_SET`) and the table is stored
   (`MAV_CMD_PREFLIGHT_STORAGE`; Oxipilot restarts to store, the link comes
   back by itself). *Discard* or Escape drops edits. The vehicle answers
   with the value in effect, so a refused change shows the old value again.
-  *Save params* in the ribbon does the same.
+  *Save params* in the VEHICLE ribbon does the same.
 - **Serial ports** (ADR-0014 in the Oxipilot repository), two questions in
   two places. VEHICLE → *Ports*: what is plugged into each UART, a role
   (`SERn_FUNC`: board default, none, telemetry, RC receiver, GPS, VTX).
@@ -313,32 +299,22 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   `COMMAND_ACK` says whether the command was taken; whether the core then
   armed (or refused, and why) arrives as HEARTBEAT and STATUSTEXT
   ("arm refused: ...").
-- **Board over USB:** choose *MAVLink USB / serial* and pick the COM port
-  from the list (refreshed while disconnected). Oxipilot firmware reports its boot status as STATUSTEXT
-  (shown under *Vehicle message*; a failed boot check also raises a
-  CRITICAL alert). *Bootloader* reboots the board into USB DFU for
-  flashing (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 3). Serial I/O
-  uses `serial2` (BSD-2-Clause OR Apache-2.0).
 - **GCS log:** every connection writes `Documents/OxiDeck/logs/<UTC time>.tlog`
   (each MAVLink message received or sent, 8-byte big-endian microsecond
   timestamp + packet; opens in MAVExplorer/QGroundControl) and a matching
   `.events.txt` (connection, commands, refusals, vehicle messages), flushed
-  every second. If the vehicle is lost with its own log, the ground side
-  remains. **Arming is refused while the GCS log is not recording**
-  (disarm is never blocked); a red alert shows it.
-- **Connect button** shows the link: grey *Connect* (no source), amber
-  *Waiting* (port open, no vehicle data), green *Connected*. A board that
-  restarts (saving parameters, new firmware) drops off USB and comes back
-  as a new device: while there is no data the serial source closes and
-  reopens the port by name once a second (`reopen_serial`), so the link
-  returns by itself within a few seconds. Pressing it
-  while a source is open disconnects.
+  every second (`OXIDECK_LOG_DIR` overrides the folder). If the vehicle is
+  lost with its own log, the ground side remains. **Arming is refused
+  while the GCS log is not recording** (disarm is never blocked); a red
+  alert shows it.
 - **AI interface (MCP, read-only):** `http://127.0.0.1:7845/mcp`
   (Streamable HTTP, JSON responses; `OXIDECK_MCP_PORT` overrides). Tools:
   `get_vehicle_status`, `get_events`, `get_parameters`, `list_logs`,
   `summarize_log`. No tool commands the vehicle; only loopback origins are
   accepted. Example client config: `{"type": "http", "url":
   "http://127.0.0.1:7845/mcp"}`.
+- **WebView2 data folder:** `OXIDECK_WEBVIEW_DIR` forces one; otherwise
+  the first writable candidate is used (`webview_dir.rs`).
 - **End-to-end test** against Oxipilot's SITL (other repository):
 
 ```
@@ -348,23 +324,96 @@ cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14560 --duration 120
 bash derle.sh test --test sitl -- --ignored
 ```
 
-## Sınırlar
+## Licence
+
+OxiDeck is distributed under the same model as the Oxipilot core:
+**GPL-3.0-or-later** (`LICENSE`, an SPDX header in every file) **+ a
+commercial licence**. The commercial licence is sold next to the open
+licence, not instead of it (Oxipilot `docs/lisanslama.md` §8); its scope
+and text are being prepared; ask the project owner.
+
+A dual licence is only possible while the copyright is held in one hand.
+Therefore:
+
+- **Contributions need a CLA** ([CONTRIBUTING.md](CONTRIBUTING.md)); until
+  the CLA text is ready no outside contribution is accepted.
+- **Clean room:** no code is taken from other ground stations
+  (QGroundControl, Mission Planner...) or autopilots; only published
+  specifications (MAVLink) are implemented.
+- **Third-party dependencies** must suit both GPL and closed (commercial)
+  distribution: MIT, Apache-2.0, BSD, ISC, Zlib, Unicode, Unlicense, CC0,
+  0BSD. A GPL/LGPL/AGPL dependency makes the commercial release impossible
+  and is rejected. MPL-2.0 is accepted only for crates used **at build
+  time**, unmodified, and listed by name (below); no copyleft third-party
+  code goes into the shipped binary. CI checks the rule with
+  `tools/lisans-kapisi.sh`.
+
+Components:
+
+- three.js r160 — MIT (`ui/vendor/three/LICENSE`, source:
+  `https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js`).
+  The r160 UMD build prints a "deprecated" warning to the console at
+  start; it was chosen on purpose because the ES module build cannot be
+  opened over `file://`.
+- `mavlink` 0.19 (+ mavlink-core, mavlink-bindgen) — MIT/Apache-2.0.
+- Tauri 2.x and its dependency tree — MIT/Apache-2.0/BSD/ISC/Zlib, icu_* —
+  Unicode-3.0.
+- **Our own crate instead of `option-ext`:** the Tauri → dirs → dirs-sys
+  chain brought in the MPL-2.0 `option-ext` 0.2 at run time. It is
+  replaced by `src-tauri/patches/option-ext` (GPL-3.0-or-later, our
+  copyright) through `[patch.crates-io]`; it was written without looking at
+  the original source, only from the API dirs-sys uses
+  (`OptionExt::contains`).
+- **MPL-2.0 at build time only:** `selectors`, `cssparser`,
+  `cssparser-macros`, `dtoa-short` (tauri-build / tauri-codegen /
+  tauri-macros → tauri-utils → dom_query). They run in proc-macros and the
+  build script, do not go into the exe and are not distributed; they are
+  not modified.
+- `WebView2Loader.dll` (Microsoft WebView2 SDK, the redistributable binary
+  webview2-com-sys brings) is copied next to the exe. **Open item:** a GPLv3
+  §7 additional permission for distributing the GPLv3 binary together with
+  this closed component (the system library exception is unclear). An IP
+  lawyer writes the text; it must be added before the first public
+  release.
+
+### Front-end technology decision
+
+The machine has no Node.js/npm and installing it was not wanted, so
+instead of a stack that needs a build step (React/Vite) the front end is
+**plain HTML/CSS/JS without a build**. Gains: the file can be opened and
+judged without Tauri, zero JS toolchain, works offline (the only
+third-party library is three.js, under `vendor/`). Cost: no type checking,
+no component system; if the UI grows (mission planner, parameter editor)
+moving to TypeScript + a bundler makes sense.
+
+### Input-complete `.oxl` log viewing: NOT built
+
+`oxi-log`, which decodes the `.oxl` format, is GPL-3.0. Since OxiDeck is
+also GPL-3.0-or-later and under the same owner's dual licence, the licence
+is no longer an obstacle; what remains is build and CI access to the
+private `oxipilot` repository.
+
+## Known limits
 
 - MAVLink tested against Oxipilot's SITL (end-to-end test) and against
   Oxipilot firmware on a GEPRC F405 over USB (attitude, boot status).
-- Harita yok (yerel NED ızgarası); enlem/boylam gösterilmiyor.
-- MISSION tab is a local design: plans are not uploaded yet; parameters are editable.
-- Windows dışı platformlarda ve MSVC hedefinde derlenmedi.
-- VERSIONINFO kaynağı yok (windres yer tutucusu nedeniyle).
+- No map (local NED grid); latitude/longitude are not shown.
+- MISSION tab is a local design: plans are not uploaded yet; parameters are
+  editable.
+- Not built on platforms other than Windows, nor for the MSVC target
+  locally (CI builds with MSVC).
+- No VERSIONINFO resource (because of the windres stand-in).
 
-## Sonraki adımlar
+## Next steps
 
 1. **MAVLink:** move to the project's `oxi-mavlink` crate; wire the
    MISSION_* protocol for mission upload (PARAM_* and commands with
    COMMAND_ACK are done).
 2. **Pre-arm status:** show each arming check once the firmware sends a
    per-check status (today only the first refusal, as STATUSTEXT).
-3. **Harita:** çevrimdışı karo önbelleği ile 2B harita sekmesi (lisansı uygun
-   karo kaynağı seçilmeli), 3B sahnede enlem/boylam ↔ NED dönüşümü.
-4. MPL-2.0 bağımlılıkları için ADR kararı (yukarıdaki uyarı).
-5. Gerçek `windres`/`as` veya MSVC ile sarmalayıcıları kaldırma, VERSIONINFO.
+3. **Map:** a 2D map tab with an offline tile cache (a tile source with a
+   suitable licence must be chosen), latitude/longitude ↔ NED conversion in
+   the 3D scene.
+4. An ADR decision for the MPL-2.0 dependencies (see the licence notes
+   above).
+5. Remove the shims with a real `windres`/`as` or MSVC; VERSIONINFO.

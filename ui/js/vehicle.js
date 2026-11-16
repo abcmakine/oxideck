@@ -184,7 +184,7 @@ window.OxiVehicle = (function () {
       h += head("REMOTE ID (controller: F13 gate)");
       h += row("Arming needs", "Broadcasting");
       h += row("Transmitter state", NA("no transmitter on the board"));
-      h += head("İHATTYS");
+      h += head("UAS COMPLIANCE");
       h += row("Status", NA("planned: adapter in core-compliance, plan Phase 3"));
       h += '<div class="pnote">Placeholder. Editing a fence or showing Remote ID needs MAVLink FENCE_* / OPEN_DRONE_ID_* in the controller first.</div>';
       return h;
