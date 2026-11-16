@@ -23,6 +23,7 @@ window.OxiVehicle = (function () {
     ["vtxlv", /^vtx levels/],
     ["vtx", /^vtx/],
     ["refusal", /^(arm refused|refused): /],
+    ["gyrocal", /^gyro calibration/],
   ];
 
   function esc(t) {
@@ -41,6 +42,8 @@ window.OxiVehicle = (function () {
   function create() {
     const $ = (id) => document.getElementById(id);
     const lines = {};          // kind -> latest text
+    let gyroBusy = false;      // a gyro calibration is running
+    let gyroMsg = "";          // why it did not start / no result
     let params = {};           // name -> value
     let frame = null;
     let key = "";
@@ -468,6 +471,31 @@ window.OxiVehicle = (function () {
     ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, () => { if (spinning) stopSpin(); }));
     window.addEventListener("blur", () => { if (spinning) stopSpin(); });
     document.addEventListener("click", async (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains("gyrocal")) {
+        if (gyroBusy || !linked() || frame.armed) return;
+        gyroBusy = true;
+        gyroMsg = "";
+        delete lines.gyrocal;
+        render();
+        const err = await window.OxiBridge.calibrateGyro();
+        if (err) {
+          gyroBusy = false;
+          gyroMsg = "Not started: " + err;
+          render();
+          return;
+        }
+        // The vehicle reports within about two seconds; give up after five.
+        const t0 = Date.now();
+        const wait = setInterval(() => {
+          if (lines.gyrocal || Date.now() - t0 > 5000) {
+            clearInterval(wait);
+            gyroBusy = false;
+            gyroMsg = lines.gyrocal ? "" : "No result from the vehicle";
+            render();
+          }
+        }, 200);
+        return;
+      }
       if (e.target && e.target.classList && e.target.classList.contains("vsave")) {
         stopSpin();
         liveMsg = "saving...";
@@ -643,6 +671,32 @@ window.OxiVehicle = (function () {
     function numField(name, label, step) {
       return '<label class="rnum"><span>' + label + (unsaved.has(name) ? " *" : "") + '</span><input type="number" class="livenum" data-name="' + name +
         '" step="' + step + '" value="' + params[name] + '"></label>';
+    }
+    // Gyro calibration: the vehicle measures the gyro bias by itself at
+    // every start and tracks it in flight; the button repeats that
+    // measurement (disarmed, still, about two seconds). Nothing is stored.
+    function gyro() {
+      const live = linked();
+      const dps = (i) => (live && frame.rate_rps ? (frame.rate_rps[i] * 180 / Math.PI) : null);
+      const names = ["Roll", "Pitch", "Yaw"];
+      let h = '<div class="pnote">The vehicle measures the gyro offset by itself every time it starts and keeps tracking it, so this is not a setup step. ' +
+        "Use it when the rates below do not read zero with the vehicle at rest (it was moved while starting, or it warmed up). " +
+        "Put the vehicle down, do not touch it, press the button: it averages the gyro for two seconds and refuses the result if the vehicle moved. Nothing is stored; the next start measures again.</div>";
+      h += '<div class="rcbars">';
+      for (let i = 0; i < 3; i++) {
+        const d = dps(i);
+        // Bar: +-5 deg/s full scale around the centre.
+        const pct = d === null ? 50 : Math.max(0, Math.min(100, 50 + d * 10));
+        const lo = Math.min(50, pct), w = Math.abs(pct - 50);
+        h += '<div class="rcbar"><span class="rcn">' + names[i] + ' rate</span><span class="rct"><i style="margin-left:' + lo.toFixed(1) + "%;width:" +
+          Math.max(1, w).toFixed(1) + '%"></i></span><b>' + (d === null ? "-" : d.toFixed(2) + " deg/s") + "</b></div>";
+      }
+      h += "</div>";
+      const blocked = !live ? "no link to the vehicle" : frame.armed ? "disarm first" : "";
+      h += '<div class="porthead"><button class="btn primary gyrocal"' + (blocked || gyroBusy ? " disabled" : "") + ">" +
+        (gyroBusy ? "Calibrating, keep it still..." : "Calibrate gyro") + "</button>" +
+        "<span>" + esc(blocked || gyroMsg || (lines.gyrocal ? "Vehicle: " + lines.gyrocal : "")) + "</span></div>";
+      return h;
     }
     function rates() {
       if (!("ACRO_RATE" in params)) return row("Rates", NA("no ACRO_RATE from the vehicle (yet)"));
@@ -946,7 +1000,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, detect && detect.name, detectMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, gyroBusy, gyroMsg, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -962,6 +1016,7 @@ window.OxiVehicle = (function () {
       put("vh-rc", rcInput());
       put("vh-modes", modes());
       put("vh-rates", rates());
+      put("vh-gyro", gyro());
       put("vh-motors", motors());
       put("vh-vtx", vtx());
       put("vh-arm", armChecks());

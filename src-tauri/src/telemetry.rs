@@ -153,6 +153,9 @@ pub struct TelemetryFrame {
     pub rc_channels: [u16; 16],
     /// Channels the receiver delivers (0: no RC).
     pub rc_count: u8,
+    /// Body rates as the vehicle reports them (ATTITUDE roll/pitch/yaw
+    /// speed), rad/s: the gyro with the estimated bias taken off.
+    pub rate_rps: [f32; 3],
     /// What the first eight outputs get, us (SERVO_OUTPUT_RAW; 1000 = stop
     /// or idle, 2000 = full; 0 until the vehicle reports it).
     pub motor_out: [u16; 8],
@@ -196,6 +199,7 @@ impl TelemetryFrame {
             rc_ok: false,
             rc_channels: [u16::MAX; 16],
             rc_count: 0,
+            rate_rps: [0.0; 3],
             motor_out: [0; 8],
             rc_lq_pct: 255,
             gnss_sats: 0,
@@ -339,6 +343,11 @@ pub enum Command {
     /// (`MAV_CMD_PREFLIGHT_STORAGE`, param1 1); Oxipilot firmware restarts
     /// to write them, so choices that apply at boot take effect.
     SaveParams,
+    /// Measure the gyro bias again (`MAV_CMD_PREFLIGHT_CALIBRATION`,
+    /// param1 1). The vehicle must be disarmed and still; it reports the
+    /// result about two seconds later as a STATUSTEXT ("gyro calibration
+    /// done" / "... failed: vehicle moved"). Nothing is stored.
+    CalibrateGyro,
     /// Spin one output while disarmed (`MAV_CMD_DO_MOTOR_TEST`, Oxipilot
     /// ADR-0015); `percent` 0 stops it. The UI repeats it while the button
     /// is held, so a lost link stops the motor within `timeout_s`.

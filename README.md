@@ -149,7 +149,7 @@ end stay as they are.
 | `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
 | `ui/js/bridge.js` | The only link to the back end: Tauri events and `invoke` commands, waiting for the vehicle's answer to ticketed commands; in a plain browser it has no data source. |
 | `ui/js/app.js` | UI glue: history buffer, HUD and instruments, properties panel, event log, timeline, status bar, ribbon buttons (Arm asks for confirmation), connection picker, parameter polling. |
-| `ui/js/vehicle.js` | VEHICLE tab: board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
+| `ui/js/vehicle.js` | VEHICLE tab: board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
 | `ui/js/mission.js` | MISSION tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
 | `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes and view cube. |
 | `ui/js/charts.js` | Canvas strip charts (height, climb, roll/pitch) over the last 30 s. |
@@ -280,6 +280,13 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   every stick position (the dot is the stick now), from `ACRO_RATE`,
   `ACRO_YAW_RATE`, `ACRO_EXPO`, `ACRO_EXPO_Y` (PX4's curve
   `(1 - e) x + e x^3`). Manual is mode 1 in the mode slots.
+- **Gyro calibration**, VEHICLE → *Sensors*: the live body rates
+  (`ATTITUDE` roll/pitch/yaw speed) and a *Calibrate gyro* button
+  (`MAV_CMD_PREFLIGHT_CALIBRATION`, param1 1). Oxipilot measures the gyro
+  offset by itself at every start, so this is not a setup step: it repeats
+  the measurement (disarmed, still, two seconds) and shows the vehicle's
+  answer ("gyro calibration done" / "failed: vehicle moved"). Nothing is
+  stored.
 - **Live motor outputs**, VEHICLE → *Motors*: what each output gets
   (`SERVO_OUTPUT_RAW`), also while armed, so stick tests show which motor
   answers.

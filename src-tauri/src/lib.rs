@@ -90,6 +90,11 @@ fn save_params(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String>
 }
 
 #[tauri::command]
+fn calibrate_gyro(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::CalibrateGyro)
+}
+
+#[tauri::command]
 fn motor_test(
     state: tauri::State<'_, AppState>,
     output: u8,
@@ -270,6 +275,7 @@ pub fn run() {
             reboot_bootloader,
             request_params,
             save_params,
+            calibrate_gyro,
             motor_test,
             set_param,
             params,
