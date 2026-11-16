@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# GCS'yi x86_64-pc-windows-gnu üzerinde (MSVC olmadan) derleme sarmalayıcısı.
+# Wrapper that builds the GCS on x86_64-pc-windows-gnu (without MSVC).
 #
-#   bash derle.sh build            # hata ayıklama derlemesi
+#   bash derle.sh build            # debug build
 #   bash derle.sh build --release --features custom-protocol
 #   bash derle.sh test
 #   bash derle.sh clippy --all-targets -- -D warnings
 #   bash derle.sh run
 #
-# Ne yapar: raw-dylib kullanan crate'ler (Tauri'nin bağımlılıkları) için
-# GNU dlltool'un istediği `as` araç zincirinde yok. Bunun yerine llvm-ar'ın
-# dlltool kişiliği + DLL adı çakışmasını önleyen küçük bir sarmalayıcı
-# (tools/dlltool_shim.rs) target/ altına kurulur ve rustc'ye -Cdlltool ile
-# verilir. Sistemde hiçbir şey değiştirilmez. Ayrıntı: README.md "Derleme".
+# What it does: for crates that use raw-dylib (Tauri's dependencies), the
+# `as` that GNU dlltool needs is not in the toolchain. Instead, llvm-ar's
+# dlltool personality plus a small wrapper that avoids DLL name clashes
+# (tools/dlltool_shim.rs) is set up under target/ and given to rustc with
+# -Cdlltool. Nothing is changed on the system. Details: README.md "Building and running".
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -34,7 +34,7 @@ if [[ "$host" == *-windows-gnu ]]; then
     fi
     shim="$(cygpath -w "$TOOLS_DIR/oxi-dlltool.exe" 2>/dev/null || echo "$TOOLS_DIR/oxi-dlltool.exe")"
     export RUSTFLAGS="${RUSTFLAGS:-} -Cdlltool=$shim"
-    # windres yoksa asgari yer tutucuyu (tools/windres_shim.rs) PATH'e koy.
+    # If windres is missing, put the minimal placeholder (tools/windres_shim.rs) on PATH.
     if ! command -v windres >/dev/null 2>&1 || [[ "$(command -v windres)" == "$TOOLS_DIR/windres.exe" ]]; then
         if [[ ! -f "$TOOLS_DIR/windres.exe" || "$GCS_DIR/tools/windres_shim.rs" -nt "$TOOLS_DIR/windres.exe" ]]; then
             rustc --edition 2024 -O "$GCS_DIR/tools/windres_shim.rs" -o "$TOOLS_DIR/windres.exe"

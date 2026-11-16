@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Tauri derleme betiği: yapılandırmayı, izinleri ve Windows kaynaklarını
-//! (simge + uygulama manifesti) derleme anında üretir.
+//! Tauri build script: generates the configuration, permissions and Windows
+//! resources (icon + application manifest) at build time.
 
 fn main() {
     // tauri-build does not watch the icons: without this a new icon.ico
@@ -8,10 +8,10 @@ fn main() {
     println!("cargo:rerun-if-changed=icons");
     tauri_build::build();
 
-    // Test ikilileri de Common-Controls v6 manifestini taşımalı; yoksa
-    // Windows `TaskDialogIndirect`'i bulamaz ve test süreci açılışta
-    // STATUS_ENTRYPOINT_NOT_FOUND ile ölür. tauri-build kaynağı yalnızca
-    // `bins`'e bağlar; aynı nesneyi testlere de veriyoruz.
+    // Test binaries must also carry the Common-Controls v6 manifest; without
+    // it Windows cannot find `TaskDialogIndirect` and the test process dies
+    // at startup with STATUS_ENTRYPOINT_NOT_FOUND. tauri-build links the
+    // resource only to `bins`; we give the same object to the tests too.
     let target = std::env::var("TARGET").unwrap_or_default();
     if target.ends_with("windows-gnu")
         && let Ok(out) = std::env::var("OUT_DIR")

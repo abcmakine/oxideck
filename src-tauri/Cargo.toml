@@ -9,14 +9,14 @@ rust-version = "1.94"
 repository = "https://github.com/abcmakine/oxideck"
 publish = false
 
-# Kendi workspace kökü: masaüstü bağımlılıkları (Tauri, WebView2) ayrı
-# derlenir (geçmişte Oxipilot deposunun dışlanan alt dizinindeydi).
+# Own workspace root: the desktop dependencies (Tauri, WebView2) are built
+# separately (it used to be an excluded subdirectory of the Oxipilot repo).
 [workspace]
 
 [lib]
 name = "oxideck"
 path = "src/lib.rs"
-# Birim testleri tests/birim.rs içinde (manifest gerekçesi orada).
+# Unit tests are in tests/birim.rs (the manifest rationale is there).
 test = false
 doctest = false
 
@@ -31,8 +31,8 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# MAVLink 2 çözümleme/kodlama + UDP taşıma (MIT/Apache-2.0). Yalnızca
-# "common" lehçesi: derleme süresi ve ikili boyutu küçük kalsın.
+# MAVLink 2 decoding/encoding + UDP transport (MIT/Apache-2.0). Only the
+# "common" dialect: keeps build time and binary size small.
 mavlink = { version = "0.19", default-features = false, features = ["std", "dialect-common", "transport-udp"] }
 serial2 = "0.2.39"
 
@@ -41,7 +41,7 @@ serial2 = "0.2.39"
 option-ext = { path = "patches/option-ext" }
 
 [features]
-# `cargo build --release --features custom-protocol` = gömülü varlıklarla üretim derlemesi.
+# `cargo build --release --features custom-protocol` = production build with embedded assets.
 custom-protocol = ["tauri/custom-protocol"]
 
 [profile.dev.build-override]

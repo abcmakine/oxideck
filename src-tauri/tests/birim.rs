@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! GCS birim testleri.
+//! GCS unit tests.
 //!
-//! Testler kütüphane içinde değil burada durur: Tauri'ye bağlanan her test
-//! ikilisi Common-Controls v6 manifestini taşımalıdır ve Cargo bunu
-//! (`rustc-link-arg-tests`) yalnızca `tests/` hedeflerine verebilir.
+//! The tests live here, not inside the library: every test binary linked
+//! to Tauri must carry the Common-Controls v6 manifest, and Cargo can give
+//! it (`rustc-link-arg-tests`) only to `tests/` targets.
 
 mod telemetry {
     use oxideck::telemetry::*;
 
     #[test]
-    fn mod_adlari_gidis_donus_tutarli() {
+    fn mode_names_round_trip() {
         for m in [
             FlightMode::Stabilize,
             FlightMode::AltHold,
@@ -17,19 +17,19 @@ mod telemetry {
             FlightMode::Land,
         ] {
             let json = serde_json::to_string(&m).unwrap();
-            let ad = json.trim_matches('"');
-            assert_eq!(FlightMode::parse(ad), Some(m));
+            let name = json.trim_matches('"');
+            assert_eq!(FlightMode::parse(name), Some(m));
         }
     }
 
     #[test]
-    fn bilinmeyen_mod_adi_kabul_edilmez() {
+    fn unknown_mode_name_is_rejected() {
         assert_eq!(FlightMode::parse("Acro"), None);
         assert_eq!(FlightMode::parse(""), None);
     }
 
     #[test]
-    fn irtifa_ned_asagi_ekseninin_tersidir() {
+    fn altitude_is_the_inverse_of_the_ned_down_axis() {
         let mut f = TelemetryFrame::grounded("test");
         f.pos_ned_m[2] = -5.0;
         f.vel_ned_mps[2] = 1.5;
@@ -38,7 +38,7 @@ mod telemetry {
     }
 
     #[test]
-    fn kare_on_yuzun_bekledigi_alan_adlariyla_serilesir() {
+    fn frame_serializes_with_the_field_names_the_front_end_expects() {
         let f = TelemetryFrame::grounded("none");
         let v: serde_json::Value = serde_json::to_value(f).unwrap();
         for alan in [
@@ -257,7 +257,7 @@ mod mavlink_link {
     }
 
     #[test]
-    fn datagramdaki_birden_fazla_ileti_kareye_islenir() {
+    fn several_messages_in_one_datagram_are_applied_to_the_frame() {
         let mut bytes = vehicle_frame(&armed_heartbeat(3));
         bytes.extend(vehicle_frame(&MavMessage::ATTITUDE(ATTITUDE_DATA {
             roll: 0.1,
@@ -291,7 +291,7 @@ mod mavlink_link {
     }
 
     #[test]
-    fn bozuk_bayt_paniklemez_ve_sonraki_ileti_okunur() {
+    fn corrupt_bytes_do_not_panic_and_the_next_message_is_read() {
         let mut bytes = vec![0xFD, 0x00, 0x13, 0x37, 0xFF, 0x42];
         bytes.extend(vehicle_frame(&armed_heartbeat(2)));
         let mut s = MavlinkState::new();
@@ -302,7 +302,7 @@ mod mavlink_link {
     }
 
     #[test]
-    fn baska_gcs_heartbeati_arac_sanilmaz() {
+    fn another_gcs_heartbeat_is_not_taken_for_the_vehicle() {
         let mut s = MavlinkState::new();
         let bytes = vehicle_frame(&gcs_heartbeat());
         s.apply_datagram(0, &bytes);
@@ -311,7 +311,7 @@ mod mavlink_link {
     }
 
     #[test]
-    fn veri_kesilince_baglanti_bekleniyor_olur() {
+    fn link_becomes_waiting_when_data_stops() {
         let mut s = MavlinkState::new();
         s.apply_datagram(1_000, &vehicle_frame(&armed_heartbeat(2)));
         assert_eq!(s.link_state(1_000 + LINK_TIMEOUT_US), LinkState::Connected);
@@ -319,7 +319,7 @@ mod mavlink_link {
     }
 
     #[test]
-    fn arm_komutu_dogru_command_long_uretir() {
+    fn arm_command_builds_the_right_command_long() {
         let bytes = encode(7, &arm_command((1, 1), true));
         let mut r = MavlinkReader::new(&bytes[..]);
         let (h, m) = r.read_any_message::<MavMessage>().unwrap();
@@ -335,14 +335,14 @@ mod mavlink_link {
     }
 
     #[test]
-    fn udp_geri_dongude_veri_alinir_ve_arm_komutu_araca_gider() {
+    fn udp_loopback_receives_data_and_the_arm_command_reaches_the_vehicle() {
         let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
         let gcs_addr = src.local_addr().unwrap();
         let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
         vehicle
             .set_read_timeout(Some(std::time::Duration::from_secs(2)))
             .unwrap();
-        // Komut verisi gelmeden reddedilir.
+        // Refused before any data has arrived.
         assert!(src.command(Command::Arm).is_err());
 
         vehicle
@@ -360,7 +360,7 @@ mod mavlink_link {
         assert_eq!(f.mode, FlightMode::PositionHold);
 
         src.command(Command::Disarm).unwrap();
-        // Araç tarafı: GCS heartbeat'i ve COMMAND_LONG gelir (sıra önemsiz).
+        // Vehicle side: the GCS heartbeat and COMMAND_LONG arrive (order does not matter).
         let mut got_cmd = false;
         let mut buf = [0u8; 512];
         for _ in 0..3 {
@@ -374,7 +374,7 @@ mod mavlink_link {
                 break;
             }
         }
-        assert!(got_cmd, "disarm komutu araca ulaşmadı");
+        assert!(got_cmd, "the disarm command did not reach the vehicle");
     }
 
     #[test]
@@ -564,7 +564,7 @@ mod hub {
     }
 
     #[test]
-    fn olay_gecmisi_sinirlidir() {
+    fn event_backlog_is_bounded() {
         let mut h = Hub::new();
         for i in 0..(BACKLOG_MAX + 50) {
             h.note_rejected(format!("{i}"));
@@ -575,17 +575,17 @@ mod hub {
     }
 
     #[test]
-    fn gecersiz_adres_eski_kaynagi_korur() {
+    fn invalid_address_keeps_the_old_source() {
         let mut h = Hub::new();
         assert!(
-            h.select(SourceKind::MavlinkUdp, Some("bu-bir-adres-degil"))
+            h.select(SourceKind::MavlinkUdp, Some("not-an-address"))
                 .is_err()
         );
         assert_eq!(h.tick(0.033).0.source, "none");
     }
 
     #[test]
-    fn mavlink_kaynagina_gecilir_ve_veri_bekler() {
+    fn switching_to_mavlink_waits_for_data() {
         let mut h = Hub::new();
         h.select(SourceKind::MavlinkUdp, Some("127.0.0.1:0"))
             .unwrap();
@@ -595,10 +595,10 @@ mod hub {
     }
 
     #[test]
-    fn kaynak_adlari_cozulur() {
+    fn source_names_are_parsed() {
         assert_eq!(SourceKind::parse("demo"), None);
         assert_eq!(SourceKind::parse("mavlink"), Some(SourceKind::MavlinkUdp));
-        assert_eq!(SourceKind::parse("seri"), None);
+        assert_eq!(SourceKind::parse("usb"), None);
         assert_eq!(SourceKind::parse("none"), Some(SourceKind::Idle));
     }
 

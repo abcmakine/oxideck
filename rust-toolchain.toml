@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Oxipilot ile aynı derleyici (oxi-mavlink git bağımlılığı aynı sürümle derlensin).
+# Same compiler as Oxipilot (so the oxi-mavlink git dependency builds with the same version).
 [toolchain]
 channel = "1.94.0"
 components = ["rustfmt", "clippy"]

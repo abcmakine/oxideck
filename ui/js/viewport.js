@@ -11,13 +11,13 @@
 // The grid follows the view and changes its cell (1, 10, 100 m) with the
 // zoom; the model keeps a minimum size on screen.
 //
-// Koordinatlar: telemetri NED (kuzey, doğu, aşağı). three.js Y-yukarı:
-//   three.x = doğu, three.y = yukarı (-aşağı), three.z = -kuzey.
+// Coordinates: telemetry is NED (north, east, down). three.js is Y-up:
+//   three.x = east, three.y = up (-down), three.z = -north.
 "use strict";
 
 window.OxiViewport = (function () {
   const T = window.THREE;
-  const MODEL_SCALE = 4; // 450 mm'lik çerçeve 5 m'de görünür olsun diye görsel büyütme
+  const MODEL_SCALE = 4; // visual enlargement so a 450 mm frame is visible at 5 m
   const TRAIL_MAX = 4000;
   const RADIUS_MAX = 3000;
   const CHASE_PHI = 1.13; // camera 25 degrees above the horizon
@@ -55,16 +55,16 @@ window.OxiViewport = (function () {
       return mesh;
     };
     const arm = 0.225; // merkezden motora (m)
-    // Gövde plakaları
+    // Body plates
     g.add(addEdges(new T.Mesh(new T.BoxGeometry(0.14, 0.035, 0.18), body)));
     const top = addEdges(new T.Mesh(new T.BoxGeometry(0.1, 0.03, 0.12), dark));
     top.position.y = 0.032; g.add(top);
-    // Kollar (X): gövde ileri yönü three -Z
+    // Arms (X): the body's forward direction is three -Z
     for (const a of [Math.PI / 4, -Math.PI / 4]) {
       const m = addEdges(new T.Mesh(new T.BoxGeometry(0.02, 0.015, arm * 2), dark));
       m.rotation.y = a; g.add(m);
     }
-    // Motorlar + pervane diskleri; ön ikisi vurgu renginde
+    // Motors + propeller discs; the front two in the accent color
     const disc = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, side: T.DoubleSide, depthWrite: false });
     const rotors = [];
     for (const [sx, sz] of [[1, -1], [-1, -1], [1, 1], [-1, 1]]) {
@@ -78,10 +78,10 @@ window.OxiViewport = (function () {
       d.rotation.x = -Math.PI / 2; d.position.set(p.x, 0.044, p.z); g.add(d);
       rotors.push(d);
     }
-    // Yön oku (burun)
+    // Direction arrow (nose)
     const cone = new T.Mesh(new T.ConeGeometry(0.025, 0.07, 12), acc);
     cone.rotation.x = -Math.PI / 2; cone.position.set(0, 0.04, -0.11); g.add(cone);
-    // İniş takımı
+    // Landing gear
     for (const sx of [-1, 1]) {
       const leg = new T.Mesh(new T.BoxGeometry(0.01, 0.06, 0.16), dark);
       leg.position.set(sx * 0.06, -0.045, 0); g.add(leg);
@@ -91,7 +91,7 @@ window.OxiViewport = (function () {
     return g;
   }
 
-  // --- Görünüm küpü --------------------------------------------------------
+  // --- View cube --------------------------------------------------------
   function faceTexture(label, hover) {
     const c = document.createElement("canvas");
     c.width = c.height = 128;
@@ -117,7 +117,7 @@ window.OxiViewport = (function () {
     const sun = new T.DirectionalLight(0xffffff, 1.1);
     sun.position.set(6, 12, 4); scene.add(sun);
 
-    // Zemin: ince ızgara + her 5 m'de belirgin çizgi
+    // Ground: fine grid + a stronger line every 5 m
     const gridGroup = new T.Group();
     const fine = new T.GridHelper(60, 60, 0x2f3238, 0x2f3238);
     const major = new T.GridHelper(60, 12, 0x464a52, 0x464a52);
@@ -125,7 +125,7 @@ window.OxiViewport = (function () {
     gridGroup.add(fine, major);
     scene.add(gridGroup);
 
-    // Dünya eksenleri (orijinde, ev noktası): K = kuzey (-Z), D = doğu (+X), Y = yukarı
+    // World axes (at the origin, the home point): N = north (-Z), E = east (+X), U = up
     const axes = new T.Group();
     const axisLine = (to, color) => {
       const geo = new T.BufferGeometry().setFromPoints([new T.Vector3(), to]);
@@ -141,7 +141,7 @@ window.OxiViewport = (function () {
     axes.renderOrder = 2;
     scene.add(axes);
 
-    // Ev noktası halkası
+    // Home point ring
     const home = new T.Mesh(new T.RingGeometry(0.5, 0.56, 48), new T.MeshBasicMaterial({ color: 0x8d9199, side: T.DoubleSide }));
     home.rotation.x = -Math.PI / 2; home.position.y = 0.004; scene.add(home);
     const hLabel = textSprite("H", "#8d9199", 0.5); hLabel.position.set(0.8, 0.05, 0.8); scene.add(hLabel);
@@ -170,7 +170,7 @@ window.OxiViewport = (function () {
     const quad = buildQuad(accent);
     scene.add(quad);
 
-    // İz
+    // Trail
     const trailPos = new Float32Array(TRAIL_MAX * 3);
     const trailGeo = new T.BufferGeometry();
     trailGeo.setAttribute("position", new T.BufferAttribute(trailPos, 3));
@@ -181,7 +181,7 @@ window.OxiViewport = (function () {
     scene.add(trail);
     let trailN = 0;
 
-    // İrtifa çizgisi + zemin izdüşümü
+    // Height line + ground projection
     const dropGeo = new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3()]);
     const drop = new T.Line(dropGeo, new T.LineDashedMaterial({ color: 0x8d9199, dashSize: 0.15, gapSize: 0.1 }));
     drop.frustumCulled = false;
@@ -189,7 +189,7 @@ window.OxiViewport = (function () {
     const shadow = new T.Mesh(new T.RingGeometry(0.25, 0.32, 32), new T.MeshBasicMaterial({ color: 0x8d9199, side: T.DoubleSide, transparent: true, opacity: 0.6 }));
     shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
 
-    // --- yörünge kontrolü ---
+    // --- orbit control ---
     const orbit = { target: new T.Vector3(0, 2, 0), theta: Math.PI * 0.25, phi: Math.PI * 0.36, radius: 14 };
     let anim = null;
     function applyCamera() {
@@ -201,7 +201,7 @@ window.OxiViewport = (function () {
       camera.lookAt(orbit.target);
     }
     function animateTo(theta, phi, radius, target) {
-      // en kısa yönden dön
+      // turn the shortest way
       let d = theta - orbit.theta;
       while (d > Math.PI) d -= 2 * Math.PI;
       while (d < -Math.PI) d += 2 * Math.PI;
@@ -257,14 +257,14 @@ window.OxiViewport = (function () {
       api.onFollowChange && api.onFollowChange(true);
     });
 
-    // --- görünüm küpü ---
+    // --- view cube ---
     const cubeRenderer = new T.WebGLRenderer({ canvas: cubeCanvas, antialias: true, alpha: true });
     cubeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     cubeRenderer.setSize(120, 120, false);
     const cubeScene = new T.Scene();
     const cubeCam = new T.PerspectiveCamera(30, 1, 0.1, 50);
-    // BoxGeometry yüz sırası: +X, -X, +Y, -Y, +Z, -Z.
-    // Dünya: +X doğu = SAĞ, +Y = ÜST, -Z kuzey = ÖN (araç burnu kuzeye bakarken önü görürsün)
+    // BoxGeometry face order: +X, -X, +Y, -Y, +Z, -Z.
+    // World: +X east = RIGHT, +Y = TOP, -Z north = FRONT (with the nose pointing north you see the front)
     const faces = [
       { label: "RIGHT", theta: Math.PI / 2, phi: Math.PI / 2 },
       { label: "LEFT", theta: -Math.PI / 2, phi: Math.PI / 2 },
@@ -277,7 +277,7 @@ window.OxiViewport = (function () {
     const cube = new T.Mesh(new T.BoxGeometry(1.6, 1.6, 1.6), faceMats);
     cube.add(new T.LineSegments(new T.EdgesGeometry(cube.geometry), new T.LineBasicMaterial({ color: 0x5a5e66 })));
     cubeScene.add(cube);
-    // küpün altında pusula halkası
+    // compass ring under the cube
     const compass = new T.Mesh(new T.RingGeometry(1.25, 1.4, 48), new T.MeshBasicMaterial({ color: 0x5a5e66, side: T.DoubleSide }));
     compass.rotation.x = -Math.PI / 2; compass.position.y = -0.85; cubeScene.add(compass);
     const nLbl = textSprite("N", "#e07070", 0.5); nLbl.position.set(0, -0.85, -1.6); cubeScene.add(nLbl);
@@ -353,7 +353,7 @@ window.OxiViewport = (function () {
       zoom(f) { orbit.radius = Math.min(RADIUS_MAX, Math.max(1.5, orbit.radius * f)); },
       home() { animateTo(Math.PI * 0.25, Math.PI * 0.36, 14, lastPos || new T.Vector3(0, 2, 0)); },
       fit() {
-        // izi ve aracı kapsayan küre
+        // sphere enclosing the trail and the vehicle
         const box = new T.Box3().setFromObject(quad);
         if (trailN > 1) { trailGeo.computeBoundingBox(); box.union(trailGeo.boundingBox); }
         box.expandByPoint(new T.Vector3(0, 0, 0));
@@ -373,17 +373,17 @@ window.OxiViewport = (function () {
         drop.visible = opts.dropline; shadow.visible = opts.dropline;
       },
       clearTrail() { trailN = 0; trailGeo.setDrawRange(0, 0); },
-      // Kareyi sahneye uygular. live=false ise iz büyütülmez (geçmişi gezinme).
+      // Applies the frame to the scene. With live=false the trail is not extended (browsing the past).
       update(f, live) {
         const p = nedToThree(f.pos_ned_m);
         lastYaw = f.yaw_rad;
         quad.position.copy(p);
         quad.position.y += 0.06 * MODEL_SCALE;
-        // three Euler 'YXZ' = sapma, yunuslama, yatış (bkz. dosya başı eşlemesi)
+        // three Euler 'YXZ' = yaw, pitch, roll (see the mapping at the top of the file)
         quad.rotation.set(f.pitch_rad, -f.yaw_rad, -f.roll_rad, "YXZ");
         spin += f.armed ? 0.6 : 0;
         for (const d of quad.userData.rotors) d.material.opacity = f.armed ? 0.16 + 0.04 * Math.sin(spin) : 0.06;
-        // irtifa çizgisi
+        // height line
         const a = dropGeo.attributes.position;
         a.setXYZ(0, p.x, p.y, p.z); a.setXYZ(1, p.x, 0, p.z); a.needsUpdate = true;
         drop.computeLineDistances();
@@ -445,7 +445,7 @@ window.OxiViewport = (function () {
         ui.arrow.hidden = !off;
       }
       renderer.render(scene, camera);
-      // küp kamerası ana kameranın yönünü izler
+      // the cube camera follows the main camera's direction
       const dir = new T.Vector3().subVectors(camera.position, orbit.target).normalize();
       cubeCam.position.copy(dir.multiplyScalar(6));
       cubeCam.up.copy(camera.up);

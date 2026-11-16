@@ -1,41 +1,42 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# Katkı rehberi
+# Contributing
 
-## Önce: CLA
+## First: the CLA
 
-OxiDeck, Oxipilot çekirdeği gibi **GPL-3.0-or-later + ticari** çift lisansla
-dağıtılır. Bu ancak mali hakların tek elde toplanmasıyla mümkündür; bu yüzden
-katkı gönderebilmek için Katkıcı Lisans Sözleşmesi (CLA) imzalanması
-gereklidir.
+OxiDeck, like the Oxipilot core, is distributed under a dual
+**GPL-3.0-or-later + commercial** license. That is possible only if the
+economic rights are held in one hand, so contributing requires signing a
+Contributor License Agreement (CLA).
 
-**Durum: CLA metni henüz hazır değil; o hazır olana kadar dış katkı kabul
-edilmez.** Metin Oxipilot'unkiyle aynı çerçevede (FSEK: mali hakların tek tek
-sayılarak yazılı devri ya da geri alınamaz, alt lisans verilebilir, dünya
-çapında, süresiz kullanım hakkı + yeniden lisanslama yetkisi) bir fikri
-mülkiyet avukatı tarafından yazılacaktır; şablon kopyalanmayacaktır. CLA botu
-ilk dış PR'dan itibaren zorunludur.
+**Status: the CLA text is not ready yet; until it is, outside contributions
+are not accepted.** The text will be written by an intellectual property
+lawyer within the same framework as Oxipilot's (FSEK, the Turkish copyright
+law: written assignment of the economic rights, listed one by one, or an
+irrevocable, sublicensable, worldwide, perpetual right of use plus the
+authority to relicense); no template will be copied. The CLA bot is
+mandatory from the first outside PR.
 
-## Temiz oda
+## Clean room
 
-- Başka yer istasyonlarının (QGroundControl, Mission Planner, …) ve
-  otopilotların kodu, varlıkları veya arayüz tasarımı kopyalanmaz. MAVLink
-  yayımlanmış spesifikasyondan (mavlink.io) uygulanır.
-- Yeni üçüncü taraf bağımlılık hem GPL hem kapalı dağıtıma uygun olmalıdır;
-  izinli liste ve istisnalar README "Lisans" bölümünde ve
-  `tools/lisans-kapisi.sh` içindedir. GPL/LGPL/AGPL bağımlılık ticari
-  sürümü imkânsız kılar ve kabul edilmez.
-- Vendor edilen dosyalar (`ui/vendor/`) kendi lisans dosyası ve kaynak
-  adresiyle gelir.
+- Code, assets or interface design of other ground stations
+  (QGroundControl, Mission Planner, ...) and autopilots is not copied.
+  MAVLink is implemented from the published specification (mavlink.io).
+- A new third-party dependency must suit both GPL and closed distribution;
+  the allow list and exceptions are in the README "Licence" section and in
+  `tools/lisans-kapisi.sh`. A GPL/LGPL/AGPL dependency makes the commercial
+  edition impossible and is not accepted.
+- Vendored files (`ui/vendor/`) come with their own license file and source
+  address.
 
-## Her dosyada SPDX
+## SPDX in every file
 
-Her kaynak dosyanın ilk satırı:
+The first line of every source file:
 
 ```
 // SPDX-License-Identifier: GPL-3.0-or-later
 ```
 
-## PR kapıları
+## PR gates
 
 `bash tools/lisans-kapisi.sh`, `cargo fmt --all --check`,
 `bash derle.sh clippy --all-targets -- -D warnings`, `bash derle.sh test`.

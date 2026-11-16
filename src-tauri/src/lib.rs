@@ -15,8 +15,8 @@
 //! not answer) a command. Commands that send a `COMMAND_LONG` return a
 //! ticket that the matching `command-result` carries.
 //!
-//! Lisans: GPL-3.0-or-later + ticari (README "Lisans"). Çekirdek crate'lerine
-//! (core-*, oxi-log...) şimdilik bağımlı değildir: sözleşme MAVLink 2'dir.
+//! License: GPL-3.0-or-later + commercial (README "License"). It does not
+//! depend on the core crates (core-*, oxi-log...) for now: the contract is MAVLink 2.
 
 pub mod hub;
 pub mod mavlink_link;
@@ -31,16 +31,16 @@ use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 use telemetry::{Command, Event, FlightMode};
 
-/// Telemetri gönderim periyodu (~30 Hz).
+/// Telemetry send period (~30 Hz).
 pub const TICK: Duration = Duration::from_micros(33_333);
 
-/// Tauri'nin yönettiği paylaşılan durum.
+/// Shared state managed by Tauri.
 #[derive(Clone, Default)]
 pub struct AppState(Arc<Mutex<Hub>>);
 
 impl AppState {
     fn hub(&self) -> MutexGuard<'_, Hub> {
-        // Zehirlenmiş kilit: veri yalnızca gösterim içindir, devam et.
+        // Poisoned lock: the data is for display only, carry on.
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -67,10 +67,10 @@ fn select_source(
     kind: String,
     addr: Option<String>,
 ) -> Result<(), String> {
-    let k = SourceKind::parse(&kind).ok_or_else(|| format!("Bilinmeyen kaynak: {kind}"))?;
+    let k = SourceKind::parse(&kind).ok_or_else(|| format!("unknown source: {kind}"))?;
     let mut hub = state.hub();
     hub.select(k, addr.as_deref()).inspect_err(|e| {
-        hub.note_rejected(format!("Kaynak değiştirilemedi: {e}"));
+        hub.note_rejected(format!("Could not switch source: {e}"));
     })
 }
 
@@ -139,7 +139,7 @@ fn event_backlog(state: tauri::State<'_, AppState>) -> Vec<Event> {
     state.hub().backlog()
 }
 
-/// Kaynağı sabit hızda ilerletip ön yüze olay yayan iş parçacığı.
+/// Thread that advances the source at a fixed rate and emits events to the front end.
 fn spawn_pump(app: tauri::AppHandle, state: AppState) {
     std::thread::Builder::new()
         .name("telemetri".into())
@@ -156,7 +156,7 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
                     (f, e, hub.drain_results())
                 };
                 if app.emit("telemetry", frame).is_err() {
-                    break; // uygulama kapanıyor
+                    break; // the app is closing
                 }
                 if !events.is_empty() {
                     let _ = app.emit("gcs-events", events);
@@ -170,11 +170,11 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
                 }
                 next += TICK;
                 if next < Instant::now() {
-                    next = Instant::now() + TICK; // geride kaldıysak yakalamaya çalışma
+                    next = Instant::now() + TICK; // if we fell behind, do not try to catch up
                 }
             }
         })
-        .expect("telemetri iş parçacığı başlatılamadı");
+        .expect("could not start the telemetry thread");
 }
 
 impl mcp::Context for AppState {
@@ -288,5 +288,5 @@ pub fn run() {
             event_backlog
         ])
         .run(tauri::generate_context!())
-        .expect("Tauri uygulaması başlatılamadı");
+        .expect("could not start the Tauri application");
 }

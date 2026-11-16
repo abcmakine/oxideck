@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! OxiDeck masaüstü uygulamasının giriş noktası.
+//! Entry point of the OxiDeck desktop application.
 
-// Sürüm derlemesinde konsol penceresi açılmasın.
+// No console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {

@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Kaynak yöneticisi: etkin telemetri kaynağını tutar, kaynak değiştirir,
-//! olay geçmişini saklar. Tauri'den bağımsızdır (birim testi için).
+//! Source manager: holds the active telemetry source, switches sources and
+//! keeps the event backlog. Independent of Tauri (for unit tests).
 
 use crate::mavlink_link::{DEFAULT_LISTEN, MavlinkUdpSource};
 use crate::telemetry::{
     Command, CommandResult, Event, EventKind, LinkState, TelemetryFrame, TelemetrySource,
 };
 
-/// Saklanan en fazla olay (ön yüz yeniden yüklenince geri verilir).
+/// Most events kept (handed back when the front end reloads).
 pub const BACKLOG_MAX: usize = 500;
 
-/// Seçilebilir kaynak türü.
+/// Selectable source kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
-    /// MAVLink 2 / UDP dinleyici.
+    /// MAVLink 2 / UDP listener.
     MavlinkUdp,
     /// MAVLink 2 over a serial / USB COM port.
     MavlinkSerial,
@@ -22,7 +22,7 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    /// Ön yüzün gönderdiği addan tür.
+    /// Kind from the name the front end sends.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
             "mavlink" => Some(SourceKind::MavlinkUdp),
@@ -53,7 +53,7 @@ impl TelemetrySource for IdleSource {
     }
 }
 
-/// Etkin kaynak + olay geçmişi.
+/// Active source + event backlog.
 pub struct Hub {
     source: Box<dyn TelemetrySource>,
     backlog: Vec<Event>,
@@ -84,7 +84,7 @@ impl Hub {
         }
     }
 
-    /// Kaynağı ilerletir; kare ve yeni olaylar döner.
+    /// Advances the source; returns the frame and new events.
     pub fn tick(&mut self, dt_s: f32) -> (TelemetryFrame, Vec<Event>) {
         let frame = self.source.step(dt_s);
         self.last = frame;
@@ -93,7 +93,7 @@ impl Hub {
         (frame, events)
     }
 
-    /// Komutu etkin kaynağa iletir.
+    /// Passes the command to the active source.
     pub fn command(&mut self, cmd: Command) -> Result<(), String> {
         self.source.command(cmd)
     }
@@ -115,7 +115,7 @@ impl Hub {
         self.source.params()
     }
 
-    /// Kaynağı değiştirir. Başarısız olursa eski kaynak kalır.
+    /// Switches the source. If it fails, the old source stays.
     pub fn select(&mut self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
         let new: Box<dyn TelemetrySource> = match kind {
             SourceKind::Idle => Box::new(IdleSource),
@@ -139,12 +139,12 @@ impl Hub {
         Ok(())
     }
 
-    /// Olay geçmişinin kopyası.
+    /// Copy of the event backlog.
     pub fn backlog(&self) -> Vec<Event> {
         self.backlog.clone()
     }
 
-    /// Hata olayını geçmişe yazar (ön yüze de bir sonraki tikte gider).
+    /// Writes an error event to the backlog (it reaches the front end on the next tick).
     /// Latest frame (AI interface).
     pub fn last_frame(&self) -> TelemetryFrame {
         self.last

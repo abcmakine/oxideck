@@ -45,13 +45,13 @@ use std::collections::BTreeMap;
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
-/// Varsayılan dinleme adresi (MAVLink GCS geleneği).
+/// Default listen address (MAVLink GCS convention).
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:14550";
-/// Bu süre veri gelmezse bağlantı "bekleniyor" sayılır.
+/// If no data arrives for this long, the link counts as "waiting".
 pub const LINK_TIMEOUT_US: u64 = 2_000_000;
-/// GCS'nin MAVLink sistem kimliği (yer istasyonları için alışılmış değer).
+/// The GCS's MAVLink system id (the usual value for ground stations).
 pub const GCS_SYSTEM_ID: u8 = 255;
-const GCS_COMPONENT_ID: u8 = 190; // MAV_COMP_ID_MISSIONPLANNER aralığı: genel GCS
+const GCS_COMPONENT_ID: u8 = 190; // MAV_COMP_ID_MISSIONPLANNER range: generic GCS
 const HEARTBEAT_PERIOD_US: u64 = 1_000_000;
 /// No new parameter for this long: ask again (list, or the missing ones).
 const PARAM_RETRY_US: u64 = 1_500_000;
@@ -494,8 +494,8 @@ impl MavlinkState {
         }
     }
 
-    /// Bir UDP datagramındaki tüm MAVLink çerçevelerini uygular; çözülen
-    /// ileti sayısını döndürür. Bozuk veri sessizce atlanır.
+    /// Applies all MAVLink frames in one UDP datagram; returns the number of
+    /// messages decoded. Corrupt data is skipped silently.
     pub fn apply_datagram(&mut self, now_us: u64, bytes: &[u8]) -> usize {
         self.apply_datagram_with(now_us, bytes, |_, _| {})
     }
@@ -510,9 +510,10 @@ impl MavlinkState {
     ) -> usize {
         let mut reader = MavlinkReader::new(bytes);
         let mut n = 0;
-        // Okuyucu CRC'si tutmayan baytları atlayarak bir sonraki geçerli
-        // çerçeveyi arar; veri bitince G/Ç hatası (EOF) döner. Çözülemeyen
-        // (bu lehçede olmayan) ileti atlanır. Sonsuz döngüye karşı üst sınır.
+        // The reader skips bytes whose CRC does not match and looks for the next
+        // valid frame; when the data ends it returns an I/O error (EOF). A
+        // message that cannot be decoded (not in this dialect) is skipped.
+        // Upper bound against an endless loop.
         for _ in 0..bytes.len() {
             match reader.read_any_message::<MavMessage>() {
                 Ok((h, m)) => {
@@ -813,7 +814,7 @@ pub fn motor_test(target: (u8, u8), output: u8, percent: f32, timeout_s: f32) ->
     })
 }
 
-/// Arm/disarm için COMMAND_LONG iletisi.
+/// COMMAND_LONG message for arm/disarm.
 pub fn arm_command(target: (u8, u8), arm: bool) -> MavMessage {
     MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
         param1: if arm { 1.0 } else { 0.0 },
@@ -824,7 +825,7 @@ pub fn arm_command(target: (u8, u8), arm: bool) -> MavMessage {
     })
 }
 
-/// GCS HEARTBEAT'i.
+/// The GCS HEARTBEAT.
 pub fn gcs_heartbeat() -> MavMessage {
     MavMessage::HEARTBEAT(HEARTBEAT_DATA {
         custom_mode: 0,
@@ -836,7 +837,7 @@ pub fn gcs_heartbeat() -> MavMessage {
     })
 }
 
-/// İletiyi MAVLink 2 çerçevesine kodlar.
+/// Encodes the message into a MAVLink 2 frame.
 pub fn encode(seq: u8, msg: &MavMessage) -> Vec<u8> {
     let mut out = Vec::with_capacity(64);
     let header = MavHeader {
@@ -844,7 +845,7 @@ pub fn encode(seq: u8, msg: &MavMessage) -> Vec<u8> {
         component_id: GCS_COMPONENT_ID,
         sequence: seq,
     };
-    // Vec'e yazma başarısız olamaz.
+    // Writing to a Vec cannot fail.
     let _ = mavlink::write_v2_msg(&mut out, header, msg);
     out
 }
@@ -911,7 +912,7 @@ impl MavlinkSource {
     pub fn bind(addr: &str) -> std::io::Result<Self> {
         let socket = UdpSocket::bind(addr)?;
         socket.set_nonblocking(true)?;
-        let text = format!("MAVLink UDP dinleniyor: {}", socket.local_addr()?);
+        let text = format!("MAVLink UDP listening: {}", socket.local_addr()?);
         Ok(Self::with(
             Transport::Udp { socket, peer: None },
             "mavlink-udp",
@@ -1030,11 +1031,12 @@ impl MavlinkSource {
         self.seq = self.seq.wrapping_add(1);
         match &self.transport {
             Transport::Udp { socket, peer } => {
-                let peer = peer.ok_or("Henüz araçtan veri gelmedi; hedef adres bilinmiyor")?;
+                let peer =
+                    peer.ok_or("No data from the vehicle yet; the target address is unknown")?;
                 socket
                     .send_to(&bytes, peer)
                     .map(|_| ())
-                    .map_err(|e| format!("UDP gönderilemedi: {e}"))
+                    .map_err(|e| format!("UDP send failed: {e}"))
             }
             Transport::Serial { port, name, .. } => match port.as_ref() {
                 Some(p) => p

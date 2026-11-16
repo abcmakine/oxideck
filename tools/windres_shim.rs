@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! `windres` yokken Tauri'nin kaynak dosyasını (resource.rc) derleyen
-//! **asgari** yer tutucu. Yalnızca GCS derlemesi içindir.
+//! **Minimal** placeholder that compiles Tauri's resource file (resource.rc)
+//! when `windres` is missing. For the GCS build only.
 //!
-//! Neden var: tauri-build Windows'ta her zaman bir `.rc` derler (simge +
-//! uygulama manifesti + sürüm bilgisi); `windows-gnu` hedefinde bunun için
-//! `windres` (MinGW binutils) gerekir ve rustup bunu dağıtmaz.
+//! Why it exists: on Windows tauri-build always compiles an `.rc` (icon +
+//! application manifest + version info); on the `windows-gnu` target that
+//! needs `windres` (MinGW binutils), and rustup does not ship it.
 //!
-//! Desteklenen alt küme (tauri-build'in ürettiği biçim):
-//! - `<id> ICON "yol.ico"`  → RT_ICON + RT_GROUP_ICON
-//! - `<id> 24 { "..." "..." }` → RT_MANIFEST (dizgiler birleştirilir, `""` → `"`)
-//! - `VERSIONINFO` bloğu **atlanır** (exe'nin Özellikler > Ayrıntılar sekmesi boş kalır).
+//! Supported subset (the form tauri-build produces):
+//! - `<id> ICON "path.ico"`  → RT_ICON + RT_GROUP_ICON
+//! - `<id> 24 { "..." "..." }` → RT_MANIFEST (strings are concatenated, `""` → `"`)
+//! - The `VERSIONINFO` block is **skipped** (the exe's Properties > Details tab stays empty).
 //!
-//! Çıktı: tek `.rsrc` bölümlü bir COFF nesnesi (x86-64), `windres
-//! --output-format=coff`'un ürettiğiyle aynı tür; GNU ld bunu bağlar.
-//! Gerçek bir `windres` veya `llvm-rc` kurulursa bu sarmalayıcıya gerek kalmaz.
+//! Output: a COFF object (x86-64) with a single `.rsrc` section, the same kind
+//! `windres --output-format=coff` produces; GNU ld links it.
+//! If a real `windres` or `llvm-rc` is installed, this wrapper is not needed.
 
 use std::env;
 use std::fs;
@@ -48,7 +48,7 @@ fn rd32(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
 
-/// Satırdaki ilk tırnaklı dizgiyi (rc kaçışlarıyla) çözer.
+/// Decodes the first quoted string on the line (with rc escapes).
 fn quoted(line: &str) -> Option<String> {
     let start = line.find('"')? + 1;
     let s = &line[start..];
@@ -85,7 +85,7 @@ fn parse_rc(text: &str, res: &mut Vec<Res>) {
         let l = lines[i].trim();
         let toks: Vec<&str> = l.split_whitespace().collect();
         if toks.len() >= 2 && toks[1] == "VERSIONINFO" {
-            // bloğu atla: süslü parantez dengesi
+            // skip the block: curly-brace balance
             let mut depth = 0i32;
             let mut seen = false;
             while i < lines.len() {
@@ -105,11 +105,11 @@ fn parse_rc(text: &str, res: &mut Vec<Res>) {
             continue;
         }
         if toks.len() >= 3 && toks[1] == "ICON" {
-            let group_id: u32 = toks[0].parse().unwrap_or_else(|_| fail("ICON kimliği sayı değil"));
-            let path = quoted(l).unwrap_or_else(|| fail("ICON yolu yok"));
+            let group_id: u32 = toks[0].parse().unwrap_or_else(|_| fail("ICON id is not a number"));
+            let path = quoted(l).unwrap_or_else(|| fail("no ICON path"));
             let ico = fs::read(&path).unwrap_or_else(|e| fail(&format!("{path}: {e}")));
             if ico.len() < 6 || rd16(&ico, 2) != 1 {
-                fail("geçersiz .ico");
+                fail("invalid .ico");
             }
             let n = rd16(&ico, 4) as usize;
             let mut group = Vec::new();
@@ -121,7 +121,7 @@ fn parse_rc(text: &str, res: &mut Vec<Res>) {
                 let size = rd32(&ico, e + 8) as usize;
                 let off = rd32(&ico, e + 12) as usize;
                 if off + size > ico.len() {
-                    fail(".ico girdisi dosya dışında");
+                    fail(".ico entry is outside the file");
                 }
                 let id = next_icon_id;
                 next_icon_id += 1;
@@ -167,13 +167,13 @@ fn parse_rc(text: &str, res: &mut Vec<Res>) {
     }
 }
 
-/// `.rsrc` bölümünü ve ADDR32NB yer değiştirme konumlarını üretir.
+/// Produces the `.rsrc` section and the ADDR32NB relocation positions.
 fn build_rsrc(mut res: Vec<Res>) -> (Vec<u8>, Vec<u32>) {
     res.sort_by_key(|r| (r.ty, r.id));
     let mut types: Vec<u32> = res.iter().map(|r| r.ty).collect();
     types.dedup();
 
-    // Yerleşim: kök | tür dizinleri | ad dizinleri (dil) | veri girdileri | veri
+    // Layout: root | type directories | name directories (language) | data entries | data
     let dir_size = |n: usize| 16 + 8 * n;
     let root_size = dir_size(types.len());
     let mut type_dir_off = Vec::new();
@@ -232,7 +232,7 @@ fn build_rsrc(mut res: Vec<Res>) -> (Vec<u8>, Vec<u32>) {
     for (k, r) in res.iter().enumerate() {
         put_dir(&mut s, lang_dir_off[k], &[(LANG_EN_US, data_entry_off[k] as u32)]);
         let mut e = Vec::new();
-        le32(&mut e, blob_off[k] as u32); // ADDR32NB: bölüm başına göre; bağlayıcı RVA'ya çevirir
+        le32(&mut e, blob_off[k] as u32); // ADDR32NB: relative to the section start; the linker converts it to an RVA
         le32(&mut e, r.data.len() as u32);
         le32(&mut e, 0);
         le32(&mut e, 0);
@@ -254,13 +254,13 @@ fn coff_object(rsrc: &[u8], relocs: &[u32]) -> Vec<u8> {
 
     let mut o = Vec::new();
     le16(&mut o, IMAGE_FILE_MACHINE_AMD64);
-    le16(&mut o, 1); // bölüm sayısı
-    le32(&mut o, 0); // zaman damgası (deterministik)
+    le16(&mut o, 1); // section count
+    le32(&mut o, 0); // timestamp (deterministic)
     le32(&mut o, sym_off as u32);
-    le32(&mut o, 1); // sembol sayısı
+    le32(&mut o, 1); // symbol count
     le16(&mut o, 0);
     le16(&mut o, 0);
-    // bölüm başlığı
+    // section header
     o.extend_from_slice(b".rsrc\0\0\0");
     le32(&mut o, 0);
     le32(&mut o, 0);
@@ -274,24 +274,24 @@ fn coff_object(rsrc: &[u8], relocs: &[u32]) -> Vec<u8> {
     o.extend_from_slice(rsrc);
     for r in relocs {
         le32(&mut o, *r);
-        le32(&mut o, 0); // sembol 0: .rsrc bölüm sembolü
+        le32(&mut o, 0); // symbol 0: the .rsrc section symbol
         le16(&mut o, IMAGE_REL_AMD64_ADDR32NB);
     }
-    // sembol tablosu: .rsrc, STATIC
+    // symbol table: .rsrc, STATIC
     o.extend_from_slice(b".rsrc\0\0\0");
     le32(&mut o, 0);
     le16(&mut o, 1);
     le16(&mut o, 0);
     o.push(3);
     o.push(0);
-    le32(&mut o, 4); // boş dizgi tablosu
+    le32(&mut o, 4); // empty string table
     o
 }
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args.iter().any(|a| a == "-V" || a == "--version") {
-        println!("oxi-windres (asgari yer tutucu; GNU windres değil)");
+        println!("oxi-windres (minimal placeholder; not GNU windres)");
         return;
     }
     let get = |flag: &str| {
@@ -299,8 +299,8 @@ fn main() {
             .position(|a| a == flag)
             .and_then(|i| args.get(i + 1).cloned())
     };
-    let input = get("--input").or_else(|| get("-i")).unwrap_or_else(|| fail("--input yok"));
-    let output = get("--output").or_else(|| get("-o")).unwrap_or_else(|| fail("--output yok"));
+    let input = get("--input").or_else(|| get("-i")).unwrap_or_else(|| fail("no --input"));
+    let output = get("--output").or_else(|| get("-o")).unwrap_or_else(|| fail("no --output"));
     let text = fs::read_to_string(&input).unwrap_or_else(|e| fail(&format!("{input}: {e}")));
     let mut res = Vec::new();
     parse_rc(&text, &mut res);

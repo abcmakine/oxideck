@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# MPL-2.0 `option-ext` 0.2'nin yerine geçen kendi crate'imiz (README "Lisans").
-# Sürüm, `[patch.crates-io]` eşleşsin diye yayımlanmış 0.2.0 ile aynıdır.
+# Our own crate in place of the MPL-2.0 `option-ext` 0.2 (README "Licence").
+# The version is that of the published 0.2.0 so `[patch.crates-io]` matches.
 [package]
 name = "option-ext"
 version = "0.2.0"
-description = "OxiDeck: dirs-sys'in kullandığı OptionExt::contains; MPL-2.0 option-ext yerine sıfırdan yazıldı."
+description = "OxiDeck: OptionExt::contains as dirs-sys uses it; written from scratch in place of the MPL-2.0 option-ext."
 license = "GPL-3.0-or-later"
 edition = "2024"
 publish = false
