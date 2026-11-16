@@ -79,7 +79,8 @@
     if (f.source !== "none" && !f.logging) a.push('<div class="alert bad">GCS log not recording: arming is blocked</div>');
     if (isLive(f) && f.vehicle_critical) a.push('<div class="alert bad">Vehicle CRITICAL' + (f.status_text ? ": " + esc(f.status_text) : "") +
       ' <small>(details: VEHICLE tab)</small></div>');
-    if (rep(f, "battery") && f.battery_pct < 30) a.push('<div class="alert">Battery low: ' + f.battery_pct.toFixed(0) + " %</div>");
+    // An unknown percentage (MAVLink -1) is no reason for an alert.
+    if (rep(f, "battery_pct") && f.battery_pct < 30) a.push('<div class="alert">Battery low: ' + f.battery_pct.toFixed(0) + " %</div>");
     return a.length ? a.join("") : '<div class="pnote">No alerts.</div>';
   }
 
@@ -97,11 +98,11 @@
         ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null],
         ["Height", pos ? num(alt, 2, "m") : null]]);
       html += group("VELOCITY", [["Ground speed", pos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
-      if (rep(f, "battery")) {
+      if (rep(f, "battery") && rep(f, "battery_pct")) {
         const battColor = f.battery_pct < 30 ? "var(--bad)" : f.battery_pct < 50 ? "var(--warn)" : "var(--ok)";
         html += group("BATTERY", [["Voltage", num(f.battery_v, 2, "V")], ["Remaining", f.battery_pct.toFixed(0) + " %"], { bar: f.battery_pct, color: battColor }]);
       } else {
-        html += group("BATTERY", [["Voltage", null]]);
+        html += group("BATTERY", [["Voltage", rep(f, "battery") ? num(f.battery_v, 2, "V") : null], ["Remaining", null]]);
       }
       html += group("ALERTS", []) + alerts(f);
     } else if (s === "imu") {
@@ -221,7 +222,14 @@
     arm.textContent = !lon ? "ARM ?" : lf.armed ? "ARMED" : "DISARMED";
     arm.className = !lon ? "stale" : lf.armed ? "armed" : "disarmed";
     arm.title = lon ? "" : "No vehicle data: the last known state is not shown";
-    $("sb-batt").textContent = rep(lf, "battery") ? lf.battery_pct.toFixed(0) + " % · " + lf.battery_v.toFixed(1) + " V" : "-";
+    $("sb-batt").textContent = !rep(lf, "battery") ? "-"
+      : (rep(lf, "battery_pct") ? lf.battery_pct.toFixed(0) + " % · " : "") + lf.battery_v.toFixed(1) + " V";
+    // Land: the vehicle refuses it while disarmed; it needs a live link.
+    const land = document.querySelector('#mode-buttons .rbtn[data-mode="Land"]');
+    const landWhy = !lon ? "no live link to the vehicle" : !lf.armed ? "the vehicle is disarmed" : "";
+    land.disabled = !!landWhy;
+    land.dataset.tip = landWhy ? "Land is not available: " + landWhy : "Land in place (mode 7); the vehicle answers";
+    showAnswers();
     $("sb-runtime").textContent = "t = " + fmtTime(lf.time_us);
     // Parameter download on connect: commands wait until it is complete.
     const pt = lf.params_total, pr = lf.params_received;
@@ -266,22 +274,49 @@
 
   // ---------- ribbon ----------
   // The bridge resolves when the vehicle answers; the back end logs every
-  // refusal and "no answer" in the event log, so the operator sees them.
-  async function send(cmd) {
+  // refusal and "no answer" in the event log, and the button that sent the
+  // command shows the answer for a few seconds (class and tooltip).
+  const ANSWER_SHOW_MS = 5000;
+  const answers = new Map(); // button -> { text, ok, until }
+  function showAnswers() {
+    const now = performance.now();
+    for (const b of document.querySelectorAll("#ribbon .rbtn[data-tip]")) {
+      const a = answers.get(b);
+      const fresh = a && a.until > now;
+      if (a && !fresh) answers.delete(b);
+      b.classList.toggle("answer-ok", !!fresh && a.ok);
+      b.classList.toggle("answer-bad", !!fresh && !a.ok);
+      b.title = fresh ? a.text : b.dataset.tip;
+    }
+  }
+  async function send(cmd, btn, label) {
     const err = await window.OxiBridge.command(cmd);
     if (err && window.OxiBridge.kind === "tauri") console.warn(err);
+    if (btn) {
+      answers.set(btn, { text: label + ": " + (err || "accepted by the vehicle"), ok: !err, until: performance.now() + ANSWER_SHOW_MS });
+      showAnswers();
+    }
+    return err;
   }
   $("btn-arm").addEventListener("click", () => {
-    if (confirm("Arm the vehicle? The motors start spinning. Make sure nobody is near the propellers.")) send({ kind: "arm" });
+    if (confirm("Arm the vehicle? The motors start spinning. Make sure nobody is near the propellers.")) send({ kind: "arm" }, $("btn-arm"), "Arm");
   });
-  $("btn-disarm").addEventListener("click", () => send({ kind: "disarm" }));
+  // A disarm the vehicle denies (Oxipilot: it is in the air) is offered
+  // again as a forced one, behind its own confirmation.
+  $("btn-disarm").addEventListener("click", async () => {
+    const err = await send({ kind: "disarm" }, $("btn-disarm"), "Disarm");
+    if (err !== window.OxiBridge.denied) return;
+    if (!confirm("The vehicle refused to disarm: it reports that it is in the air.\n\n" +
+      "FORCE DISARM? The motors stop at once. If the vehicle is flying, it falls.")) return;
+    send({ kind: "force_disarm" }, $("btn-disarm"), "Force disarm");
+  });
   $("btn-dfu").addEventListener("click", () => {
     if (confirm("Reboot the flight controller into the USB DFU bootloader? It stops flying software until reflashed or power-cycled.")) {
       send({ kind: "reboot_bootloader" });
     }
   });
   for (const b of document.querySelectorAll("#mode-buttons .rbtn")) {
-    b.addEventListener("click", () => send({ kind: "mode", mode: b.dataset.mode }));
+    b.addEventListener("click", () => send({ kind: "mode", mode: b.dataset.mode }, b, MODE_LABEL[b.dataset.mode] || b.dataset.mode));
   }
   $("btn-connect").addEventListener("click", async () => {
     // Connected or waiting: the button closes the link (releases the port).
@@ -294,7 +329,8 @@
     }
     if (kind === "serial" && addr) { try { localStorage.setItem("oxideck.port", addr); } catch (e) { /* optional */ } }
     const err = await window.OxiBridge.selectSource(kind, addr);
-    if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
+    // In the app the back end logs the failure itself ("Could not switch source").
+    if (err && window.OxiBridge.kind !== "tauri") addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
   });
   // Serial port picker: the list follows plugging and unplugging; the last
   // port used is chosen again when present, else a newly appeared one.
@@ -417,7 +453,7 @@
   const hash = location.hash.slice(1).split("/");
   if (["flight", "mission", "vehicle", "settings"].includes(hash[0])) selectTab(hash[0]);
   if (hash[1] === "example") mission.example();
-  window.OxiBridge.init(onFrame, addEvents).catch((e) => {
+  window.OxiBridge.init(onFrame, addEvents, (list) => vehicle.status(list)).catch((e) => {
     addEvents([{ time_us: 0, kind: "Rejected", text: "Bridge failed to start: " + e }]);
   });
 })();

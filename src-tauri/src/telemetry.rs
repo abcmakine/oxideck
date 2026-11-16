@@ -70,21 +70,11 @@ impl FlightMode {
     }
 }
 
-/// Flight phase (display only).
+/// Flight phase (display only). No source reports one today (MAVLink has
+/// no phase message); the frame keeps the field so the JSON stays stable
+/// for the UI and the MCP interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FlightPhase {
-    /// Yerde, disarm.
-    Idle,
-    /// Armed, motors spinning, not yet taken off.
-    Spool,
-    /// Takeoff / climb.
-    Climb,
-    /// Hedef irtifada tutma.
-    Hold,
-    /// Descent.
-    Descend,
-    /// Touched down, waiting for the automatic disarm.
-    Landed,
     /// The source does not report a phase (e.g. MAVLink).
     Unknown,
 }
@@ -109,7 +99,11 @@ pub struct Reported {
     pub mode: bool,
     /// SYS_STATUS carried a battery voltage.
     pub battery: bool,
-    /// LOCAL_POSITION_NED or GLOBAL_POSITION_INT arrived.
+    /// SYS_STATUS carried a remaining percentage (MAVLink sends -1 when
+    /// the vehicle does not know it; then only the voltage is reported).
+    pub battery_pct: bool,
+    /// LOCAL_POSITION_NED arrived, or GLOBAL_POSITION_INT with a fix
+    /// (latitude/longitude not 0/0), so north, east and down are known.
     pub position: bool,
     /// GPS_RAW_INT arrived.
     pub gnss: bool,
@@ -126,7 +120,7 @@ pub struct TelemetryFrame {
     pub source: &'static str,
     /// Link state.
     pub link: LinkState,
-    /// Arm durumu.
+    /// Armed state.
     pub armed: bool,
     /// Flight mode.
     pub mode: FlightMode,
@@ -138,13 +132,15 @@ pub struct TelemetryFrame {
     pub pitch_rad: f32,
     /// Yaw (clockwise from north).
     pub yaw_rad: f32,
-    /// Position relative to home, NED.
+    /// Position relative to home, NED. From LOCAL_POSITION_NED, or from
+    /// GLOBAL_POSITION_INT relative to the session's first fix.
     pub pos_ned_m: [f32; 3],
     /// Velocity, NED.
     pub vel_ned_mps: [f32; 3],
-    /// Pil gerilimi.
+    /// Battery voltage.
     pub battery_v: f32,
-    /// Remaining battery percent (0..100).
+    /// Remaining battery percent (0..100; meaningful only with
+    /// `reported.battery_pct`).
     pub battery_pct: f32,
     /// RC receiver delivering channels (from RC_CHANNELS). Until a vehicle
     /// reports RC_CHANNELS this follows the link, as before.
@@ -172,7 +168,8 @@ pub struct TelemetryFrame {
     pub params_received: u16,
     /// Parameters the vehicle has (0: not known yet).
     pub params_total: u16,
-    /// Last STATUSTEXT from the vehicle (empty if none).
+    /// Last STATUSTEXT from the vehicle (empty if none). Every STATUSTEXT,
+    /// in order, is handed out by [`TelemetrySource::drain_status`].
     #[serde(serialize_with = "text50")]
     pub status_text: [u8; 50],
     /// Which of the fields above the vehicle has reported.
@@ -230,17 +227,11 @@ pub enum EventKind {
     Arming,
     /// Mode change.
     ModeChange,
-    /// Phase change (takeoff, landing...).
-    Phase,
-    /// RC loss or recovery.
-    Rc,
-    /// Failsafe tetiklendi.
+    /// The vehicle reports a failure or a severe STATUSTEXT.
     Failsafe,
-    /// Battery warning.
-    Battery,
     /// Link / source.
     Link,
-    /// Reddedilen komut.
+    /// Refused command.
     Rejected,
 }
 
@@ -252,6 +243,19 @@ pub struct Event {
     /// Kind.
     pub kind: EventKind,
     /// Description.
+    pub text: String,
+}
+
+/// One STATUSTEXT as the vehicle sent it. The frame carries only the
+/// latest; these are all of them, in order, so a burst (a calibration
+/// side followed by the result) is not lost between two frames.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct StatusText {
+    /// Source time (µs) it arrived.
+    pub time_us: u64,
+    /// MAVLink severity (0 emergency .. 7 debug).
+    pub severity: u8,
+    /// The text.
     pub text: String,
 }
 
@@ -330,8 +334,13 @@ fn text50<S: serde::Serializer>(t: &[u8; 50], s: S) -> Result<S::Ok, S::Error> {
 pub enum Command {
     /// Arm the motors.
     Arm,
-    /// Disarm the motors.
+    /// Disarm the motors (`COMPONENT_ARM_DISARM` param1 0). Oxipilot
+    /// refuses it in the air (DENIED).
     Disarm,
+    /// Emergency stop: disarm even in the air (`COMPONENT_ARM_DISARM`
+    /// param1 0, param2 21196). The motors stop at once; a flying vehicle
+    /// falls. The vehicle always accepts it.
+    ForceDisarm,
     /// Change mode.
     SetMode(FlightMode),
     /// Reboot the flight controller into its USB DFU bootloader (for
@@ -401,4 +410,11 @@ pub trait TelemetrySource: Send {
     fn drain_results(&mut self) -> Vec<CommandResult> {
         Vec::new()
     }
+    /// Every STATUSTEXT received since the last call, oldest first.
+    fn drain_status(&mut self) -> Vec<StatusText> {
+        Vec::new()
+    }
+    /// Writes events that did not come from this source (GCS-side notes)
+    /// to its log, as [`drain_events`](Self::drain_events) does for its own.
+    fn record_events(&mut self, _events: &[Event]) {}
 }

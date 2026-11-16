@@ -229,24 +229,26 @@ own `PARAM_VALUE`. The parameter must exist in the firmware
    was not seen for 2 s, warnings and errors, or 20 s, info:
    `STATUS_REPEAT_ALERT_US`, `STATUS_REPEAT_INFO_US`).
    Severity 0..3 is logged as `Failsafe`, the rest as `Link`.
-5. **Limits:** the frame carries only the latest STATUSTEXT; if the
-   vehicle sends two in one 33 ms tick the card sees only the second.
+5. **Order:** every STATUSTEXT reaches `vehicle.status(list)` in order
+   (the `status-text` event), so a burst (a calibration side followed by
+   the result) files each line; the frame's `status_text` is only the
+   latest.
 6. **Docs:** the kinds table in [ui.md](ui.md#statustext-kinds) and the
    string table in [contract.md](contract.md#statustext).
-7. **Try it** with the stub: set `status_text` in the stub's frame.
+7. **Try it** with the stub: `__TAURI__.status(["my prefix 42"])` from the
+   console (while connected).
 
 ## Add a test
 
 Tests live in `src-tauri/tests/`. The library has `test = false` in
-`src-tauri/Cargo.toml`, so `#[cfg(test)]` modules inside `src/` are not
-built or run (there are two such modules, in `recorder.rs` and
-`webview_dir.rs`; they are dead). Every test binary must link the
+`src-tauri/Cargo.toml`, so a `#[cfg(test)]` module inside `src/` would
+never be built or run: do not add one (there are none). Every test binary must link the
 Common-Controls v6 manifest (`build.rs` passes it with
 `rustc-link-arg-tests`), which Cargo does only for `tests/` targets.
 
 | File | Put here | Needs |
 |---|---|---|
-| `tests/birim.rs` | Unit tests of `telemetry`, `mavlink_link` (decode, encode, `FrameBuffer`, ACKs, parameter gating) and `hub`, in the matching `mod` | Nothing external; UDP tests bind `127.0.0.1:0` |
+| `tests/birim.rs` | Unit tests of `telemetry`, `mavlink_link` (decode, encode, `FrameBuffer`, ACKs, parameter gating, position, STATUSTEXT queue), `hub` and `webview_dir`, in the matching `mod` | Nothing external; UDP tests bind `127.0.0.1:0` |
 | `tests/log_and_mcp.rs` | `recorder` and `mcp` | Nothing external. Tests that set `OXIDECK_LOG_DIR` take `ENV_LOCK` (the environment is process-wide) |
 | `tests/sitl.rs` | Parameter, STATUSTEXT and `reported` behaviour; end-to-end tests | Offline tests need nothing. The `#[ignore]` ones need Oxipilot's `sim-runner --mavlink 127.0.0.1:14560` or a board on `OXIDECK_TEST_PORT` |
 
@@ -298,8 +300,8 @@ So the stub is a fake **`window.__TAURI__`** with two functions, defined
 
 | Fake | Used by `bridge.js` for |
 |---|---|
-| `__TAURI__.event.listen(name, cb)` | `"telemetry"`, `"gcs-events"`, `"command-result"`; `cb` receives `{ payload }` |
-| `__TAURI__.core.invoke(cmd, args)` | Every command. Ticketed ones (`arm`, `disarm`, `set_mode`, `reboot_bootloader`, `save_params`, `calibrate_gyro`, `calibrate_accel`, `motor_test`) must return a number, then emit a `command-result` with that `id` (or the bridge says "no answer" after 4 s). `event_backlog` → array, `params` → `ParamEntry[]`, `serial_ports` → string array, `select_source`, `request_params`, `set_param` → anything. A thrown value is the refusal text. |
+| `__TAURI__.event.listen(name, cb)` | `"telemetry"`, `"gcs-events"`, `"status-text"`, `"command-result"`; `cb` receives `{ payload }` |
+| `__TAURI__.core.invoke(cmd, args)` | Every command. Ticketed ones (`arm`, `disarm`, `force_disarm`, `set_mode`, `reboot_bootloader`, `save_params`, `calibrate_gyro`, `calibrate_accel`, `motor_test`) must return a number, then emit a `command-result` with that `id` (or the bridge says "no answer" after 4 s). `event_backlog` → array, `params` → `ParamEntry[]`, `serial_ports` → string array, `select_source`, `request_params`, `set_param` → anything. A thrown value is the refusal text. |
 
 To simulate the vehicle's echo of a `set_param`, change the value **and
 increment `updates`** of that entry; the live-write flow waits for the
@@ -307,7 +309,10 @@ increment `updates`** of that entry; the live-write flow waits for the
 
 The stub below was run against the current UI: it connects, fills the
 Radio cards, and a mode-slot change goes through pending → echo →
-unsaved. Save it as `stub-bridge.js`:
+unsaved; with `__TAURI__.vehicle.armed = true` and
+`__TAURI__.outcomes.disarm = "Denied"` the Disarm button offers a forced
+disarm, and `__TAURI__.status([...])` delivers a STATUSTEXT burst. Save it
+as `stub-bridge.js`:
 
 ```js
 // Fake Tauri for OxiDeck UI tests: load before js/bridge.js.
@@ -317,6 +322,9 @@ window.__TAURI__ = (function () {
   const emit = (name, payload) => (listeners[name] || []).forEach((cb) => cb({ payload }));
   let ticket = 0;
   let source = "none";
+  // Change these from the console to put the UI into a state.
+  const vehicle = { armed: false, battery_v: 15.8, battery_pct: 0, battery: true, battery_known: false };
+  const outcomes = {}; // command -> outcome, e.g. { disarm: "Denied" }; default Accepted
   const P = (name, value) => ({ name, value, index: 0, count: 0, updates: 1 });
   const params = [
     P("RC_TIMEOUT_T", 0.5), P("FS_HOLD_T", 5), P("RTL_RETURN_ALT", 10),
@@ -329,23 +337,27 @@ window.__TAURI__ = (function () {
   params.forEach((p, i) => { p.index = i; p.count = params.length; });
   const frame = () => ({
     time_us: Math.round(performance.now() * 1000), source, link: source === "none" ? "Disconnected" : "Connected",
-    armed: false, mode: "Stabilize", phase: "Unknown",
+    armed: vehicle.armed, mode: "Stabilize", phase: "Unknown",
     roll_rad: 0.1 * Math.sin(performance.now() / 1000), pitch_rad: 0, yaw_rad: 0,
-    pos_ned_m: [0, 0, -2], vel_ned_mps: [0, 0, 0], battery_v: 0, battery_pct: 0,
+    pos_ned_m: [0, 0, -2], vel_ned_mps: [0, 0, 0], battery_v: vehicle.battery_v, battery_pct: vehicle.battery_pct,
     rc_ok: true, rc_channels: Array(16).fill(1500), rc_count: 16, rate_rps: [0, 0, 0],
     motor_out: [1000, 1000, 1000, 1000, 0, 0, 0, 0], rc_lq_pct: 100, gnss_sats: 0,
     vehicle_critical: false, logging: true, params_received: params.length, params_total: params.length,
     status_text: "Oxipilot ready, reset: power-on",
-    reported: { mode: true, battery: false, position: true, gnss: false, rc: true },
+    reported: { mode: true, battery: vehicle.battery, battery_pct: vehicle.battery_known, position: true, gnss: false, rc: true },
   });
   setInterval(() => emit("telemetry", frame()), 33);
-  const ticketed = ["arm", "disarm", "set_mode", "reboot_bootloader", "save_params",
+  // STATUSTEXT goes out as its own event, every line in order.
+  const status = (texts) => emit("status-text", texts.map((text) => ({ time_us: 0, severity: 6, text })));
+  setInterval(() => { if (source !== "none") status(["Oxipilot ready, reset: power-on"]); }, 1000);
+  const ticketed = ["arm", "disarm", "force_disarm", "set_mode", "reboot_bootloader", "save_params",
     "calibrate_gyro", "calibrate_accel", "motor_test"];
   async function invoke(cmd, args) {
     console.log("invoke", cmd, args);
     if (ticketed.includes(cmd)) {
       const id = ++ticket;
-      setTimeout(() => emit("command-result", [{ id, command: cmd, outcome: "Accepted" }]), 100);
+      const outcome = outcomes[cmd] || "Accepted";
+      setTimeout(() => emit("command-result", [{ id, command: cmd, outcome }]), 100);
       return id;
     }
     switch (cmd) {
@@ -363,13 +375,14 @@ window.__TAURI__ = (function () {
       default: throw "stub: no command " + cmd;
     }
   }
-  return { core: { invoke }, event: { listen: async (name, cb) => { (listeners[name] = listeners[name] || []).push(cb); return () => {}; } }, emit };
+  return { core: { invoke }, event: { listen: async (name, cb) => { (listeners[name] = listeners[name] || []).push(cb); return () => {}; } }, emit, status, vehicle, outcomes };
 })();
 ```
 
-Change the frame (`status_text`, `armed`, `rc_channels`, `reported`...) or
-the parameter list to put a card into the state you want; return
-`outcome: "Denied"` (or never emit) to test refusals and timeouts. From
+Change the frame (`armed`, `rc_channels`, `reported`...) or the parameter
+list to put a card into the state you want; set `outcomes` (or never
+emit) to test refusals and timeouts. VEHICLE cards read STATUSTEXT from
+the `status-text` event, not from the frame's `status_text`. From
 the console, `__TAURI__.emit("gcs-events", [{ time_us: 0, kind: "Rejected", text: "test" }])`
 adds an event-log line.
 

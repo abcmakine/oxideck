@@ -56,6 +56,9 @@ mod telemetry {
         ] {
             assert!(v.get(alan).is_some(), "eksik alan: {alan}");
         }
+        for flag in ["mode", "battery", "battery_pct", "position", "gnss", "rc"] {
+            assert!(v["reported"].get(flag).is_some(), "missing flag: {flag}");
+        }
         assert_eq!(v["mode"], "Stabilize");
         assert_eq!(v["link"], "Waiting");
     }
@@ -267,6 +270,8 @@ mod mavlink_link {
         })));
         bytes.extend(vehicle_frame(&MavMessage::GLOBAL_POSITION_INT(
             GLOBAL_POSITION_INT_DATA {
+                lat: 410_000_000,
+                lon: 290_000_000,
                 relative_alt: 5_000,
                 vz: -100,
                 ..GLOBAL_POSITION_INT_DATA::DEFAULT
@@ -535,6 +540,238 @@ mod mavlink_link {
     }
 
     #[test]
+    fn a_battery_voltage_without_a_percentage_reports_only_the_voltage() {
+        let status = |mv: u16, pct: i8| {
+            vehicle_frame(&MavMessage::SYS_STATUS(SYS_STATUS_DATA {
+                voltage_battery: mv,
+                battery_remaining: pct,
+                ..SYS_STATUS_DATA::DEFAULT
+            }))
+        };
+        let mut s = MavlinkState::new();
+        s.apply_datagram(0, &status(15_800, -1));
+        let f = s.frame();
+        assert!(f.reported.battery);
+        assert!(!f.reported.battery_pct, "-1 is unknown, not 0 %");
+        assert!((f.battery_v - 15.8).abs() < 1e-4);
+        s.apply_datagram(1, &status(15_700, 64));
+        assert!(s.frame().reported.battery_pct);
+        assert_eq!(s.frame().battery_pct, 64.0);
+        // The vehicle stops knowing it again.
+        s.apply_datagram(2, &status(15_600, -1));
+        assert!(!s.frame().reported.battery_pct);
+    }
+
+    fn global(boot_ms: u32, lat: i32, lon: i32, alt_mm: i32) -> Vec<u8> {
+        vehicle_frame(&MavMessage::GLOBAL_POSITION_INT(GLOBAL_POSITION_INT_DATA {
+            time_boot_ms: boot_ms,
+            lat,
+            lon,
+            relative_alt: alt_mm,
+            ..GLOBAL_POSITION_INT_DATA::DEFAULT
+        }))
+    }
+
+    #[test]
+    fn global_position_is_not_reported_before_a_fix() {
+        let mut s = MavlinkState::new();
+        s.apply_datagram(0, &global(100, 0, 0, 2_000));
+        assert!(!s.frame().reported.position);
+        assert_eq!(s.frame().pos_ned_m, [0.0; 3]);
+    }
+
+    #[test]
+    fn global_position_gives_north_and_east_from_the_first_fix() {
+        let (lat0, lon0) = (410_000_000, 290_000_000); // 41 N, 29 E
+        let mut s = MavlinkState::new();
+        s.apply_datagram(0, &global(100, lat0, lon0, 0));
+        assert!(s.frame().reported.position);
+        assert_eq!(s.frame().pos_ned_m, [0.0; 3]);
+        // 0.0001 degree north and east of the origin, 3 m up.
+        s.apply_datagram(1, &global(200, lat0 + 1_000, lon0 + 1_000, 3_000));
+        let p = s.frame().pos_ned_m;
+        assert!((p[0] - 11.132).abs() < 0.01, "north {}", p[0]);
+        let east = 11.132 * 41f64.to_radians().cos();
+        assert!((f64::from(p[1]) - east).abs() < 0.01, "east {}", p[1]);
+        assert!((p[2] + 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_restarted_vehicle_takes_a_new_origin() {
+        let (lat0, lon0) = (410_000_000, 290_000_000);
+        let mut s = MavlinkState::new();
+        s.apply_datagram(0, &global(60_000, lat0, lon0, 0));
+        s.apply_datagram(1, &global(61_000, lat0 + 1_000, lon0, 0));
+        assert!(s.frame().pos_ned_m[0] > 11.0);
+        // Boot time starts again: where it is now is the new home.
+        s.apply_datagram(2, &global(500, lat0 + 1_000, lon0, 0));
+        assert!(s.frame().reported.position);
+        assert_eq!(s.frame().pos_ned_m[0], 0.0);
+        // Restarted without a fix: not reported until one comes.
+        s.apply_datagram(3, &global(90_000, lat0, lon0, 0));
+        s.apply_datagram(4, &global(100, 0, 0, 0));
+        assert!(!s.frame().reported.position);
+    }
+
+    #[test]
+    fn local_position_wins_over_global_position() {
+        use mavlink::dialects::common::LOCAL_POSITION_NED_DATA;
+        let mut s = MavlinkState::new();
+        s.apply_datagram(
+            0,
+            &vehicle_frame(&MavMessage::LOCAL_POSITION_NED(LOCAL_POSITION_NED_DATA {
+                x: 5.0,
+                y: -2.0,
+                z: -1.0,
+                ..LOCAL_POSITION_NED_DATA::DEFAULT
+            })),
+        );
+        s.apply_datagram(10, &global(100, 410_000_000, 290_000_000, 9_000));
+        assert_eq!(s.frame().pos_ned_m, [5.0, -2.0, -1.0]);
+        // A vehicle that stopped sending it falls back to the global one.
+        s.apply_datagram(
+            LOCAL_POSITION_WINS_US + 1,
+            &global(1_200, 410_000_000, 290_000_000, 9_000),
+        );
+        assert_eq!(s.frame().pos_ned_m, [0.0, 0.0, -9.0]);
+    }
+
+    #[test]
+    fn force_disarm_carries_the_emergency_stop_value() {
+        let MavMessage::COMMAND_LONG(c) = force_disarm_command((1, 1)) else {
+            panic!("not a COMMAND_LONG");
+        };
+        assert_eq!(c.command, MavCmd::MAV_CMD_COMPONENT_ARM_DISARM);
+        assert_eq!((c.param1, c.param2), (0.0, 21196.0));
+        assert_eq!((c.target_system, c.target_component), (1, 1));
+        // A plain disarm is never forced.
+        let MavMessage::COMMAND_LONG(d) = arm_command((1, 1), false) else {
+            panic!("not a COMMAND_LONG");
+        };
+        assert_eq!((d.param1, d.param2), (0.0, 0.0));
+    }
+
+    #[test]
+    fn force_disarm_reaches_the_vehicle_without_waiting_for_parameters() {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        vehicle
+            .set_read_timeout(Some(std::time::Duration::from_millis(300)))
+            .unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        vehicle
+            .send_to(
+                &vehicle_frame(&armed_heartbeat(3)),
+                src.local_addr().unwrap(),
+            )
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let _ = src.step(0.01);
+        src.command(Command::ForceDisarm).unwrap();
+        assert!(src.take_ticket().is_some(), "the vehicle's ACK is awaited");
+        let mut buf = [0u8; 2048];
+        let mut forced = false;
+        while let Ok(n) = vehicle.recv(&mut buf) {
+            let mut r = MavlinkReader::new(&buf[..n]);
+            while let Ok((_, m)) = r.read_any_message::<MavMessage>() {
+                if let MavMessage::COMMAND_LONG(c) = m {
+                    forced |= c.command == MavCmd::MAV_CMD_COMPONENT_ARM_DISARM
+                        && c.param2 == FORCE_DISARM_PARAM2;
+                }
+            }
+            if forced {
+                break;
+            }
+        }
+        assert!(forced, "no forced disarm reached the vehicle");
+    }
+
+    #[test]
+    fn every_statustext_reaches_the_ui_in_order() {
+        use mavlink::dialects::common::{MavSeverity, STATUSTEXT_DATA};
+        let line = |t: &str| {
+            vehicle_frame(&MavMessage::STATUSTEXT(STATUSTEXT_DATA {
+                severity: MavSeverity::MAV_SEVERITY_INFO,
+                text: t.into(),
+            }))
+        };
+        let mut s = MavlinkState::new();
+        // A calibration side and the result in one read.
+        let mut bytes = line("accel cal 6/6: right done [xxxxxx]");
+        bytes.extend(line("accel calibration done: Save to keep it"));
+        bytes.extend(line("accel cal 6/6: right done [xxxxxx]")); // a repeat too
+        s.apply_datagram(7, &bytes);
+        let got: Vec<String> = s.drain_status().into_iter().map(|t| t.text).collect();
+        assert_eq!(
+            got,
+            vec![
+                "accel cal 6/6: right done [xxxxxx]",
+                "accel calibration done: Save to keep it",
+                "accel cal 6/6: right done [xxxxxx]",
+            ]
+        );
+        assert!(s.drain_status().is_empty(), "handed out once");
+    }
+
+    #[test]
+    fn a_second_ack_refusing_an_accepted_save_is_reported() {
+        use mavlink::dialects::common::MavResult;
+        let mut s = MavlinkState::new();
+        s.apply_datagram(0, &vehicle_frame(&armed_heartbeat(2)));
+        s.expect_ack(
+            0,
+            4,
+            MavCmd::MAV_CMD_PREFLIGHT_STORAGE,
+            "save parameters".into(),
+        );
+        let save = MavCmd::MAV_CMD_PREFLIGHT_STORAGE;
+        s.apply_datagram(10, &ack(save, MavResult::MAV_RESULT_ACCEPTED));
+        assert_eq!(s.drain_results()[0].outcome, AckOutcome::Accepted);
+        let _ = s.drain_events_for_test();
+        // About 50 ms later: the vehicle armed in between and did not reset.
+        s.apply_datagram(50_010, &ack(save, MavResult::MAV_RESULT_DENIED));
+        let r = s.drain_results();
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].id, r[0].outcome), (4, AckOutcome::Denied));
+        assert!(
+            s.drain_events_for_test()
+                .iter()
+                .any(|e| e.kind == EventKind::Rejected
+                    && e.text.contains("after accepting: save parameters"))
+        );
+        // Only one second answer per command; a late one is ignored.
+        s.apply_datagram(60_000, &ack(save, MavResult::MAV_RESULT_DENIED));
+        assert!(s.drain_results().is_empty());
+        s.expect_ack(100_000, 5, save, "save parameters".into());
+        s.apply_datagram(100_010, &ack(save, MavResult::MAV_RESULT_ACCEPTED));
+        let _ = s.drain_results();
+        s.expire_acks(100_010 + SECOND_ACK_WINDOW_US + 1);
+        s.apply_datagram(
+            100_010 + SECOND_ACK_WINDOW_US + 2,
+            &ack(save, MavResult::MAV_RESULT_DENIED),
+        );
+        assert!(s.drain_results().is_empty());
+    }
+
+    #[test]
+    fn mode_zero_is_refused_with_a_pointer_to_disarm() {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        let mut pkt = vehicle_frame(&armed_heartbeat(3));
+        pkt.extend(vehicle_frame(&param_value(0, 1)));
+        vehicle.send_to(&pkt, src.local_addr().unwrap()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let f = src.step(0.01);
+        assert_eq!((f.params_received, f.params_total), (1, 1));
+        let e = src
+            .command(Command::SetMode(FlightMode::Disarmed))
+            .unwrap_err();
+        assert!(e.contains("Disarm command"), "{e}");
+        assert_eq!(src.take_ticket(), None);
+        // Land goes out (the vehicle decides).
+        assert!(src.command(Command::SetMode(FlightMode::Land)).is_ok());
+    }
+
+    #[test]
     fn udp_replies_go_to_the_vehicle_not_to_another_gcs() {
         let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
         let to = src.local_addr().unwrap();
@@ -595,6 +832,18 @@ mod hub {
     }
 
     #[test]
+    fn notes_reach_the_ui_once_through_tick() {
+        use oxideck::telemetry::EventKind;
+        let mut h = Hub::new();
+        h.note(EventKind::Link, "MCP started".into());
+        let (_, ev) = h.tick(0.033);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].text, "MCP started");
+        assert!(h.tick(0.033).1.is_empty());
+        assert_eq!(h.backlog().len(), 1, "kept once in the backlog");
+    }
+
+    #[test]
     fn source_names_are_parsed() {
         assert_eq!(SourceKind::parse("demo"), None);
         assert_eq!(SourceKind::parse("mavlink"), Some(SourceKind::MavlinkUdp));
@@ -610,5 +859,30 @@ mod hub {
         h.select(SourceKind::Idle, None).unwrap();
         assert_eq!(h.tick(0.033).0.source, "none");
         assert!(h.command(Command::RequestParams).is_err());
+    }
+}
+
+mod webview_dir {
+    use oxideck::webview_dir::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_per_process_fallback_always_follows_the_shared_folder() {
+        let c = candidates(Some(PathBuf::from("base")));
+        let shared = c.iter().position(|p| p.ends_with("webview")).unwrap();
+        let own = c
+            .iter()
+            .position(|p| p.ends_with(format!("webview-{}", std::process::id())))
+            .unwrap();
+        assert!(shared < own);
+        assert!(c.last().unwrap().ends_with("webview-data"));
+    }
+
+    #[test]
+    fn a_writable_folder_passes_the_probe() {
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.parent().unwrap().join("webview-probe");
+        assert!(writable(&dir).is_ok());
+        assert!(!dir.join(".oxideck-probe").exists());
     }
 }

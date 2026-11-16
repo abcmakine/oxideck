@@ -147,7 +147,7 @@ window.OxiVehicle = (function () {
       h += row("GCS link, low battery", NA("none in the core yet"));
       h += "</div>";
       const have = Object.keys(params).length > 0;
-      h += '<div class="pnote">' + (have ? "Values are the vehicle's parameters." : "Parameter values appear after FLIGHT → Parameters → Refresh.") +
+      h += '<div class="pnote">' + (have ? "Values are the vehicle's parameters." : "Parameter values appear once the vehicle's parameters are read (on connect; VEHICLE → Parameters → Reload reads them again).") +
         " The active failsafe stage is not sent over MAVLink: awaiting controller support.</div>";
       return h;
     }
@@ -570,7 +570,6 @@ window.OxiVehicle = (function () {
       }
     });
 
-    const dbmToMw = (d) => Math.round(Math.pow(10, d / 10));
     const VTX_MW = [25, 100, 200, 400, 600, 800, 1000];
     // ---------- switches (Oxipilot ADR-0015, ADR-0017) ----------
     // PX4 / QGroundControl style: each function gets a channel, found by
@@ -1243,8 +1242,16 @@ window.OxiVehicle = (function () {
           if (spinning) { frame = f; stopSpin(); }
         }
         frame = f;
-        if (now && f.status_text) lines[kindOf(f.status_text)] = f.status_text;
         detectStep();
+        if (document.getElementById("vehicle-view").hidden) return;
+        render();
+      },
+      // Every STATUSTEXT, in order ([{time_us, severity, text}]): a burst
+      // (a calibration side and the result) files each line, not only the
+      // last one the frame carries. Only while live.
+      status(list) {
+        if (!linked()) return;
+        for (const t of list || []) if (t && t.text) lines[kindOf(t.text)] = t.text;
         if (document.getElementById("vehicle-view").hidden) return;
         render();
       },

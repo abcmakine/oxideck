@@ -4,7 +4,8 @@
 
 use crate::mavlink_link::{DEFAULT_LISTEN, MavlinkUdpSource};
 use crate::telemetry::{
-    Command, CommandResult, Event, EventKind, LinkState, TelemetryFrame, TelemetrySource,
+    Command, CommandResult, Event, EventKind, LinkState, StatusText, TelemetryFrame,
+    TelemetrySource,
 };
 
 /// Most events kept (handed back when the front end reloads).
@@ -57,6 +58,8 @@ impl TelemetrySource for IdleSource {
 pub struct Hub {
     source: Box<dyn TelemetrySource>,
     backlog: Vec<Event>,
+    /// GCS-side events ([`note`](Hub::note)) not handed out by `tick` yet.
+    notes: Vec<Event>,
     last: TelemetryFrame,
 }
 
@@ -72,6 +75,7 @@ impl Hub {
         Self {
             source: Box::new(IdleSource),
             backlog: Vec::new(),
+            notes: Vec::new(),
             last: TelemetryFrame::grounded("none"),
         }
     }
@@ -84,13 +88,23 @@ impl Hub {
         }
     }
 
-    /// Advances the source; returns the frame and new events.
+    /// Advances the source; returns the frame and new events: the GCS-side
+    /// notes since the last tick (also written to the source's log), then
+    /// the source's own.
     pub fn tick(&mut self, dt_s: f32) -> (TelemetryFrame, Vec<Event>) {
         let frame = self.source.step(dt_s);
         self.last = frame;
-        let events = self.source.drain_events();
-        self.remember(&events);
+        let mut events = core::mem::take(&mut self.notes);
+        self.source.record_events(&events);
+        let own = self.source.drain_events();
+        self.remember(&own);
+        events.extend(own);
         (frame, events)
+    }
+
+    /// Every STATUSTEXT since the last call, oldest first.
+    pub fn drain_status(&mut self) -> Vec<StatusText> {
+        self.source.drain_status()
     }
 
     /// Passes the command to the active source.
@@ -122,7 +136,8 @@ impl Hub {
             SourceKind::MavlinkUdp => {
                 let addr = addr.filter(|a| !a.is_empty()).unwrap_or(DEFAULT_LISTEN);
                 Box::new(
-                    MavlinkUdpSource::bind(addr).map_err(|e| format!("{addr} dinlenemedi: {e}"))?,
+                    MavlinkUdpSource::bind(addr)
+                        .map_err(|e| format!("cannot listen on {addr}: {e}"))?,
                 )
             }
             SourceKind::MavlinkSerial => {
@@ -144,30 +159,30 @@ impl Hub {
         self.backlog.clone()
     }
 
-    /// Writes an error event to the backlog (it reaches the front end on the next tick).
     /// Latest frame (AI interface).
     pub fn last_frame(&self) -> TelemetryFrame {
         self.last
     }
 
-    /// Records a GCS-side event (shown in the log, kept in the backlog).
+    /// Records a GCS-side event: kept in the backlog at once, handed out by
+    /// the next [`tick`](Self::tick) (so the UI gets it live) and written to
+    /// the source's `.events.txt` then.
     pub fn note(&mut self, kind: EventKind, text: String) -> Event {
         let e = Event {
-            time_us: 0,
+            time_us: self.last.time_us,
             kind,
             text,
         };
         self.remember(core::slice::from_ref(&e));
+        self.notes.push(e.clone());
+        if self.notes.len() > BACKLOG_MAX {
+            self.notes.remove(0);
+        }
         e
     }
 
+    /// Writes an error event, like [`note`](Self::note).
     pub fn note_rejected(&mut self, text: String) -> Event {
-        let e = Event {
-            time_us: 0,
-            kind: EventKind::Rejected,
-            text,
-        };
-        self.remember(core::slice::from_ref(&e));
-        e
+        self.note(EventKind::Rejected, text)
     }
 }

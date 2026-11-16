@@ -3,7 +3,7 @@
 
 State on 2026-11-13, checked against the Oxipilot repository; the inventory
 rows that changed since were brought up to date on 2026-11-16 (work packages
-`docs/is-paketleri.md`, ADR-0001..0012, `crates/mavlink`, `core-types`
+`docs/work-packages.md`, ADR-0001..0012, `crates/mavlink`, `core-types`
 `event.rs` / `mode.rs` / `state.rs`, firmware `crates/firmware/src/main.rs`).
 The contract between the two is MAVLink 2 only (ADR-0011); OxiDeck links no
 Oxipilot crate.
