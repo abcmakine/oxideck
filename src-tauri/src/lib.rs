@@ -95,6 +95,11 @@ fn calibrate_gyro(state: tauri::State<'_, AppState>) -> Result<Option<u32>, Stri
 }
 
 #[tauri::command]
+fn calibrate_accel(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::CalibrateAccel)
+}
+
+#[tauri::command]
 fn motor_test(
     state: tauri::State<'_, AppState>,
     output: u8,
@@ -276,6 +281,7 @@ pub fn run() {
             request_params,
             save_params,
             calibrate_gyro,
+            calibrate_accel,
             motor_test,
             set_param,
             params,

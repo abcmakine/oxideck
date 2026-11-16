@@ -24,6 +24,8 @@ window.OxiVehicle = (function () {
     ["vtx", /^vtx/],
     ["refusal", /^(arm refused|refused): /],
     ["gyrocal", /^gyro calibration/],
+    ["accside", /^accel cal \d\/6/],
+    ["acccal", /^accel calibration/],
   ];
 
   function esc(t) {
@@ -42,6 +44,9 @@ window.OxiVehicle = (function () {
   function create() {
     const $ = (id) => document.getElementById(id);
     const lines = {};          // kind -> latest text
+    let accelBusy = false;     // the six-side calibration is running
+    let accelMsg = "";         // why it did not start
+    let accelDone = false;     // it finished well: offer Save
     let gyroBusy = false;      // a gyro calibration is running
     let gyroMsg = "";          // why it did not start / no result
     let params = {};           // name -> value
@@ -471,6 +476,40 @@ window.OxiVehicle = (function () {
     ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, () => { if (spinning) stopSpin(); }));
     window.addEventListener("blur", () => { if (spinning) stopSpin(); });
     document.addEventListener("click", async (e) => {
+      if (e.target && e.target.classList && e.target.classList.contains("accelcal")) {
+        if (accelBusy || !linked() || frame.armed) return;
+        accelBusy = true;
+        accelDone = false;
+        accelMsg = "";
+        delete lines.accside;
+        delete lines.acccal;
+        render();
+        const err = await window.OxiBridge.calibrateAccel();
+        if (err) {
+          accelBusy = false;
+          accelMsg = "Not started: " + err;
+          render();
+          return;
+        }
+        // The vehicle ends it (done, failed, or its one-minute timeout
+        // per side); stop waiting when the link is gone.
+        const wait = setInterval(async () => {
+          if (!lines.acccal && linked() && !frame.armed) return;
+          clearInterval(wait);
+          accelBusy = false;
+          accelDone = /done/.test(lines.acccal || "");
+          if (accelDone) {
+            // The vehicle wrote the result itself: read it back and mark
+            // it as not stored yet.
+            ACC_PARAMS.forEach((k) => unsaved.add(k));
+            await window.OxiBridge.requestParams();
+          } else if (!lines.acccal) {
+            accelMsg = "Stopped: " + (linked() ? "the vehicle armed" : "no link to the vehicle");
+          }
+          render();
+        }, 200);
+        return;
+      }
       if (e.target && e.target.classList && e.target.classList.contains("gyrocal")) {
         if (gyroBusy || !linked() || frame.armed) return;
         gyroBusy = true;
@@ -671,6 +710,54 @@ window.OxiVehicle = (function () {
     function numField(name, label, step) {
       return '<label class="rnum"><span>' + label + (unsaved.has(name) ? " *" : "") + '</span><input type="number" class="livenum" data-name="' + name +
         '" step="' + step + '" value="' + params[name] + '"></label>';
+    }
+    // Six-side accelerometer calibration, as PX4/QGC, ArduPilot and INAV
+    // do it. The vehicle decides which side it is resting on and reports
+    // each one ("accel cal 3/6: nose up done [x-x--x]", flags in the
+    // order of ACC_SIDES); the result lands in ACC_OFF_* / ACC_SCALE_*.
+    const ACC_SIDES = [
+      ["Level", "upright, as it flies", 0, false],
+      ["Upside down", "on its back", 180, false],
+      ["Nose up", "tail on the table", -90, true],
+      ["Nose down", "nose on the table", 90, true],
+      ["Left side down", "resting on its left side", -90, false],
+      ["Right side down", "resting on its right side", 90, false],
+    ];
+    const ACC_PARAMS = ["ACC_OFF_X", "ACC_OFF_Y", "ACC_OFF_Z", "ACC_SCALE_X", "ACC_SCALE_Y", "ACC_SCALE_Z"];
+    // The vehicle seen from the side (nose marked) or from behind, turned
+    // to the pose; the line is the table.
+    function sideSvg(deg, fromSide) {
+      const body = fromSide
+        ? '<rect class="body" x="16" y="17" width="26" height="8" rx="3"/><path class="nose" d="M42 14 L51 21 L42 28 Z"/>'
+        : '<rect class="body" x="12" y="18" width="40" height="6" rx="3"/><rect class="body" x="27" y="11" width="10" height="7" rx="2"/>';
+      return '<svg viewBox="0 0 64 44"><g transform="rotate(' + deg + ' 32 21)">' + body + '</g><line class="gnd" x1="4" y1="42" x2="60" y2="42"/></svg>';
+    }
+    function accel() {
+      if (!("ACC_OFF_X" in params)) return row("Accelerometer", NA("no ACC_OFF_X from the vehicle (yet)"));
+      const live = linked();
+      const m = /\[([x-]{6})\]/.exec(lines.accside || "");
+      const flags = accelBusy && m ? m[1] : accelDone ? "xxxxxx" : "------";
+      const n = flags.split("x").length - 1;
+      let h = '<div class="pnote">Hold the vehicle still on each of its six sides, in any order, about two seconds each; a table edge or a wall helps. ' +
+        "It need not be exact (within about 20 degrees). The vehicle notices each side by itself and ticks it off; it gives up after a minute without a new side. Remove the propellers and the battery; USB power is enough.</div>";
+      h += '<div class="sides">';
+      ACC_SIDES.forEach(([name, how, deg, fromSide], i) => {
+        const ok = flags[i] === "x";
+        h += '<div class="side' + (ok ? " done" : "") + '">' + sideSvg(deg, fromSide) + "<b>" + name + "</b><span>" + (ok ? "measured" : how) + "</span></div>";
+      });
+      h += "</div>";
+      const blocked = !live ? "no link to the vehicle" : frame.armed ? "disarm first" : "";
+      const state = blocked || accelMsg || (accelBusy ? n + " of 6 sides measured: turn it to the next side" : lines.acccal ? "Vehicle: " + lines.acccal : "");
+      h += '<div class="porthead"><button class="btn primary accelcal"' + (blocked || accelBusy ? " disabled" : "") + ">" +
+        (accelBusy ? "Calibrating..." : "Start calibration") + "</button><span>" + esc(state) + "</span></div>";
+      const f3 = (a, b, c) => [a, b, c].map((k) => (params[k] === undefined ? "?" : Number(params[k]).toFixed(3))).join(", ");
+      h += row("Offsets x, y, z (m/s^2)", esc(f3("ACC_OFF_X", "ACC_OFF_Y", "ACC_OFF_Z")));
+      h += row("Scales x, y, z", esc(f3("ACC_SCALE_X", "ACC_SCALE_Y", "ACC_SCALE_Z")));
+      if (ACC_PARAMS.every((k) => k.startsWith("ACC_OFF") ? params[k] === 0 : params[k] === 1)) {
+        h += '<div class="pnote">Not calibrated yet (offsets 0, scales 1): the vehicle flies on the raw sensor and the estimator absorbs small offsets by itself.</div>';
+      }
+      if (accelDone) h += '<div class="pnote">The new values are in effect now. <b>Save to the vehicle</b> keeps them across a restart.</div>' + liveSave();
+      return h;
     }
     // Gyro calibration: the vehicle measures the gyro bias by itself at
     // every start and tracks it in flight; the button repeats that
@@ -946,7 +1033,7 @@ window.OxiVehicle = (function () {
       if (err) { portMsg = "not saved: " + err; render(); return; }
       portMsg = "saved; the vehicle restarts and applies them";
       for (const k of Object.keys(pending)) delete pending[k];
-      unsaved.clear();
+      unsaved.clear(); accelDone = false; accelBusy = false; gyroBusy = false;
       render();
     }
 
@@ -1000,7 +1087,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, gyroBusy, gyroMsg, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -1017,6 +1104,7 @@ window.OxiVehicle = (function () {
       put("vh-modes", modes());
       put("vh-rates", rates());
       put("vh-gyro", gyro());
+      put("vh-accel", accel());
       put("vh-motors", motors());
       put("vh-vtx", vtx());
       put("vh-arm", armChecks());

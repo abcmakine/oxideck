@@ -97,6 +97,10 @@ window.OxiBridge = (function () {
       if (!hasTauri) return "No vehicle in the browser page";
       return tracked("save_params");
     },
+    async calibrateAccel() {
+      if (!hasTauri) return "Calibration needs the OxiDeck app and MAVLink";
+      return tracked("calibrate_accel");
+    },
     async calibrateGyro() {
       if (!hasTauri) return "Gyro calibration needs the OxiDeck app and MAVLink";
       return tracked("calibrate_gyro");

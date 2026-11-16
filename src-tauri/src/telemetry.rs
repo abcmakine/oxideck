@@ -348,6 +348,13 @@ pub enum Command {
     /// result about two seconds later as a STATUSTEXT ("gyro calibration
     /// done" / "... failed: vehicle moved"). Nothing is stored.
     CalibrateGyro,
+    /// Start the six-side accelerometer calibration
+    /// (`MAV_CMD_PREFLIGHT_CALIBRATION`, param5 1). Disarmed; the vehicle
+    /// reports each measured side and the end as STATUSTEXT ("accel cal
+    /// 3/6: nose up done [x-x--x]", "accel calibration done: Save to keep
+    /// it"). The result is in `ACC_OFF_*` / `ACC_SCALE_*`, live until
+    /// saved.
+    CalibrateAccel,
     /// Spin one output while disarmed (`MAV_CMD_DO_MOTOR_TEST`, Oxipilot
     /// ADR-0015); `percent` 0 stops it. The UI repeats it while the button
     /// is held, so a lost link stops the motor within `timeout_s`.

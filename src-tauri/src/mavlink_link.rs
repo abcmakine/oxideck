@@ -784,6 +784,18 @@ pub fn calibrate_gyro(target: (u8, u8)) -> MavMessage {
     })
 }
 
+/// COMMAND_LONG that starts the six-side accelerometer calibration
+/// (param5 1).
+pub fn calibrate_accel(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param5: 1.0,
+        command: MavCmd::MAV_CMD_PREFLIGHT_CALIBRATION,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
 /// `MAV_CMD_DO_MOTOR_TEST`: output in board order (param6 = 2), throttle in
 /// percent (param2 = 0).
 pub fn motor_test(target: (u8, u8), output: u8, percent: f32, timeout_s: f32) -> MavMessage {
@@ -1140,6 +1152,7 @@ fn command_label(cmd: &Command) -> String {
         Command::RequestParams => "read parameters".into(),
         Command::SaveParams => "save parameters".into(),
         Command::CalibrateGyro => "gyro calibration".into(),
+        Command::CalibrateAccel => "accelerometer calibration".into(),
         Command::MotorTest {
             output, percent, ..
         } => format!("motor test M{output} {percent:.0} %"),
@@ -1246,6 +1259,7 @@ impl TelemetrySource for MavlinkSource {
             Command::RebootToBootloader => need().map(reboot_to_bootloader),
             Command::SaveParams => need().map(save_params),
             Command::CalibrateGyro => need().map(calibrate_gyro),
+            Command::CalibrateAccel => need().map(calibrate_accel),
             Command::MotorTest {
                 output,
                 percent,
