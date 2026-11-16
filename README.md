@@ -90,51 +90,71 @@ sistemde hiçbir şey kurulmaz/değiştirilmez. Gerçek MinGW binutils (`as`,
 `windres`) veya MSVC kurulursa sarmalayıcılara gerek kalmaz (`derle.sh`
 PATH'te `windres` bulursa onu kullanır).
 
-## Mimari
+## Architecture
 
-```
-oxideck/
-├── ui/                      ön yüz (derlemesiz; Tauri'nin frontendDist'i)
-│   ├── index.html, style.css
-│   ├── js/bridge.js         Tauri olay/komut köprüsü  ⇄  tarayıcı yedeği
-│   ├── js/viewport.js       three.js sahnesi, yörünge kontrolü, görünüm küpü
-│   ├── js/charts.js         canvas grafik şeridi
-│   ├── js/app.js            panel/şerit/olay günlüğü/zaman çizelgesi
-│   └── vendor/three/        three.js r160 (MIT) + LICENSE
-├── src-tauri/               Rust arka uç (kendi [workspace]'i)
-│   ├── src/telemetry.rs     kaynaktan bağımsız tipler + TelemetrySource
-│   ├── src/mavlink_link.rs  MAVLink 2 / UDP kaynağı (hazırlık)
-│   ├── src/hub.rs           etkin kaynak + olay geçmişi
-│   ├── src/lib.rs           Tauri komutları + 30 Hz pompa iş parçacığı
-│   └── tests/birim.rs       birim testleri (24)
-├── tools/                   windows-gnu derleme yardımcıları
-└── derle.sh                 cargo sarmalayıcısı
-```
+Data flow: the pump thread (30 Hz, `lib.rs`) calls `Hub::tick(dt)` →
+`TelemetrySource::step` and emits `telemetry` (the frame), `gcs-events`
+(new log lines) and `command-result` (the vehicle's answers to commands)
+→ `bridge.js` → `app.js`, `vehicle.js`, `mission.js`. Commands go the other
+way as Tauri `invoke` calls (`arm`, `disarm`, `set_mode`, `motor_test`,
+`save_params`, `set_param`, `select_source`, ...).
 
-Veri akışı: `pompa iş parçacığı (30 Hz) → Hub::tick(dt) → TelemetrySource::step`
-→ `emit("telemetry", kare)` + `emit("gcs-events", olaylar)` → `bridge.js` →
-`app.js`. Komutlar ters yönde: `invoke("arm" | "disarm" | "set_mode" |
-"select_source" | "event_backlog")`.
+Time is an argument (the same discipline as the Oxipilot core): sources
+never read the wall clock, they get `step(dt)`. The GCS is not the core;
+the `f64` and allocation rules do not apply here.
 
-Zaman argümandır (çekirdekle aynı disiplin): kaynaklar duvar saatine bakmaz,
-`step(dt)` alır.
-GCS çekirdek değildir; `f64`/tahsis kuralları burada geçerli değildir.
+### MAVLink source
 
-### MAVLink UDP kaynağı (hazırlık katmanı)
+`src-tauri/src/mavlink_link.rs` speaks MAVLink 2 (the `mavlink` crate,
+MIT/Apache-2.0, `common` dialect only) over UDP (`0.0.0.0:14550` by
+default, SITL) or a serial / USB port (Oxipilot firmware on a board). It:
 
-Firmware'de henüz MAVLink yok. Katman şimdiden: `0.0.0.0:14550`'yi dinler,
-HEARTBEAT (arm, geçici mod eşlemesi), ATTITUDE, LOCAL_POSITION_NED,
-GLOBAL_POSITION_INT, SYS_STATUS, GPS_RAW_INT iletilerini kareye çevirir;
-Arm/Disarm'ı `COMMAND_LONG(MAV_CMD_COMPONENT_ARM_DISARM)` olarak son
-gönderen adrese yollar; 1 Hz GCS HEARTBEAT'i gönderir; 2 s veri gelmezse
-"Veri bekleniyor" der. Mod komutu reddedilir: Oxipilot'un `custom_mode`
-numaraları tanımlı değil (geçici: 0..3 = Stabilize, AltHold, PositionHold,
-Land). Kodlama `mavlink` crate'iyle (MIT/Apache-2.0, yalnızca `common`
-lehçesi) yapılır ve tamamen `mavlink_link.rs` içindedir.
+- turns HEARTBEAT (arm state, mode, critical state), ATTITUDE,
+  LOCAL_POSITION_NED, GLOBAL_POSITION_INT, SYS_STATUS, GPS_RAW_INT,
+  RC_CHANNELS, SERVO_OUTPUT_RAW, STATUSTEXT and PARAM_VALUE into the frame;
+- takes the vehicle from the first **autopilot** HEARTBEAT (not a GCS, not
+  `MAV_AUTOPILOT_INVALID`) and from then on only accepts its system id; on
+  UDP, replies go to the address that vehicle sends from, never to another
+  ground station on the network;
+- reassembles frames split across serial reads (`FrameBuffer`);
+- sends a 1 Hz GCS HEARTBEAT and reports "waiting" after 2 s without data;
+- gives every `COMMAND_LONG` (arm, disarm, mode, motor test, save,
+  bootloader reboot) a ticket and waits 1.5 s for its `COMMAND_ACK`. The
+  answer (accepted, denied, failed, unsupported, or no answer) goes to the
+  event log and to the UI, which reports a command as done only when the
+  vehicle accepted it;
+- logs repeated STATUSTEXT once: warnings and errors within 2 s, the
+  informational lines the firmware rotates within 20 s.
 
-**oxi-mavlink commit edilince GCS ona geçebilir (yol: `crates/mavlink`,
-Apache-2.0):** yalnızca `mavlink_link.rs` değişir; `TelemetrySource` ve ön
-yüz aynı kalır.
+Moving to the project's own `oxi-mavlink` crate (Oxipilot `crates/mavlink`,
+Apache-2.0) would only change this module; `TelemetrySource` and the front
+end stay as they are.
+
+## Source map
+
+| File | What it does, and what it talks to |
+|---|---|
+| `src-tauri/src/main.rs` | Entry point of the desktop app; calls `oxideck::run()` (no console window in release builds). |
+| `src-tauri/src/lib.rs` | Tauri commands the UI invokes, the 30 Hz pump thread that emits `telemetry` / `gcs-events` / `command-result`, the MCP server start-up and the main window. |
+| `src-tauri/src/telemetry.rs` | Source-independent types the UI sees as JSON (frame, events, flight modes, parameters, command answers) and the `TelemetrySource` contract. |
+| `src-tauri/src/hub.rs` | Holds the active source (none, MAVLink UDP, MAVLink serial), switches it, forwards commands and keeps the event backlog for a reloaded UI. |
+| `src-tauri/src/mavlink_link.rs` | The MAVLink 2 source over UDP or serial: decoding into the frame, parameter download, commands and their `COMMAND_ACK`, serial reconnect after a board restart. Talks to the vehicle. |
+| `src-tauri/src/recorder.rs` | The GCS log of each connection: `.tlog` (every MAVLink message received or sent) and `.events.txt`, under `Documents/OxiDeck/logs`. Arming is refused without it. |
+| `src-tauri/src/mcp.rs` | Read-only AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, logs. It cannot command the vehicle. |
+| `src-tauri/src/webview_dir.rs` | Chooses a writable WebView2 data folder (probing candidates) so a locked default folder does not stop the window from opening. |
+| `src-tauri/tests/birim.rs` | Unit tests: telemetry types, MAVLink decoding, frames split across reads, COMMAND_ACK matching and timeouts, STATUSTEXT repeats, other GCS ignored, hub. |
+| `src-tauri/tests/log_and_mcp.rs` | The GCS log files, the arming interlock without a log, and the MCP server over a real socket. |
+| `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
+| `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, VEHICLE sections, status bar. |
+| `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
+| `ui/js/bridge.js` | The only link to the back end: Tauri events and `invoke` commands, waiting for the vehicle's answer to ticketed commands; in a plain browser it has no data source. |
+| `ui/js/app.js` | UI glue: history buffer, HUD and instruments, properties panel, event log, timeline, status bar, ribbon buttons (Arm asks for confirmation), connection picker, parameter polling. |
+| `ui/js/vehicle.js` | VEHICLE tab: board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
+| `ui/js/mission.js` | MISSION tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
+| `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes and view cube. |
+| `ui/js/charts.js` | Canvas strip charts (height, climb, roll/pitch) over the last 30 s. |
+| `ui/vendor/three/` | three.js r160 (MIT), unmodified: `three.min.js`, its `LICENSE`, and `KAYNAK.txt`, the source note (download URL, version, date, why the UMD build). |
+| `derle.sh` | `cargo` wrapper for `x86_64-pc-windows-gnu` without MSVC: builds the `dlltool` and `windres` shims from `tools/` under `src-tauri/target/llvm-tools` and runs `cargo` in `src-tauri/`. |
 
 ## Lisans
 
@@ -201,8 +221,12 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
 ## Parameters and modes (MAVLink)
 
 - **Modes** use the Oxipilot `custom_mode` contract (ADR-0011 in the
-  Oxipilot repository): 2 Stabilize, 3 AltHold, 4 PositionHold, 5 Mission,
-  6 Return, 7 Land; mode buttons send `MAV_CMD_DO_SET_MODE`.
+  Oxipilot repository): 0 Disarmed, 1 Manual, 2 Stabilize, 3 AltHold,
+  4 PositionHold, 5 Mission, 6 Return, 7 Land, 8 Safety override (entered
+  by the vehicle, never commanded). Mode buttons send `MAV_CMD_DO_SET_MODE`
+  with the number; a mode the vehicle refuses (for example Land, while the
+  firmware does not take mode 7 from the ground) comes back as a
+  `COMMAND_ACK` that is not ACCEPTED and is shown in the event log.
 - **Parameters are read on connect** (`src-tauri/src/mavlink_link.rs`,
   `sync_params`): the first vehicle HEARTBEAT starts `PARAM_REQUEST_LIST`;
   indices still missing after 1.5 s are asked one by one
@@ -271,8 +295,10 @@ iş, private `oxipilot` deposuna derleme ve CI erişimidir.
   and channel number, any other as a frequency (`VTX_FREQ`).
 - **Ports** lists every UART the board has, used or free.
 - **Arm, Disarm and the mode buttons** work with the board firmware as
-  well as SITL; the vehicle's answer (armed, or refused and why) arrives
-  as a vehicle message.
+  well as SITL. Arm asks for a confirmation first. The vehicle's
+  `COMMAND_ACK` says whether the command was taken; whether the core then
+  armed (or refused, and why) arrives as HEARTBEAT and STATUSTEXT
+  ("arm refused: ...").
 - **Board over USB:** choose *MAVLink USB / serial* and pick the COM port
   from the list (refreshed while disconnected). Oxipilot firmware reports its boot status as STATUSTEXT
   (shown under *Vehicle message*; a failed boot check also raises a
@@ -319,12 +345,11 @@ bash derle.sh test --test sitl -- --ignored
 
 ## Sonraki adımlar
 
-1. **MAVLink:** oxi-mavlink (crates/mavlink) commit edilince ona geç;
-   firmware'e MAVLink çıkışı eklenince gerçek araçla dene; mod numaralarını
-   tanımla; PARAM_* ve MISSION_* protokollerini bağla.
-2. **oxi-simlink'ten canlı veri:** SITL (`sim-runner`) çıktısını UDP/MAVLink
-   üzerinden GCS'ye akıt — koşucu ile GCS arasında yalnızca ağ protokolü
-   olur.
+1. **MAVLink:** move to the project's `oxi-mavlink` crate; wire the
+   MISSION_* protocol for mission upload (PARAM_* and commands with
+   COMMAND_ACK are done).
+2. **Pre-arm status:** show each arming check once the firmware sends a
+   per-check status (today only the first refusal, as STATUSTEXT).
 3. **Harita:** çevrimdışı karo önbelleği ile 2B harita sekmesi (lisansı uygun
    karo kaynağı seçilmeli), 3B sahnede enlem/boylam ↔ NED dönüşümü.
 4. MPL-2.0 bağımlılıkları için ADR kararı (yukarıdaki uyarı).

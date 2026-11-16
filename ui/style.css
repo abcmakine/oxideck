@@ -238,6 +238,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .sb-spacer { flex: 1; }
 #sb-arm.armed { color: var(--accent); }
 #sb-arm.disarmed { color: var(--text-dim); }
+#sb-arm.stale { color: var(--text-faint); }
+/* Instruments without a live link: the last frame, greyed. */
+#hud.stale, #compass.stale, #horizon.stale { opacity: 0.35; filter: grayscale(1); }
 #sb-params.ok { color: var(--ok); }
 #sb-params.warn { color: var(--warn); }
 

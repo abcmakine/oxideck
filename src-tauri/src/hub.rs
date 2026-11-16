@@ -3,7 +3,9 @@
 //! olay geçmişini saklar. Tauri'den bağımsızdır (birim testi için).
 
 use crate::mavlink_link::{DEFAULT_LISTEN, MavlinkUdpSource};
-use crate::telemetry::{Command, Event, EventKind, LinkState, TelemetryFrame, TelemetrySource};
+use crate::telemetry::{
+    Command, CommandResult, Event, EventKind, LinkState, TelemetryFrame, TelemetrySource,
+};
 
 /// Saklanan en fazla olay (ön yüz yeniden yüklenince geri verilir).
 pub const BACKLOG_MAX: usize = 500;
@@ -94,6 +96,18 @@ impl Hub {
     /// Komutu etkin kaynağa iletir.
     pub fn command(&mut self, cmd: Command) -> Result<(), String> {
         self.source.command(cmd)
+    }
+
+    /// Sends a command and returns its ticket when the vehicle is expected
+    /// to answer it; the answer comes later from [`drain_results`](Self::drain_results).
+    pub fn command_tracked(&mut self, cmd: Command) -> Result<Option<u32>, String> {
+        self.source.command(cmd)?;
+        Ok(self.source.take_ticket())
+    }
+
+    /// Answers to ticketed commands since the last call.
+    pub fn drain_results(&mut self) -> Vec<CommandResult> {
+        self.source.drain_results()
     }
 
     /// Parameters reported by the vehicle.
