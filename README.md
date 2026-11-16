@@ -307,7 +307,10 @@ end stay as they are.
   (each MAVLink message received or sent, 8-byte big-endian microsecond
   timestamp + packet; opens in MAVExplorer/QGroundControl) and a matching
   `.events.txt` (connection, commands, refusals, vehicle messages), flushed
-  every second (`OXIDECK_LOG_DIR` overrides the folder). If the vehicle is
+  every second (`OXIDECK_LOG_DIR` overrides the folder). When Windows
+  refuses the program writes under Documents ("access denied", seen with
+  unsigned builds), the log goes to `logs` next to the executable; the
+  event log names the file. If the vehicle is
   lost with its own log, the ground side remains. **Arming is refused
   while the GCS log is not recording** (disarm is never blocked); a red
   alert shows it.
@@ -317,6 +320,17 @@ end stay as they are.
   `summarize_log`. No tool commands the vehicle; only loopback origins are
   accepted. Example client config: `{"type": "http", "url":
   "http://127.0.0.1:7845/mcp"}`.
+- **Bench commands over MCP (opt-in):** started with
+  `OXIDECK_MCP_COMMANDS=1`, the interface gains `send_command` (arm,
+  disarm, force_disarm, set_mode, set_param, save_params, request_params,
+  calibrate_gyro, calibrate_accel) for bench work with the propellers off.
+  Every use is written to the event log as "AI (MCP): ..." and passes the
+  same checks as a click (GCS log interlock, parameters loaded). There is
+  no motor test and no mission upload. Without the variable the interface
+  is read-only, as before.
+- **Source at start-up:** `OXIDECK_SOURCE=serial:COM7` (or
+  `mavlink:0.0.0.0:14550`) connects without a click, for unattended bench
+  runs.
 - **WebView2 data folder:** `OXIDECK_WEBVIEW_DIR` forces one; otherwise
   the first writable candidate is used (`webview_dir.rs`).
 - **End-to-end test** against Oxipilot's SITL (other repository):
