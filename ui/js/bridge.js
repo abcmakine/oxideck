@@ -3,17 +3,18 @@
 // opened as a plain web page it has no data source (MAVLink needs the app).
 // The rest of the UI only sees this interface.
 //
-// Commands the vehicle answers with COMMAND_ACK (arm, disarm, mode, motor
-// test, save, bootloader reboot) resolve only when the answer arrives:
-// null when the vehicle ACCEPTED, else a reason ("denied by the vehicle",
-// "no answer from the vehicle", ...). Writing the bytes is not success.
+// Commands the vehicle answers with COMMAND_ACK (arm, disarm, force
+// disarm, mode, motor test, save, bootloader reboot) resolve only when the
+// answer arrives: null when the vehicle ACCEPTED, else a reason ("denied
+// by the vehicle", "no answer from the vehicle", ...). Writing the bytes
+// is not success.
 "use strict";
 
 window.OxiBridge = (function () {
   const tauri = window.__TAURI__;
   const hasTauri = !!(tauri && tauri.core && tauri.event);
 
-  let onFrame = () => {}, onEvents = () => {};
+  let onFrame = () => {}, onEvents = () => {}, onStatus = () => {};
 
   // Command tickets waiting for the vehicle's answer, and answers that
   // arrived before their ticket was known (the pump can be faster than the
@@ -23,6 +24,10 @@ window.OxiBridge = (function () {
   // The back end gives up after 1.5 s; this only covers a source change
   // that drops the ticket.
   const ANSWER_WAIT_MS = 4000;
+  // Save and bootloader reboot: after ACCEPTED the board may answer once
+  // more (DENIED about 50 ms later, when it armed in between and did not
+  // reset). The back end hands that answer out under the same ticket.
+  const SECOND_ANSWER_MS = 400;
   const WHY = {
     TemporarilyRejected: "temporarily rejected by the vehicle",
     Denied: "denied by the vehicle",
@@ -41,26 +46,40 @@ window.OxiBridge = (function () {
     }
   }
   const verdict = (r) => (r.outcome === "Accepted" ? null : WHY[r.outcome] || String(r.outcome));
-  // Invokes a ticketed command; resolves with null only on ACCEPTED.
-  async function tracked(name, args) {
+  // The next answer for ticket `id`, or `fallback` after `ms`.
+  function answer(id, ms, fallback) {
+    if (early.has(id)) { const r = early.get(id); early.delete(id); return Promise.resolve(r); }
+    return new Promise((resolve) => {
+      const t = setTimeout(() => { waiting.delete(id); resolve(fallback); }, ms);
+      waiting.set(id, (r) => { clearTimeout(t); resolve(r); });
+    });
+  }
+  // Invokes a ticketed command; resolves with null only on ACCEPTED. With
+  // `second`, an ACCEPTED is held for SECOND_ANSWER_MS in case a refusal
+  // follows under the same ticket.
+  async function tracked(name, args, second) {
     let id;
     try { id = await tauri.core.invoke(name, args); } catch (e) { return String(e); }
     if (id == null) return null;
-    if (early.has(id)) { const r = early.get(id); early.delete(id); return verdict(r); }
-    return new Promise((resolve) => {
-      const t = setTimeout(() => { waiting.delete(id); resolve(WHY.NoAnswer); }, ANSWER_WAIT_MS);
-      waiting.set(id, (r) => { clearTimeout(t); resolve(verdict(r)); });
-    });
+    const r = await answer(id, ANSWER_WAIT_MS, { outcome: "NoAnswer" });
+    if (!second || r.outcome !== "Accepted") return verdict(r);
+    const again = await answer(id, SECOND_ANSWER_MS, null);
+    return again ? verdict(again) : null;
   }
 
   return {
     kind: hasTauri ? "tauri" : "browser",
+    // The reason a command resolves with when the vehicle DENIED it.
+    denied: WHY.Denied,
 
-    async init(frameCb, eventsCb) {
-      onFrame = frameCb; onEvents = eventsCb;
+    // statusCb gets every STATUSTEXT in order ([{time_us, severity, text}]);
+    // the frame's status_text is only the latest.
+    async init(frameCb, eventsCb, statusCb) {
+      onFrame = frameCb; onEvents = eventsCb; onStatus = statusCb || onStatus;
       if (hasTauri) {
         await tauri.event.listen("telemetry", (e) => onFrame(e.payload));
         await tauri.event.listen("gcs-events", (e) => onEvents(e.payload));
+        await tauri.event.listen("status-text", (e) => onStatus(e.payload));
         await tauri.event.listen("command-result", (e) => onResults(e.payload));
         // The back end hands back the events logged since it started.
         const backlog = await tauri.core.invoke("event_backlog");
@@ -70,13 +89,18 @@ window.OxiBridge = (function () {
       }
     },
 
-    // Command: {kind: "arm"} | {kind: "disarm"} | {kind: "reboot_bootloader"}
-    // | {kind: "mode", mode: "Land"}. null when the vehicle accepted it,
-    // else the reason.
+    // Command: {kind: "arm"} | {kind: "disarm"} | {kind: "force_disarm"}
+    // | {kind: "reboot_bootloader"} | {kind: "mode", mode: "Land"}. null when
+    // the vehicle accepted it, else the reason.
     async command(cmd) {
       if (!hasTauri) return "Not connected (browser page)";
       if (cmd.kind === "mode") return tracked("set_mode", { mode: cmd.mode });
-      return tracked(cmd.kind);
+      return tracked(cmd.kind, undefined, cmd.kind === "reboot_bootloader");
+    },
+    // Emergency stop: disarms even in the air (the caller asks first).
+    async forceDisarm() {
+      if (!hasTauri) return "Not connected (browser page)";
+      return tracked("force_disarm");
     },
 
     // Parameters: ask the vehicle for the list, read what has arrived, change one.
@@ -95,7 +119,7 @@ window.OxiBridge = (function () {
     },
     async saveParams() {
       if (!hasTauri) return "No vehicle in the browser page";
-      return tracked("save_params");
+      return tracked("save_params", undefined, true);
     },
     async calibrateAccel() {
       if (!hasTauri) return "Calibration needs the OxiDeck app and MAVLink";

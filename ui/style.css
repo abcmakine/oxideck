@@ -67,6 +67,9 @@ button, input, select { font: inherit; color: inherit; }
 .rbtn:disabled { color: var(--text-faint); cursor: default; }
 .rbtn.active { background: var(--accent-soft); border-color: var(--accent); }
 .rbtn.danger.active { background: rgba(224, 80, 80, .18); border-color: var(--bad); }
+/* The vehicle's answer to the command this button sent (a few seconds). */
+.rbtn.answer-ok { border-color: var(--ok, #50be6e); }
+.rbtn.answer-bad { border-color: var(--bad); background: rgba(224, 80, 80, .18); }
 .rfield { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--text-dim); margin-right: 6px; }
 .rfield[hidden] { display: none; }
 .rfield:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 5px; font-size: 11px; color: var(--text); }
@@ -223,8 +226,6 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 #events li i { width: 6px; height: 6px; border-radius: 1px; background: var(--text-faint); }
 #events li.k-Arming i { background: var(--accent); }
 #events li.k-ModeChange i { background: var(--c-alt); }
-#events li.k-Phase i { background: var(--text-dim); }
-#events li.k-Rc i, #events li.k-Battery i { background: var(--warn); }
 #events li.k-Failsafe i, #events li.k-Rejected i { background: var(--bad); }
 #events li.k-Failsafe { color: #f0a0a0; }
 #charts { flex: 1; width: 100%; min-height: 0; display: block; }
@@ -267,7 +268,10 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 
 /* ---------- views per tab ---------- */
 /* FLIGHT keeps the timeline; MISSION and VEHICLE use its rows too. */
-#app:not([data-view="flight"]) { grid-template-rows: 30px 78px minmax(0, 1fr) 0 22px; }
+/* The timeline is not shown outside FLIGHT (display: none takes it out of
+   the grid), so these views have four rows: a fifth, zero-height row would
+   take the status bar and leave it floating above an empty strip. */
+#app:not([data-view="flight"]) { grid-template-rows: 30px 78px minmax(0, 1fr) 22px; }
 #app:not([data-view="flight"]) #timeline { display: none; }
 .view[hidden] { display: none !important; }
 .rgroup.planned .rlabel { display: flex; gap: 6px; align-items: center; justify-content: center; }

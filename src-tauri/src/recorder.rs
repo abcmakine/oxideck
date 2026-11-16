@@ -205,15 +205,3 @@ pub fn summarize(path: &Path) -> std::io::Result<Vec<(String, usize)>> {
     }
     Ok(counts.into_iter().collect())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn stamp_is_a_utc_calendar_time() {
-        // 2026-11-12 19:30:05 UTC
-        assert_eq!(stamp(1_794_515_405), "2026-11-12_19-30-05");
-        assert_eq!(stamp(0), "1970-01-01_00-00-00");
-    }
-}

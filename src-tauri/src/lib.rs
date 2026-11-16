@@ -11,9 +11,10 @@
 //! - [`webview_dir`]: picks a writable WebView2 data folder.
 //!
 //! The front end gets a `telemetry` event at ~30 Hz, `gcs-events` when there
-//! are new log lines and `command-result` when the vehicle answers (or does
-//! not answer) a command. Commands that send a `COMMAND_LONG` return a
-//! ticket that the matching `command-result` carries.
+//! are new log lines, `status-text` with every STATUSTEXT in order and
+//! `command-result` when the vehicle answers (or does not answer) a command.
+//! Commands that send a `COMMAND_LONG` return a ticket that the matching
+//! `command-result` carries.
 //!
 //! License: GPL-3.0-or-later + commercial (README "License"). It does not
 //! depend on the core crates (core-*, oxi-log...) for now: the contract is MAVLink 2.
@@ -53,6 +54,12 @@ fn arm(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
 #[tauri::command]
 fn disarm(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::Disarm)
+}
+
+/// Emergency stop: disarms even in the air (the UI asks first).
+#[tauri::command]
+fn force_disarm(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::ForceDisarm)
 }
 
 #[tauri::command]
@@ -150,16 +157,19 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
                 let now = Instant::now();
                 let dt = now.duration_since(last).as_secs_f32();
                 last = now;
-                let (frame, events, results) = {
+                let (frame, events, status, results) = {
                     let mut hub = state.hub();
                     let (f, e) = hub.tick(dt);
-                    (f, e, hub.drain_results())
+                    (f, e, hub.drain_status(), hub.drain_results())
                 };
                 if app.emit("telemetry", frame).is_err() {
                     break; // the app is closing
                 }
                 if !events.is_empty() {
                     let _ = app.emit("gcs-events", events);
+                }
+                if !status.is_empty() {
+                    let _ = app.emit("status-text", status);
                 }
                 if !results.is_empty() {
                     let _ = app.emit("command-result", results);
@@ -274,6 +284,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             arm,
             disarm,
+            force_disarm,
             set_mode,
             select_source,
             serial_ports,

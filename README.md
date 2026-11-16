@@ -38,7 +38,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | Area | Content |
 |---|---|
 | Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **SETTINGS** (accent colour orange/blue; scene layers are in the 3D view's Layers menu) |
-| Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), port or address, Connect · MOTORS: Arm, Disarm · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
+| Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), port or address, Connect · MOTORS: Arm, Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after a confirmation) · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
 | Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Mission (Home) |
 | Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the MISSION tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. No map tiles yet: the frame carries no latitude/longitude and the app's CSP allows no external images. |
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
@@ -138,7 +138,8 @@ installed or changed on the system. With real MinGW binutils (`as`,
 
 The pump thread (30 Hz, `lib.rs`) calls `Hub::tick(dt)` →
 `TelemetrySource::step` and emits `telemetry` (the frame), `gcs-events`
-(new log lines) and `command-result` (the vehicle's answers to commands)
+(new log lines), `status-text` (every STATUSTEXT, in order) and
+`command-result` (the vehicle's answers to commands)
 → `bridge.js` → `app.js`, `vehicle.js`, `mission.js`. Commands go the other
 way as Tauri `invoke` calls (`arm`, `disarm`, `set_mode`, `motor_test`,
 `save_params`, `set_param`, `select_source`, ...). Full picture:
@@ -156,18 +157,21 @@ default, SITL) or a serial / USB port (Oxipilot firmware on a board). It:
 
 - turns HEARTBEAT (arm state, mode, critical state), ATTITUDE,
   LOCAL_POSITION_NED, GLOBAL_POSITION_INT, SYS_STATUS, GPS_RAW_INT,
-  RC_CHANNELS, SERVO_OUTPUT_RAW, STATUSTEXT and PARAM_VALUE into the frame;
+  RC_CHANNELS, SERVO_OUTPUT_RAW, STATUSTEXT and PARAM_VALUE into the frame
+  (north/east from GLOBAL_POSITION_INT latitude/longitude relative to the
+  session's first fix when there is no LOCAL_POSITION_NED);
 - takes the vehicle from the first **autopilot** HEARTBEAT (not a GCS, not
   `MAV_AUTOPILOT_INVALID`) and from then on only accepts its system id; on
   UDP, replies go to the address that vehicle sends from, never to another
   ground station on the network;
 - reassembles frames split across serial reads (`FrameBuffer`);
 - sends a 1 Hz GCS HEARTBEAT and reports "waiting" after 2 s without data;
-- gives every `COMMAND_LONG` (arm, disarm, mode, motor test, save,
-  calibration, bootloader reboot) a ticket and waits 1.5 s for its
-  `COMMAND_ACK`. The answer (accepted, denied, failed, unsupported, or no
-  answer) goes to the event log and to the UI, which reports a command as
-  done only when the vehicle accepted it;
+- gives every `COMMAND_LONG` (arm, disarm, forced disarm, mode, motor
+  test, save, calibration, bootloader reboot) a ticket and waits 1.5 s for
+  its `COMMAND_ACK`. The answer (accepted, denied, failed, unsupported, or
+  no answer) goes to the event log and to the UI, which reports a command
+  as done only when the vehicle accepted it; a second answer refusing an
+  accepted save or bootloader reboot is reported too;
 - logs repeated STATUSTEXT once: warnings and errors within 2 s, the
   informational lines the firmware rotates within 20 s.
 

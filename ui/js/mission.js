@@ -21,12 +21,13 @@ window.OxiMission = (function () {
   const STORE_KEY = "oxideck.mission.v1";
   const LABEL = { takeoff: "Takeoff", wp: "Waypoint", land: "Land", rtl: "Return" };
 
-  function create(els) {
+  function create() {
     const $ = (id) => document.getElementById(id);
     let items = load();
     let sel = items.length ? 0 : -1;
     let adding = false;
     let vehicle = null; // last frame with a reported position
+    let vehicleSig = ""; // what of it the plan shows (see update)
     let rtlAlt = null;  // RTL_RETURN_ALT from the vehicle, if read
     // view: metres per pixel and centre (north, east)
     const view = { mpp: 0.25, cn: 10, ce: 10 };
@@ -387,9 +388,15 @@ window.OxiMission = (function () {
     return {
       example,
       // Latest frame: the vehicle is drawn only if it reports a position.
+      // The plan is redrawn only when what it shows of the vehicle changed
+      // (position to the centimetre, heading to 0.01 rad), not every frame.
       update(f) {
         const v = f && f.reported && f.reported.position ? f : null;
-        if (v !== vehicle) { vehicle = v; if (plan.offsetParent) drawPlan(); }
+        const sig = v ? v.pos_ned_m[0].toFixed(2) + "," + v.pos_ned_m[1].toFixed(2) + "," + v.yaw_rad.toFixed(2) : "";
+        vehicle = v;
+        if (sig === vehicleSig) return;
+        vehicleSig = sig;
+        if (plan.offsetParent) drawPlan();
       },
       // Parameters from the vehicle (RTL_RETURN_ALT shapes the Return leg).
       params(list) {

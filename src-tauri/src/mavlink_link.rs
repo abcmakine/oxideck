@@ -26,15 +26,25 @@
 //! is requested (`PARAM_REQUEST_LIST`), as Mission Planner and QGroundControl
 //! do; indices still missing after a pause are asked one by one
 //! (`PARAM_REQUEST_READ`). Commands that act on the vehicle wait until the
-//! list is complete; disarm and the bootloader reboot never wait. When the
+//! list is complete; disarm (forced or not) and the bootloader reboot never wait. When the
 //! link goes silent the list is dropped and read again on return, because
 //! the vehicle may have restarted with other values. Every
 //! `PARAM_VALUE` is kept by index; `PARAM_SET` is answered by the vehicle with the value in
 //! effect, which replaces the stored one.
+//!
+//! **Position:** `LOCAL_POSITION_NED` is used as is. Without it,
+//! `GLOBAL_POSITION_INT` gives north/east from latitude/longitude relative
+//! to the session's first fix (equirectangular, in `f64`) and down from
+//! `relative_alt`; the origin is taken again when the vehicle restarts
+//! (its `time_boot_ms` goes back) and with every new source. Until a fix
+//! exists the position is not reported.
+//!
+//! **STATUSTEXT:** the frame carries the latest one; every one, in order,
+//! is handed out by [`TelemetrySource::drain_status`].
 
 use crate::telemetry::{
     AckOutcome, Command, CommandResult, Event, EventKind, FlightMode, FlightPhase, LinkState,
-    ParamEntry, TelemetryFrame, TelemetrySource,
+    ParamEntry, StatusText, TelemetryFrame, TelemetrySource,
 };
 use mavlink::dialects::common::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavParamType,
@@ -61,6 +71,52 @@ const PARAM_READ_BATCH: usize = 16;
 /// How long a command waits for the vehicle's `COMMAND_ACK` before it is
 /// reported as "no answer".
 pub const ACK_TIMEOUT_US: u64 = 1_500_000;
+
+/// `COMPONENT_ARM_DISARM` param2 that forces a disarm in the air (the
+/// PX4 / ArduPilot convention; Oxipilot takes it as an emergency stop).
+pub const FORCE_DISARM_PARAM2: f32 = 21196.0;
+
+/// After the vehicle ACCEPTED a save or a bootloader reboot it may answer
+/// once more (DENIED, about 50 ms later, when it armed in between and did
+/// not reset); a second answer is matched this long after the first.
+pub const SECOND_ACK_WINDOW_US: u64 = 1_000_000;
+
+/// A `LOCAL_POSITION_NED` this recent wins over `GLOBAL_POSITION_INT`.
+pub const LOCAL_POSITION_WINS_US: u64 = 1_000_000;
+
+/// STATUSTEXT lines kept for [`TelemetrySource::drain_status`] at most.
+const STATUS_QUEUE_MAX: usize = 64;
+
+/// Metres per degree of latitude (and of longitude at the equator), the
+/// constant the Oxipilot SITL uses for its GLOBAL_POSITION_INT.
+const M_PER_DEG: f64 = 111_320.0;
+
+/// Latitude/longitude in degrees from `*_1e7` integers, or `None` when
+/// they carry no fix (0/0, or out of range such as `i32::MAX`).
+pub fn fix_deg(lat_1e7: i32, lon_1e7: i32) -> Option<(f64, f64)> {
+    if (lat_1e7, lon_1e7) == (0, 0)
+        || lat_1e7.unsigned_abs() > 900_000_000
+        || lon_1e7.unsigned_abs() > 1_800_000_000
+    {
+        return None;
+    }
+    Some((f64::from(lat_1e7) * 1e-7, f64::from(lon_1e7) * 1e-7))
+}
+
+/// North/east metres of `fix` from `origin` (both in degrees),
+/// equirectangular: well under 1 % off within a few kilometres.
+pub fn north_east_m(origin: (f64, f64), fix: (f64, f64)) -> (f32, f32) {
+    let north = (fix.0 - origin.0) * M_PER_DEG;
+    let mut dlon = fix.1 - origin.1;
+    if dlon > 180.0 {
+        dlon -= 360.0;
+    } else if dlon < -180.0 {
+        dlon += 360.0;
+    }
+    let east = dlon * M_PER_DEG * origin.0.to_radians().cos();
+    #[allow(clippy::cast_possible_truncation, reason = "metres near home")]
+    (north as f32, east as f32)
+}
 
 /// `custom_mode` -> mode (Oxipilot contract; unknown numbers are `None`).
 pub fn mode_from_custom(custom_mode: u32) -> Option<FlightMode> {
@@ -148,8 +204,20 @@ pub struct MavlinkState {
     vehicle_msgs: u64,
     /// Commands waiting for their `COMMAND_ACK`, oldest first.
     acks: Vec<PendingAck>,
+    /// Saves and bootloader reboots the vehicle ACCEPTED (`sent_us` = when),
+    /// kept for [`SECOND_ACK_WINDOW_US`] in case a second answer follows.
+    settled: Vec<PendingAck>,
     /// Answers not handed out yet.
     results: Vec<CommandResult>,
+    /// STATUSTEXT lines not handed out yet, oldest first.
+    status_queue: Vec<StatusText>,
+    /// First GLOBAL_POSITION_INT fix of this session (degrees): the origin
+    /// of north/east.
+    origin: Option<(f64, f64)>,
+    /// `time_boot_ms` of the last GLOBAL_POSITION_INT (restart detection).
+    global_boot_ms: Option<u32>,
+    /// When LOCAL_POSITION_NED last arrived.
+    local_pos_us: Option<u64>,
 }
 
 /// Most STATUSTEXT kinds remembered.
@@ -190,7 +258,12 @@ impl MavlinkState {
             status_seen: Vec::new(),
             vehicle_msgs: 0,
             acks: Vec::new(),
+            settled: Vec::new(),
             results: Vec::new(),
+            status_queue: Vec::new(),
+            origin: None,
+            global_boot_ms: None,
+            local_pos_us: None,
         }
     }
 
@@ -250,6 +323,17 @@ impl MavlinkState {
     }
 
     fn resolve(&mut self, now_us: u64, p: PendingAck, outcome: AckOutcome) {
+        if outcome == AckOutcome::Accepted
+            && matches!(
+                p.command,
+                MavCmd::MAV_CMD_PREFLIGHT_STORAGE | MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN
+            )
+        {
+            self.settled.push(PendingAck {
+                sent_us: now_us,
+                ..p.clone()
+            });
+        }
         // A held motor test repeats every 250 ms: only its problems are logged.
         let quiet = p.command == MavCmd::MAV_CMD_DO_MOTOR_TEST && outcome == AckOutcome::Accepted;
         if !quiet {
@@ -276,6 +360,8 @@ impl MavlinkState {
     /// Reports the commands that waited longer than [`ACK_TIMEOUT_US`] as
     /// "no answer".
     pub fn expire_acks(&mut self, now_us: u64) {
+        self.settled
+            .retain(|p| now_us.saturating_sub(p.sent_us) <= SECOND_ACK_WINDOW_US);
         while let Some(i) = self
             .acks
             .iter()
@@ -289,6 +375,41 @@ impl MavlinkState {
     /// Takes the answers received or timed out since the last call.
     pub fn drain_results(&mut self) -> Vec<CommandResult> {
         core::mem::take(&mut self.results)
+    }
+
+    /// Takes the STATUSTEXT lines received since the last call, oldest first.
+    pub fn drain_status(&mut self) -> Vec<StatusText> {
+        core::mem::take(&mut self.status_queue)
+    }
+
+    /// A `COMMAND_ACK` with no command waiting for it: if it is a second
+    /// answer to a save or bootloader reboot the vehicle already accepted,
+    /// a refusal is logged and handed out under the same ticket (the
+    /// vehicle armed in between and did not reset).
+    fn second_answer(&mut self, now_us: u64, command: MavCmd, outcome: AckOutcome) {
+        let Some(i) = self.settled.iter().position(|p| {
+            p.command == command && now_us.saturating_sub(p.sent_us) <= SECOND_ACK_WINDOW_US
+        }) else {
+            return;
+        };
+        let p = self.settled.remove(i);
+        if outcome == AckOutcome::Accepted {
+            return;
+        }
+        self.push(
+            now_us,
+            EventKind::Rejected,
+            format!(
+                "Vehicle {} after accepting: {} (it armed in between; nothing was reset)",
+                outcome.describe(),
+                p.label
+            ),
+        );
+        self.results.push(CommandResult {
+            id: p.id,
+            command: p.label,
+            outcome,
+        });
     }
 
     /// Applies one message. Returns whether it came from the vehicle (its
@@ -363,6 +484,8 @@ impl MavlinkState {
                     if let Some(i) = self.acks.iter().position(|p| p.command == ack.command) {
                         let p = self.acks.remove(i);
                         self.resolve(now_us, p, outcome);
+                    } else {
+                        self.second_answer(now_us, ack.command, outcome);
                     }
                 }
                 None => {
@@ -382,16 +505,37 @@ impl MavlinkState {
                 f.pos_ned_m = [p.x, p.y, p.z];
                 f.vel_ned_mps = [p.vx, p.vy, p.vz];
                 f.reported.position = true;
+                self.local_pos_us = Some(now_us);
             }
             MavMessage::GLOBAL_POSITION_INT(g) => {
-                // Without a local position, at least show height and velocity.
-                f.reported.position = true;
-                f.pos_ned_m[2] = -(g.relative_alt as f32) * 1e-3;
-                f.vel_ned_mps = [
-                    f32::from(g.vx) * 0.01,
-                    f32::from(g.vy) * 0.01,
-                    f32::from(g.vz) * 0.01,
-                ];
+                let local = self
+                    .local_pos_us
+                    .is_some_and(|t| now_us.saturating_sub(t) <= LOCAL_POSITION_WINS_US);
+                // A restarted vehicle counts its boot time from zero again
+                // (and may stand somewhere else): its next fix is the origin.
+                if self
+                    .global_boot_ms
+                    .is_some_and(|t| g.time_boot_ms.saturating_add(1_000) < t)
+                {
+                    self.origin = None;
+                    if !local {
+                        f.reported.position = false;
+                    }
+                }
+                self.global_boot_ms = Some(g.time_boot_ms);
+                if let (false, Some(fix)) = (local, fix_deg(g.lat, g.lon)) {
+                    let origin = *self.origin.get_or_insert(fix);
+                    let (north, east) = north_east_m(origin, fix);
+                    #[allow(clippy::cast_precision_loss, reason = "millimetres of height")]
+                    let down = -(g.relative_alt as f32) * 1e-3;
+                    f.pos_ned_m = [north, east, down];
+                    f.vel_ned_mps = [
+                        f32::from(g.vx) * 0.01,
+                        f32::from(g.vy) * 0.01,
+                        f32::from(g.vz) * 0.01,
+                    ];
+                    f.reported.position = true;
+                }
             }
             MavMessage::SERVO_OUTPUT_RAW(o) => {
                 f.motor_out = [
@@ -438,9 +582,13 @@ impl MavlinkState {
                     f.battery_v = f32::from(s.voltage_battery) * 1e-3;
                     f.reported.battery = true;
                 }
-                if s.battery_remaining >= 0 {
-                    f.battery_pct = f32::from(s.battery_remaining);
-                }
+                // -1: the vehicle does not know its remaining charge.
+                f.reported.battery_pct = f.reported.battery && s.battery_remaining >= 0;
+                f.battery_pct = if f.reported.battery_pct {
+                    f32::from(s.battery_remaining.min(100))
+                } else {
+                    0.0
+                };
             }
             MavMessage::STATUSTEXT(st) => {
                 let mut text = [0u8; 50];
@@ -449,8 +597,16 @@ impl MavlinkState {
                 self.frame.status_text = text;
                 let end = text.iter().position(|&b| b == 0).unwrap_or(50);
                 let msg = String::from_utf8_lossy(&text[..end]).into_owned();
-                // Repeats of a kind are logged once (see `status_is_new`).
                 let sev = st.severity as u8;
+                if self.status_queue.len() >= STATUS_QUEUE_MAX {
+                    self.status_queue.remove(0);
+                }
+                self.status_queue.push(StatusText {
+                    time_us: now_us,
+                    severity: sev,
+                    text: msg.clone(),
+                });
+                // Repeats of a kind are logged once (see `status_is_new`).
                 if self.status_is_new(now_us, sev, status_key(sev, &msg)) {
                     let kind = if sev <= 3 {
                         EventKind::Failsafe
@@ -825,6 +981,19 @@ pub fn arm_command(target: (u8, u8), arm: bool) -> MavMessage {
     })
 }
 
+/// COMMAND_LONG that disarms even in the air (param1 0, param2
+/// [`FORCE_DISARM_PARAM2`]): the motors stop at once.
+pub fn force_disarm_command(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: 0.0,
+        param2: FORCE_DISARM_PARAM2,
+        command: MavCmd::MAV_CMD_COMPONENT_ARM_DISARM,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
 /// The GCS HEARTBEAT.
 pub fn gcs_heartbeat() -> MavMessage {
     MavMessage::HEARTBEAT(HEARTBEAT_DATA {
@@ -1149,6 +1318,7 @@ fn command_label(cmd: &Command) -> String {
     match cmd {
         Command::Arm => "Arm".into(),
         Command::Disarm => "Disarm".into(),
+        Command::ForceDisarm => "Force disarm".into(),
         Command::SetMode(m) => format!("mode {}", m.label()),
         Command::RebootToBootloader => "reboot to bootloader".into(),
         Command::RequestParams => "read parameters".into(),
@@ -1231,6 +1401,16 @@ impl TelemetrySource for MavlinkSource {
         self.state.drain_results()
     }
 
+    fn drain_status(&mut self) -> Vec<StatusText> {
+        self.state.drain_status()
+    }
+
+    fn record_events(&mut self, events: &[Event]) {
+        if let Some(r) = self.rec.as_mut() {
+            r.events(events);
+        }
+    }
+
     fn command(&mut self, cmd: Command) -> Result<(), String> {
         self.ticket = None;
         let target = self.state.target();
@@ -1245,9 +1425,13 @@ impl TelemetrySource for MavlinkSource {
             Command::SetMode(FlightMode::SafetyOverride) => {
                 Err("safety override is entered by the vehicle; it cannot be commanded".into())
             }
+            Command::SetMode(FlightMode::Disarmed) => Err(
+                "mode 0 (Disarmed) is not a mode the vehicle accepts; disarming is the Disarm command"
+                    .into(),
+            ),
             // Like Mission Planner / QGroundControl: act on the vehicle only
-            // once its parameters are known. Disarm and the bootloader
-            // reboot never wait.
+            // once its parameters are known. Disarm (forced or not) and the
+            // bootloader reboot never wait.
             Command::Arm | Command::SetMode(_) | Command::SetParam { .. } | Command::SaveParams
                 if target.is_some() && !self.state.params_complete() =>
             {
@@ -1257,6 +1441,7 @@ impl TelemetrySource for MavlinkSource {
                 ))
             }
             Command::Arm | Command::Disarm => need().map(|t| arm_command(t, cmd == Command::Arm)),
+            Command::ForceDisarm => need().map(force_disarm_command),
             Command::SetMode(m) => need().map(|t| mode_command(t, *m)),
             Command::RebootToBootloader => need().map(reboot_to_bootloader),
             Command::SaveParams => need().map(save_params),

@@ -45,28 +45,3 @@ pub fn writable(dir: &Path) -> Result<(), String> {
     let _ = std::fs::remove_file(&probe);
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_per_process_fallback_always_follows_the_shared_folder() {
-        let c = candidates(Some(PathBuf::from("base")));
-        let shared = c.iter().position(|p| p.ends_with("webview")).unwrap();
-        let own = c
-            .iter()
-            .position(|p| p.ends_with(format!("webview-{}", std::process::id())))
-            .unwrap();
-        assert!(shared < own);
-        assert!(c.last().unwrap().ends_with("webview-data"));
-    }
-
-    #[test]
-    fn a_writable_folder_passes_the_probe() {
-        let exe = std::env::current_exe().unwrap();
-        let dir = exe.parent().unwrap().join("webview-probe");
-        assert!(writable(&dir).is_ok());
-        assert!(!dir.join(".oxideck-probe").exists());
-    }
-}

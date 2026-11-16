@@ -30,14 +30,14 @@ Code: `src-tauri/src/mavlink_link.rs` (back end), `ui/js/vehicle.js`
 | `HEARTBEAT` | `base_mode & SAFETY_ARMED`, `custom_mode`, `system_status == CRITICAL`, `mavtype`, `autopilot` | `armed`, `mode` (+ `reported.mode` when the number is known), `vehicle_critical`; vehicle identification; events on change |
 | `ATTITUDE` | `roll`, `pitch`, `yaw`, `rollspeed`, `pitchspeed`, `yawspeed` | `roll_rad`, `pitch_rad`, `yaw_rad`, `rate_rps` |
 | `LOCAL_POSITION_NED` | `x y z`, `vx vy vz` | `pos_ned_m`, `vel_ned_mps`, `reported.position` |
-| `GLOBAL_POSITION_INT` | `relative_alt` (mm), `vx vy vz` (cm/s) | `pos_ned_m[2]` (down = -height), `vel_ned_mps`, `reported.position`; latitude/longitude are ignored |
-| `SYS_STATUS` | `voltage_battery` (mV, 65535 = none), `battery_remaining` (%, -1 = none) | `battery_v` + `reported.battery`, `battery_pct` |
+| `GLOBAL_POSITION_INT` | `lat`, `lon` (1e-7 deg; 0/0 or out of range = no fix), `relative_alt` (mm), `vx vy vz` (cm/s), `time_boot_ms` | only with a fix and no `LOCAL_POSITION_NED` in the last second: `pos_ned_m` (north/east from the session's first fix, equirectangular; down = -height), `vel_ned_mps`, `reported.position`. `time_boot_ms` going back (a restart) takes a new origin |
+| `SYS_STATUS` | `voltage_battery` (mV, 65535 = none), `battery_remaining` (%, -1 = none) | `battery_v` + `reported.battery`; `battery_pct` + `reported.battery_pct` only when not -1 |
 | `GPS_RAW_INT` | `satellites_visible` (255 = unknown → 0) | `gnss_sats`, `reported.gnss` |
 | `RC_CHANNELS` | `chan1_raw`..`chan16_raw`, `chancount`, `rssi` (0..254, 255 unknown) | `rc_channels`, `rc_count`, `rc_lq_pct` (rssi × 100 / 254), `reported.rc`, `rc_ok` |
 | `SERVO_OUTPUT_RAW` | `servo1_raw`..`servo8_raw` | `motor_out` (Motors card bars) |
-| `STATUSTEXT` | `severity`, `text` | `status_text` (latest only); an event once per kind (see [STATUSTEXT](#statustext)) |
+| `STATUSTEXT` | `severity`, `text` | `status_text` (latest); every line in order as the `status-text` event (VEHICLE cards); an event-log line once per kind (see [STATUSTEXT](#statustext)) |
 | `PARAM_VALUE` | `param_id`, `param_value`, `param_type`, `param_index`, `param_count` | parameter table by index; `updates` count; `params_received` / `params_total` |
-| `COMMAND_ACK` | `command`, `result` | resolves the oldest pending command with that id; `IN_PROGRESS` restarts its timeout |
+| `COMMAND_ACK` | `command`, `result` | resolves the oldest pending command with that id; `IN_PROGRESS` restarts its timeout. Within 1 s after an ACCEPTED save or bootloader reboot, a second answer for it is matched to the same ticket: a refusal is logged and handed to the UI |
 
 Ignored from anyone: `COMMAND_LONG`, `COMMAND_INT`, `PARAM_SET`,
 `PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ` (only a GCS sends them).
@@ -60,7 +60,7 @@ Same numbers as the firmware contract (`mode_from_custom`,
 
 | Value | OxiDeck `FlightMode` | Label | Ribbon button |
 |---|---|---|---|
-| 0 | `Disarmed` | Disarmed | - |
+| 0 | `Disarmed` | Disarmed | - (refused by OxiDeck if asked: disarming is the Disarm command) |
 | 1 | `Manual` | Manual | - (mode slot only) |
 | 2 | `Stabilize` | Stabilize | Stabilize |
 | 3 | `AltHold` | Altitude hold | AltHold |
@@ -80,10 +80,11 @@ vehicle; unlisted params are 0.
 | OxiDeck command | MAVLink | Params | OxiDeck gates |
 |---|---|---|---|
 | `Arm` | `COMPONENT_ARM_DISARM` (400) | p1 1 | GCS log must be recording; parameter list complete |
-| `Disarm` | `COMPONENT_ARM_DISARM` (400) | p1 0 (p2 0: never forced) | none |
-| `SetMode(m)` | `DO_SET_MODE` (176) | p1 1 (custom mode enabled), p2 = custom mode | not `SafetyOverride`; parameter list complete |
+| `Disarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 0 | none |
+| `ForceDisarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 21196 (forced: the motors stop even in the air) | none; UI: offered only after a Disarm was DENIED, behind a `confirm()` |
+| `SetMode(m)` | `DO_SET_MODE` (176) | p1 1 (custom mode enabled), p2 = custom mode | not `SafetyOverride`, not `Disarmed`; parameter list complete; UI: Land only while armed and linked |
 | `RebootToBootloader` | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | p1 3 | none (UI asks for confirmation) |
-| `SaveParams` | `PREFLIGHT_STORAGE` (245) | p1 1 | parameter list complete |
+| `SaveParams` | `PREFLIGHT_STORAGE` (245) | p1 1 | parameter list complete; the bridge waits 400 ms after ACCEPTED for a second answer |
 | `CalibrateGyro` | `PREFLIGHT_CALIBRATION` (241) | p1 1 | UI: linked and disarmed |
 | `CalibrateAccel` | `PREFLIGHT_CALIBRATION` (241) | p5 1 | UI: linked and disarmed |
 | `MotorTest` | `DO_MOTOR_TEST` (209) | p1 output (1-based), p2 0 (percent), p3 throttle %, p4 timeout s, p5 1, p6 2 (board order) | percent 0..100, timeout clamped 0.1..3 s; UI: propellers-off box |
@@ -161,6 +162,8 @@ every 14 s), so the 20 s window must stay above the rotation period.
 | GCS heartbeat | 1 s (`HEARTBEAT_PERIOD_US`) | `mavlink_link.rs` |
 | COMMAND_ACK wait | 1.5 s (`ACK_TIMEOUT_US`), restarted by `IN_PROGRESS` | `mavlink_link.rs` |
 | Bridge gives up on a ticket | 4 s (`ANSWER_WAIT_MS`) | `bridge.js` |
+| Second answer after an accepted save / bootloader reboot | matched for 1 s (`SECOND_ACK_WINDOW_US`); the bridge waits 400 ms (`SECOND_ANSWER_MS`) | `mavlink_link.rs`, `bridge.js` |
+| `LOCAL_POSITION_NED` wins over `GLOBAL_POSITION_INT` | 1 s since the last one (`LOCAL_POSITION_WINS_US`) | `mavlink_link.rs` |
 | Parameter retry | 1.5 s without progress (`PARAM_RETRY_US`), 16 indices per batch | `mavlink_link.rs` |
 | Serial reopen | 1 s (`SERIAL_REOPEN_US`) while no data | `mavlink_link.rs` |
 | Parameter echo (live write) | 2.5 s (`LIVE_WAIT_MS`), checked every 500 ms | `vehicle.js` |
@@ -174,34 +177,26 @@ every 14 s), so the 20 s window must stay above the rotation period.
 ## Disagreements with the firmware contract
 
 Listed, not fixed. "Contract" is oxipilot
-`docs/book/src/reference/mavlink.md` as of this writing.
+`docs/book/src/reference/mavlink.md` as of this writing. Resolved since
+the last list: north/east from `GLOBAL_POSITION_INT`, the forced disarm
+(param2 21196), the second ACK after save / bootloader reboot, mode 0
+refused by OxiDeck; the contract now lists `GLOBAL_POSITION_INT` (SITL),
+and the roadmap statements once listed here have been corrected.
 
-1. **`GLOBAL_POSITION_INT` is missing from the contract's message table**,
-   yet the SITL sends it (10 Hz, `sim/runner/src/mavlink_link.rs`) and
-   OxiDeck depends on it for height and velocity with the SITL.
-2. **Messages OxiDeck decodes that no side sends:** `LOCAL_POSITION_NED`,
-   `SYS_STATUS`, `GPS_RAW_INT`. Battery, satellites and north/east
-   position are therefore always "not reported" (or, for north/east, see
-   the next item).
-3. **Position from `GLOBAL_POSITION_INT` sets only the down axis**, but
-   `reported.position` becomes true, so the UI shows north/east 0 m, a
-   home distance of 0 and a vertical-only trail as if they were data.
-4. **Disarm in the air:** the firmware refuses an unforced disarm while
-   flying and accepts param2 21196 as a forced emergency stop. OxiDeck
-   always sends param2 0; it has no forced disarm.
-5. **Second ACK after save / bootloader reboot:** the board may send a
-   second `COMMAND_ACK` (DENIED) about 50 ms after ACCEPTED if the vehicle
-   armed meanwhile. OxiDeck resolves the ticket on the first ACK and
-   drops the second (no pending command matches), so that DENIED is never
-   shown.
-6. **`PREFLIGHT_REBOOT_SHUTDOWN` param1 1** (deliberate restart that clears
+1. **Messages OxiDeck decodes that no side sends:** `LOCAL_POSITION_NED`,
+   `SYS_STATUS`, `GPS_RAW_INT`. Battery and satellites are therefore
+   always "not reported"; the board sends no position at all (the SITL
+   sends `GLOBAL_POSITION_INT`).
+2. **`PREFLIGHT_REBOOT_SHUTDOWN` param1 1** (deliberate restart that clears
    the unexpected-reset arming block) is named by OxiDeck (disabled Reboot
    button tooltip, [roadmap.md](roadmap.md) "F15d"); the contract lists
    only param1 3 (bootloader) and 99 (bench watchdog test).
-7. **`DO_SET_MODE` 0 and 8:** the board denies both. OxiDeck refuses 8
-   itself but its `set_mode` command accepts `Disarmed` (0); no button
-   sends it.
-8. **STATUSTEXT format:** the contract describes the rotating board lines
+3. **Land (mode 7):** resolved with the firmware's "Audit 3" change
+   (2026-11-16): Land works from any armed mode, is refused while
+   disarmed (`refused: not armed`), and the COMMAND_ACK carries the
+   core's answer. The ribbon Land button is enabled only while armed and
+   linked. A firmware older than that change refuses Land.
+4. **STATUSTEXT format:** the contract describes the rotating board lines
    in prose only; OxiDeck depends on exact prefixes and number layouts
    ([table above](#statustext)), which are defined only by the firmware
    source. Lines in the rotation OxiDeck does not parse: motor outputs /
@@ -209,16 +204,10 @@ Listed, not fixed. "Contract" is oxipilot
    warning, the core's `mode ... -> ...` lines (filed as `other`).
    OxiDeck also matches a `no SmartAudio answer` wording the firmware does
    not send.
-9. **Outdated statements in OxiDeck's [roadmap.md](roadmap.md):** "the
-   firmware heartbeat sends `custom_mode` 0" (the contract: the mode from
-   the core); "Parameters (48)" (the core has 64, the board 70 with
-   `SERn_ALLOW`); "Calibration (accel, mag, level): no" and "DShot / motor
-   test: no" (both are in the contract and wired in OxiDeck); "Battery:
-   no SYS_STATUS" still holds.
-10. **Not used by OxiDeck** although in the contract: `SET_MODE`,
-    `MANUAL_CONTROL`, `NAV_TAKEOFF`, `NAV_LAND`, `MISSION_START`,
-    `USER_1` (ESC beep), the mission protocol.
-11. **Unknown parameter names get no answer** (contract). OxiDeck's live
-    writes report "no answer" after 2.5 s; the Parameters page and
-    *Save and reboot* send without waiting for an echo, so a write to an
-    unknown name is not reported there.
+5. **Not used by OxiDeck** although in the contract: `SET_MODE`,
+   `MANUAL_CONTROL`, `NAV_TAKEOFF`, `NAV_LAND`, `MISSION_START`,
+   `USER_1` (ESC beep), the mission protocol.
+6. **Unknown parameter names get no answer** (contract). OxiDeck's live
+   writes report "no answer" after 2.5 s; the Parameters page and
+   *Save and reboot* send without waiting for an echo, so a write to an
+   unknown name is not reported there.

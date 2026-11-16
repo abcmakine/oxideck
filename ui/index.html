@@ -46,18 +46,18 @@
       </div>
       <div class="rgroup">
         <div class="rbtns">
-          <button class="rbtn" id="btn-arm"><i class="ic ic-power"></i><span>Arm</span></button>
-          <button class="rbtn" id="btn-disarm"><i class="ic ic-stop"></i><span>Disarm</span></button>
+          <button class="rbtn" id="btn-arm" data-tip="Arm the motors (asks first)"><i class="ic ic-power"></i><span>Arm</span></button>
+          <button class="rbtn" id="btn-disarm" data-tip="Disarm the motors; if the vehicle refuses (in the air), a forced disarm is offered"><i class="ic ic-stop"></i><span>Disarm</span></button>
         </div>
         <div class="rlabel">MOTORS</div>
       </div>
       <div class="rgroup">
         <div class="rbtns" id="mode-buttons">
-          <button class="rbtn" data-mode="Stabilize"><i class="ic ic-gyro"></i><span>Stabilize</span></button>
-          <button class="rbtn" data-mode="AltHold"><i class="ic ic-alt"></i><span>AltHold</span></button>
-          <button class="rbtn" data-mode="PositionHold"><i class="ic ic-pin"></i><span>PosHold</span></button>
-          <button class="rbtn" data-mode="ReturnToLaunch"><i class="ic ic-home"></i><span>Return</span></button>
-          <button class="rbtn" data-mode="Land"><i class="ic ic-land"></i><span>Land</span></button>
+          <button class="rbtn" data-mode="Stabilize" data-tip="Stabilize (mode 2)"><i class="ic ic-gyro"></i><span>Stabilize</span></button>
+          <button class="rbtn" data-mode="AltHold" data-tip="Altitude hold (mode 3)"><i class="ic ic-alt"></i><span>AltHold</span></button>
+          <button class="rbtn" data-mode="PositionHold" data-tip="Position hold (mode 4)"><i class="ic ic-pin"></i><span>PosHold</span></button>
+          <button class="rbtn" data-mode="ReturnToLaunch" data-tip="Return to launch (mode 6)"><i class="ic ic-home"></i><span>Return</span></button>
+          <button class="rbtn" data-mode="Land" data-tip="Land is not available: no live link to the vehicle" disabled><i class="ic ic-land"></i><span>Land</span></button>
         </div>
         <div class="rlabel">MODE</div>
       </div>
@@ -275,8 +275,6 @@
       <button data-sec="sensors">Sensors</button>
       <button data-sec="vtx">VTX</button>
       <button data-sec="params">Parameters</button>
-      <div class="vnav-head">PLANNED</div>
-      <button disabled title="Calibration: planned">Sensors</button>
     </nav>
     <div class="vsec" data-sec="summary">
       <div class="cards">
