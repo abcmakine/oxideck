@@ -2,10 +2,19 @@
 #
 # OxiDeck CI: licence gate, format, lint, unit tests. Runs on Windows (MSVC);
 # WebView2 is preinstalled; on MSVC derle.sh only calls cargo.
+#
+# Minutes are limited (free plan) and a Windows minute counts double, so a
+# branch with an open pull request is built once (by `pull_request`) and
+# `push` builds only main. Everything stays in one Windows job on purpose:
+# Windows is the platform the app ships on, lint and tests share one
+# compiled dependency tree here, and a second (Linux) job for lint would
+# compile Tauri again (with extra system packages) while the Windows
+# build would still be needed for the tests.
 name: ci
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -13,7 +22,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -32,6 +41,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          # Only main writes the cache; pull requests read it.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Third-party licences
         run: bash tools/lisans-kapisi.sh
       - name: Format
