@@ -262,7 +262,7 @@
     </aside>
   </main>
 
-  <!-- VEHICLE: board and firmware, arming checks, failsafe chain, estimator, compliance -->
+  <!-- VEHICLE: board and firmware, pre-flight checklist, failsafe chain, estimator, compliance; setup sections; flight logs -->
   <main id="vehicle-view" class="view" data-view="vehicle" hidden>
     <!-- One topic at a time: the menu picks the section (setup pages will
          keep coming: radio, VTX, motors, sensors...). -->
@@ -275,6 +275,7 @@
       <button data-sec="sensors">Sensors</button>
       <button data-sec="vtx">VTX</button>
       <button data-sec="params">Parameters</button>
+      <button data-sec="logs">Logs</button>
     </nav>
     <div class="vsec" data-sec="summary">
       <div class="cards">
@@ -282,9 +283,9 @@
           <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
           <div class="card-body" id="vh-board"></div>
         </section>
-        <section class="card" id="card-arm">
-          <div class="panel-head">ARMING CHECKS <span class="chip part">PARTIAL</span></div>
-          <div class="card-body" id="vh-arm"></div>
+        <section class="card" id="card-preflight">
+          <div class="panel-head">PRE-FLIGHT CHECKLIST <span class="chip part">PARTLY REPORTED</span></div>
+          <div class="card-body" id="vh-preflight"></div>
         </section>
         <section class="card wide" id="card-failsafe">
           <div class="panel-head">FAILSAFE CHAIN <span class="chip part">PARAMETERS ONLY</span></div>
@@ -357,6 +358,14 @@
         <section class="card" id="card-motors">
           <div class="panel-head">MOTORS <span class="chip live">OUTn_FUNC / MOT_REV / DO_MOTOR_TEST</span></div>
           <div class="card-body" id="vh-motors"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="logs" hidden>
+      <div class="cards single">
+        <section class="card" id="card-logs">
+          <div class="panel-head">FLIGHT LOGS ON THE VEHICLE <span class="chip live">LOG_REQUEST_LIST / LOG_DATA</span></div>
+          <div class="card-body" id="vh-logs"></div>
         </section>
       </div>
     </div>

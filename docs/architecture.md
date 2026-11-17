@@ -127,7 +127,9 @@ Implementations today: `IdleSource` (hub.rs) and `MavlinkSource`
   bootloader reboots already ACCEPTED (`settled`, for a second answer),
   their answers (`results`), the position origin (`origin`, the first
   GLOBAL_POSITION_INT fix; `global_boot_ms`, `local_pos_us`), queued
-  events.
+  events, the pre-flight tracker (`preflight`: the checklist's STATUSTEXT
+  lines, last arm refusal, RC, attitude and SYS_STATUS with their times)
+  and the vehicle log client (`logs`, `vehicle_logs::LogClient`).
 - `MavlinkSource`: the `TelemetrySource`. Owns a `Transport`
   (`Udp { socket, peer }` or `Serial { port, name, tried_us, rx }`), the
   `MavlinkState`, the `Recorder` (GCS log), the GCS sequence number, the
@@ -154,9 +156,12 @@ state.expire_acks(now)     commands older than ACK_TIMEOUT_US -> NoAnswer
 link = state.link_state()  Connected if a vehicle message came in the last 2 s
 reopen_serial(link)        serial only: while not Connected, close + reopen the
                            port by name every SERIAL_REOPEN_US (1 s)
-on link change             event; if not Connected: forget_params(), param_sync = None
+on link change             event; if not Connected: forget_params(), link_lost()
+                           (checklist tracker cleared, log transfer failed), param_sync = None
 GCS HEARTBEAT              every HEARTBEAT_PERIOD_US (1 s) once there is a peer/port
 sync_params()              while Connected, until the list is complete
+pump_logs()                send what the log client asks for (LOG_REQUEST_*), write a
+                           finished download to its file, log the end of an operation
 build the frame            copy of state.frame + time_us, link, phase Unknown,
                            rc_ok, logging (rec.is_some()), params_received/total
 ```
@@ -405,6 +410,12 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 | `serial_ports` | - | `Vec<String>` | `mavlink_link::serial_ports` (natural order) |
 | `params` | - | `Vec<ParamEntry>` | `Hub::params` |
 | `event_backlog` | - | `Vec<Event>` | `Hub::backlog` |
+| `preflight` | - | `preflight::Checklist` | `Hub::preflight` → `TelemetrySource::preflight` (idle source: everything but link and log unknown) |
+| `log_list` | - | `Result<(), String>` | `LogCommand::List`; refused without a link, while armed or busy |
+| `log_download` | `id: u16, size: u32, time_utc: u32` | `Result<bool, String>` | async: the "Save as" dialog (`rfd`, `.oxl` added when missing), then `LogCommand::Download`; `false` when the dialog was closed |
+| `log_cancel` | - | `Result<(), String>` | `LogCommand::Cancel` (sends `LOG_REQUEST_END`) |
+| `log_status` | - | `Option<vehicle_logs::LogStatus>` | `Hub::log_status` (`null` without a MAVLink source) |
+| `log_reveal` | - | `Result<(), String>` | Explorer `/select,` on the path of the last saved log (never a path from the page) |
 
 ## Events to the webview
 
@@ -436,6 +447,7 @@ UI must show "not reported", never the value.
 |---|---|---|
 | `src-tauri/tests/birim.rs` | nothing (loopback UDP sockets) | telemetry types, decoding, `FrameBuffer`, ACK matching and timeout, STATUSTEXT repeat window, other GCS ignored, parameter gating and retries, battery percentage, position from latitude/longitude, forced disarm, STATUSTEXT queue, second ACK, mode 0 refusal, hub notes, `webview_dir` |
 | `src-tauri/tests/log_and_mcp.rs` | nothing; one `#[ignore]` test needs a board (`OXIDECK_TEST_PORT`) | recorder files, arming interlock without a log, MCP over a real socket |
+| `src-tauri/tests/preflight_and_logs.rs` | nothing (one loopback UDP test) | every checklist item from present, missing, stale and refused data; the log client against a fake vehicle that drops and reorders entries and chunks: list, download, frozen size of the running boot, changed list, armed refusal, arming mid-download, cancel, silence, foreign chunks; the whole path through `MavlinkUdpSource` to a file |
 | `src-tauri/tests/sitl.rs` | nothing, except two `#[ignore]` tests: Oxipilot `sim-runner --mavlink 127.0.0.1:14560`, or a board on `OXIDECK_TEST_PORT` | parameters, STATUSTEXT, `reported` flags, end to end |
 
 The library has `test = false` (`src-tauri/Cargo.toml`): a `#[cfg(test)]`

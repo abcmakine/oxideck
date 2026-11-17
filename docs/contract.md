@@ -31,16 +31,20 @@ Code: `src-tauri/src/mavlink_link.rs` (back end), `ui/js/vehicle.js`
 | `ATTITUDE` | `roll`, `pitch`, `yaw`, `rollspeed`, `pitchspeed`, `yawspeed` | `roll_rad`, `pitch_rad`, `yaw_rad`, `rate_rps` |
 | `LOCAL_POSITION_NED` | `x y z`, `vx vy vz` | `pos_ned_m`, `vel_ned_mps`, `reported.position` |
 | `GLOBAL_POSITION_INT` | `lat`, `lon` (1e-7 deg; 0/0 or out of range = no fix), `relative_alt` (mm), `vx vy vz` (cm/s), `time_boot_ms` | only with a fix and no `LOCAL_POSITION_NED` in the last second: `pos_ned_m` (north/east from the session's first fix, equirectangular; down = -height), `vel_ned_mps`, `reported.position`. `time_boot_ms` going back (a restart) takes a new origin |
-| `SYS_STATUS` | `voltage_battery` (mV, 65535 = none), `battery_remaining` (%, -1 = none) | `battery_v` + `reported.battery`; `battery_pct` + `reported.battery_pct` only when not -1 |
+| `SYS_STATUS` | `voltage_battery` (mV, 65535 = none), `battery_remaining` (%, -1 = none), `onboard_control_sensors_present/enabled/health` | `battery_v` + `reported.battery`; `battery_pct` + `reported.battery_pct` only when not -1; the sensor bits for the [pre-flight checklist](#pre-flight-checklist) |
 | `GPS_RAW_INT` | `satellites_visible` (255 = unknown → 0) | `gnss_sats`, `reported.gnss` |
 | `RC_CHANNELS` | `chan1_raw`..`chan16_raw`, `chancount`, `rssi` (0..254, 255 unknown) | `rc_channels`, `rc_count`, `rc_lq_pct` (rssi × 100 / 254), `reported.rc`, `rc_ok` |
 | `SERVO_OUTPUT_RAW` | `servo1_raw`..`servo8_raw` | `motor_out` (Motors card bars) |
 | `STATUSTEXT` | `severity`, `text` | `status_text` (latest); every line in order as the `status-text` event (VEHICLE cards); an event-log line once per kind (see [STATUSTEXT](#statustext)) |
 | `PARAM_VALUE` | `param_id`, `param_value`, `param_type`, `param_index`, `param_count` | parameter table by index; `updates` count; `params_received` / `params_total` |
+| `LOG_ENTRY` | `id`, `num_logs`, `size`, `time_utc` | the log list (VEHICLE → Logs); `num_logs` 0 = no logs |
+| `LOG_DATA` | `id`, `ofs`, `count`, `data` | a downloaded log, kept by offset (90-byte pieces; repeats, other logs and misaligned pieces ignored) |
 | `COMMAND_ACK` | `command`, `result` | resolves the oldest pending command with that id; `IN_PROGRESS` restarts its timeout. Within 1 s after an ACCEPTED save or bootloader reboot, a second answer for it is matched to the same ticket: a refusal is logged and handed to the UI |
 
 Ignored from anyone: `COMMAND_LONG`, `COMMAND_INT`, `PARAM_SET`,
-`PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ` (only a GCS sends them).
+`PARAM_REQUEST_LIST`, `PARAM_REQUEST_READ`, `LOG_REQUEST_LIST`,
+`LOG_REQUEST_DATA`, `LOG_REQUEST_END`, `LOG_ERASE` (only a GCS sends them).
+STATUSTEXT, RC_CHANNELS, ATTITUDE and SYS_STATUS also feed the checklist.
 Everything else is decoded, written to the `.tlog` and otherwise ignored.
 
 ## Messages sent
@@ -52,6 +56,9 @@ Everything else is decoded, written to the `.tlog` and otherwise ignored.
 | `PARAM_REQUEST_READ` | Up to 16 missing indices (by index, empty `param_id`) after 1.5 s without progress |
 | `PARAM_SET` | `set_param`; `param_type` is the one the vehicle reported for that name (`REAL32` if unknown) |
 | `COMMAND_LONG` | The commands below |
+| `LOG_REQUEST_LIST` | *List logs* (`start` 0, `end` 0xFFFF), and at the start of every download (same session, fresh sizes); again for the first missing run of ids after 500 ms without a new entry |
+| `LOG_REQUEST_DATA` | The first run of chunks not received (`ofs` = chunk × 90, `count` up to the run's end); again after the run's last chunk arrives or 500 ms pass without progress; 20 requests in a row without progress fail the download |
+| `LOG_REQUEST_END` | After every list, download, cancel or failure (not after a link loss), so the vehicle logs again |
 
 ## Flight modes (`custom_mode`)
 
@@ -153,6 +160,96 @@ error flag) is logged again only if that kind was not seen for 2 s
 window. The firmware rotates its status lines (the back end's comment says
 every 14 s), so the 20 s window must stay above the rotation period.
 
+## Pre-flight checklist
+
+`src-tauri/src/preflight.rs` builds it; the VEHICLE Summary card and the
+MCP tool `get_preflight_checklist` show it. The whole list is ready only
+when every item is; an item is **unknown** when the vehicle does not
+report it or the report is stale, and unknown never counts as ready.
+Without a live link (2 s) every vehicle item is unknown, and what the
+checklist knew is dropped when the link goes (the vehicle may come back
+restarted). An `arm refused: <reason>` STATUSTEXT marks its item not
+ready for 10 s (`REFUSAL_HOLD_US`), and the "vehicle's own checks" item
+too; a reason without an item marks only the latter.
+
+| Item | Reads | Ready when | Unknown when |
+|---|---|---|---|
+| Link | vehicle messages | one in the last 2 s | - (not ready otherwise) |
+| GCS log | OxiDeck's recorder | recording | - |
+| Parameters | PARAM_VALUE | the whole list arrived | - (not ready while loading) |
+| Boot and reset cause | `boot` line, HEARTBEAT `CRITICAL` | `Oxipilot ready, reset: <cause>` without WATCHDOG / BROWNOUT, and not CRITICAL | no fresh line; the "no crystal" boot line (it has no reset cause) |
+| Firmware integrity | `firmware` line | `firmware crc ok` or `not stamped (dev build)` | no fresh line |
+| Parameter storage | `params:` line | not `FAILED` / `corrupt` | no fresh line |
+| Control loop load | `load 1s avg P% ... arm limit L%` | P < L | no fresh line, `avg -` |
+| Accelerometer calibration | `ACC_OFF_*`, `ACC_SCALE_*` | not all at 0 / 1 | a parameter missing |
+| RC receiver | RC_CHANNELS | fresh (1 s), `chancount` > 0 | no RC_CHANNELS, or stale |
+| Switches | `RC_MAP_*`, `RC_*_CH`, RC_CHANNELS | no two functions on one channel; kill switch below 1700 µs; arm switch below 1300 µs; return switch below 1700 µs | a parameter missing; no fresh RC; a switch channel the receiver does not deliver |
+| Throttle low | `RC_MAP_THR`, RC_CHANNELS | under 1050 µs (the core's `0.5 (stick + 1) < 0.05`) | no fresh RC |
+| Level | ATTITUDE | tilt (from roll and pitch) at most 30 deg | no ATTITUDE, stale (1 s), NaN |
+| Motor outputs | `FRAME_TYPE`, `OUT1..8_FUNC` (-1 resolved as the vehicle does) | each motor of the frame has exactly one output | a parameter missing |
+| Estimator | SYS_STATUS bit `MAV_SYS_STATUS_AHRS`, else the pre-arm bit | AHRS present, enabled, healthy; or the pre-arm bit healthy (the core's checks include it) | neither bit reported |
+| Compliance | SYS_STATUS pre-arm bit; `BENCH PROFILE` line (reason only) | pre-arm bit healthy | otherwise |
+| Battery | SYS_STATUS bit `MAV_SYS_STATUS_SENSOR_BATTERY`, voltage, remaining | battery bit present, enabled, healthy (fresh, 3 s) | no SYS_STATUS; a voltage without the battery bit |
+| Vehicle's own checks | SYS_STATUS bit `MAV_SYS_STATUS_PREARM_CHECK` | present, enabled, healthy | no SYS_STATUS or no pre-arm bit |
+
+Freshness: rotating lines 40 s (`STATUS_LINE_FRESH_US`; the rotation is
+18 s, 36 s with the bench profile), RC_CHANNELS and ATTITUDE 1 s, SYS_STATUS
+3 s. Thresholds are copies of the core's (1700 / 1300 µs switches,
+`THROTTLE_IDLE_MAX` 0.05, `ARM_TILT_MAX_RAD` 30 deg, `rc_channels_valid`,
+`motor_outputs_valid` without the board's output count, which is not
+reported). `FRAME_TYPE` is the live value; the vehicle uses the one it
+booted with until it restarts.
+
+**What the board firmware sends today** makes every item but estimator,
+compliance, battery and the vehicle's own checks decidable, so the card is
+at best "NOT CONFIRMED". The SITL sends no STATUSTEXT, RC_CHANNELS or
+SYS_STATUS: against it the card shows link, parameters, calibration,
+level and outputs, the rest unknown.
+
+### What the vehicle would have to send
+
+A proposal in the `common` dialect (no new messages):
+
+1. **SYS_STATUS at 1 Hz** (board and SITL) with
+   `onboard_control_sensors_present` / `_enabled` / `_health`:
+   - `MAV_SYS_STATUS_PREARM_CHECK` (0x10000000): present and enabled
+     always; healthy while disarmed exactly when the core's
+     `arm_reject_reason` is `None` (the MAVLink definition: always healthy
+     when armed). This one bit makes estimator, compliance and the
+     vehicle's own checks decidable.
+   - `MAV_SYS_STATUS_AHRS` (0x200000): present and enabled; healthy when
+     the attitude estimate is valid (`attitude_ok`).
+   - `MAV_SYS_STATUS_SENSOR_BATTERY` (0x2000000): present and enabled while
+     a pack is detected (the battery monitor's presence rule); healthy
+     while the filtered voltage is above `BAT_WARN_V` per cell.
+   - `voltage_battery` in mV (filtered; 65535 without a pack),
+     `current_battery` -1, `battery_remaining` -1 unless estimated, and
+     `load` = the 1 s average step load in per mille (the field the book
+     says is empty today).
+2. **The pre-arm reason without arming:** while the pre-arm bit is
+   unhealthy, a rotating line `prearm: <reason>` in the same wording as
+   `arm refused: <reason>` (OxiDeck would map it with the table it already
+   uses for refusals).
+3. **The reset cause in every boot line**, also with the "no crystal"
+   warning (for example `board image has no crystal; reset: pin`).
+4. **SITL:** the same SYS_STATUS and the STATUSTEXT rotation, and the log
+   server, so both features can be tested without a board.
+
+## Vehicle logs
+
+`src-tauri/src/vehicle_logs.rs`, following Oxipilot's reference client
+`tools/logget`: a list request, entries kept by id, a request again for
+the first missing run of ids; a download lists again in the same session,
+checks the chosen log is unchanged (same id and time, same size, or larger
+for the last log, the running boot) and uses the size the vehicle reports
+now; then asks for runs of missing 90-byte chunks until all are there,
+writes the file and ends the session. Timeouts: 500 ms per wait, 20
+requests in a row without progress (the `logget` defaults). Refused by
+OxiDeck while the heartbeat says armed; the vehicle's `log download: not
+while armed` STATUSTEXT and an armed heartbeat during a transfer stop it
+with the same message. `LOG_ERASE` is not sent (Oxipilot does not
+support it).
+
 ## Timeouts and rates
 
 | What | Value | Where |
@@ -173,6 +270,9 @@ every 14 s), so the 20 s window must stay above the rotation period.
 | Accelerometer calibration | no limit in OxiDeck: waits for the end line, link loss or arming | `vehicle.js` |
 | Detect | 15 s, 300 µs movement | `vehicle.js` |
 | Telemetry to the UI | ~30 Hz (`TICK`) | `lib.rs` |
+| Checklist freshness | STATUSTEXT lines 40 s, RC_CHANNELS / ATTITUDE 1 s, SYS_STATUS 3 s, arm refusal held 10 s | `preflight.rs` |
+| Checklist poll / log status poll | 500 ms / 250 ms | `vehicle.js` |
+| Log request wait / retries | 500 ms per wait, 20 requests without progress | `vehicle_logs.rs` (`LogSettings`) |
 
 ## Disagreements with the firmware contract
 

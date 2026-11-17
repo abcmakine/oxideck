@@ -138,6 +138,41 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("set_param", { name, value }); return null; } catch (e) { return String(e); }
     },
 
+    // Pre-flight checklist ({state, ready, items: [{id, label, state,
+    // reason, source}]}); null in the browser page (no data source).
+    async preflight() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("preflight"); } catch (e) { return null; }
+    },
+
+    // Vehicle flight logs (MAVLink LOG_*). Each resolves with null when
+    // started, else the reason; progress comes from logStatus().
+    async logList() {
+      if (!hasTauri) return "Vehicle logs need the OxiDeck app and MAVLink";
+      try { await tauri.core.invoke("log_list"); return null; } catch (e) { return String(e); }
+    },
+    // Opens the "Save as" dialog, then downloads; resolves with "" when the
+    // user closed the dialog.
+    async logDownload(entry) {
+      if (!hasTauri) return "Vehicle logs need the OxiDeck app and MAVLink";
+      try {
+        const started = await tauri.core.invoke("log_download", { id: entry.id, size: entry.size, timeUtc: entry.time_utc });
+        return started ? null : "";
+      } catch (e) { return String(e); }
+    },
+    async logCancel() {
+      if (!hasTauri) return null;
+      try { await tauri.core.invoke("log_cancel"); return null; } catch (e) { return String(e); }
+    },
+    async logStatus() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("log_status"); } catch (e) { return null; }
+    },
+    async logReveal() {
+      if (!hasTauri) return "Needs the OxiDeck app";
+      try { await tauri.core.invoke("log_reveal"); return null; } catch (e) { return String(e); }
+    },
+
     // Source: "mavlink" (UDP) | "serial" (USB / serial). Needs the app.
     async selectSource(kind, addr) {
       if (!hasTauri) return "The browser page cannot open MAVLink connections; run the OxiDeck app";

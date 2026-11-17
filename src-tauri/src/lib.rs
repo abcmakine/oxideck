@@ -7,6 +7,10 @@
 //! - [`mavlink_link`]: the MAVLink 2 source over UDP or a serial / USB port,
 //! - [`hub`]: the active source and the event backlog,
 //! - [`recorder`]: the GCS log (`.tlog`) of every connection,
+//! - [`preflight`]: the pre-flight checklist built from what the vehicle
+//!   reports,
+//! - [`vehicle_logs`]: listing and downloading the vehicle's flight logs
+//!   (MAVLink LOG_* protocol),
 //! - [`mcp`]: the read-only AI interface (MCP over HTTP on localhost),
 //! - [`webview_dir`]: picks a writable WebView2 data folder.
 //!
@@ -22,8 +26,10 @@
 pub mod hub;
 pub mod mavlink_link;
 pub mod mcp;
+pub mod preflight;
 pub mod recorder;
 pub mod telemetry;
+pub mod vehicle_logs;
 pub mod webview_dir;
 
 use hub::{Hub, SourceKind};
@@ -146,6 +152,144 @@ fn event_backlog(state: tauri::State<'_, AppState>) -> Vec<Event> {
     state.hub().backlog()
 }
 
+/// The pre-flight checklist now (polled by the VEHICLE Summary card).
+#[tauri::command]
+fn preflight(state: tauri::State<'_, AppState>) -> preflight::Checklist {
+    state.hub().preflight()
+}
+
+/// Lists the logs on the vehicle; the answer comes through `log_status`.
+#[tauri::command]
+fn log_list(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().log_command(vehicle_logs::LogCommand::List)
+}
+
+/// Asks where to save log `id` (a native "Save as" dialog, `.oxl`), then
+/// downloads it there. `Ok(false)`: the user closed the dialog.
+#[tauri::command]
+async fn log_download(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    id: u16,
+    size: u32,
+    time_utc: u32,
+) -> Result<bool, String> {
+    let Some(path) = choose_log_file(&window, id) else {
+        return Ok(false);
+    };
+    let entry = vehicle_logs::LogEntry { id, size, time_utc };
+    state
+        .hub()
+        .log_command(vehicle_logs::LogCommand::Download { entry, path })?;
+    Ok(true)
+}
+
+/// Stops a log list or download (the vehicle's session is ended).
+#[tauri::command]
+fn log_cancel(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().log_command(vehicle_logs::LogCommand::Cancel)
+}
+
+/// The vehicle log client's state (`null` without a MAVLink source).
+#[tauri::command]
+fn log_status(state: tauri::State<'_, AppState>) -> Option<vehicle_logs::LogStatus> {
+    state.hub().log_status()
+}
+
+/// Shows the last saved vehicle log in the file manager. Only that file:
+/// the path comes from the back end, never from the page.
+#[tauri::command]
+fn log_reveal(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let path = state
+        .hub()
+        .log_status()
+        .and_then(|s| s.path)
+        .ok_or("no log saved in this connection")?;
+    reveal(std::path::Path::new(&path))
+}
+
+/// The file name offered for log `id`.
+pub fn default_log_name(id: u16) -> String {
+    format!("oxipilot-log-{id}.oxl")
+}
+
+/// `path` with the `.oxl` extension (added when the user typed none or
+/// another one).
+pub fn with_oxl(path: std::path::PathBuf) -> std::path::PathBuf {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("oxl"))
+    {
+        path
+    } else {
+        let mut s = path.into_os_string();
+        s.push(".oxl");
+        s.into()
+    }
+}
+
+#[cfg(windows)]
+fn choose_log_file(window: &tauri::WebviewWindow, id: u16) -> Option<std::path::PathBuf> {
+    let start = dirs_documents().join("OxiDeck").join("vehicle-logs");
+    let _ = std::fs::create_dir_all(&start);
+    rfd::FileDialog::new()
+        .set_title("Save the vehicle log")
+        .set_directory(&start)
+        .set_file_name(default_log_name(id))
+        .add_filter("Oxipilot log", &["oxl"])
+        .set_parent(window)
+        .save_file()
+        .map(with_oxl)
+}
+
+/// Without a native dialog backend: the documents folder, fixed name.
+#[cfg(not(windows))]
+fn choose_log_file(_window: &tauri::WebviewWindow, id: u16) -> Option<std::path::PathBuf> {
+    let dir = dirs_documents().join("OxiDeck").join("vehicle-logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(default_log_name(id)))
+}
+
+/// The user's documents folder (where the GCS log goes too).
+fn dirs_documents() -> std::path::PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map_or_else(
+            || std::path::PathBuf::from("."),
+            |h| std::path::PathBuf::from(h).join("Documents"),
+        )
+}
+
+#[cfg(windows)]
+fn reveal(path: &std::path::Path) -> Result<(), String> {
+    // Explorer selects the file in its folder.
+    std::process::Command::new("explorer")
+        .arg(format!("/select,{}", path.display()))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open Explorer: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn reveal(path: &std::path::Path) -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open Finder: {e}"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn reveal(path: &std::path::Path) -> Result<(), String> {
+    let dir = path.parent().ok_or("the file has no folder")?;
+    std::process::Command::new("xdg-open")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open the folder: {e}"))
+}
+
 /// Thread that advances the source at a fixed rate and emits events to the front end.
 fn spawn_pump(app: tauri::AppHandle, state: AppState) {
     std::thread::Builder::new()
@@ -200,6 +344,10 @@ impl mcp::Context for AppState {
 
     fn params(&self) -> serde_json::Value {
         serde_json::to_value(self.hub().params()).unwrap_or_default()
+    }
+
+    fn preflight(&self) -> serde_json::Value {
+        serde_json::to_value(self.hub().preflight()).unwrap_or_default()
     }
 
     fn logs(&self) -> serde_json::Value {
@@ -368,7 +516,13 @@ pub fn run() {
             motor_test,
             set_param,
             params,
-            event_backlog
+            event_backlog,
+            preflight,
+            log_list,
+            log_download,
+            log_cancel,
+            log_status,
+            log_reveal
         ])
         .run(tauri::generate_context!())
         .expect("could not start the Tauri application");

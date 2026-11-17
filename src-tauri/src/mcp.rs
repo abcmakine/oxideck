@@ -42,6 +42,10 @@ pub trait Context: Send + Sync {
     fn events(&self, n: usize) -> Value;
     /// Vehicle parameters received so far as JSON.
     fn params(&self) -> Value;
+    /// The pre-flight checklist as JSON.
+    fn preflight(&self) -> Value {
+        Value::Null
+    }
     /// Stored GCS logs as JSON.
     fn logs(&self) -> Value;
     /// Message counts of one stored log, by file name.
@@ -80,6 +84,11 @@ fn tools(commands: bool) -> Value {
         {
             "name": "get_parameters",
             "description": "Vehicle parameters as last reported over MAVLink (name, value, index). Read-only; use the OxiDeck window to change them.",
+            "inputSchema": no_args
+        },
+        {
+            "name": "get_preflight_checklist",
+            "description": "The pre-flight checklist as the VEHICLE Summary card shows it: each item (link, GCS log, parameters, boot, firmware, parameter storage, load, calibration, RC, switches, throttle, level, motor outputs, estimator, compliance, battery, the vehicle's own checks) with state Ready / NotReady / Unknown and the reason; the list is Ready only when every item is. Read-only.",
             "inputSchema": no_args
         },
         {
@@ -133,6 +142,7 @@ fn call(ctx: &dyn Context, params: &Value) -> Value {
             Ok(ctx.events(n))
         }
         "get_parameters" => Ok(ctx.params()),
+        "get_preflight_checklist" => Ok(ctx.preflight()),
         "list_logs" => Ok(ctx.logs()),
         "summarize_log" => match args.get("name").and_then(Value::as_str) {
             Some(n) => ctx.log_summary(n),

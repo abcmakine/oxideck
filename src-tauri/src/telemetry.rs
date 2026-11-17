@@ -417,4 +417,20 @@ pub trait TelemetrySource: Send {
     /// Writes events that did not come from this source (GCS-side notes)
     /// to its log, as [`drain_events`](Self::drain_events) does for its own.
     fn record_events(&mut self, _events: &[Event]) {}
+    /// The pre-flight checklist now (without a vehicle: everything but the
+    /// link and the GCS log is unknown).
+    fn preflight(&self) -> crate::preflight::Checklist {
+        crate::preflight::Checklist::disconnected()
+    }
+    /// Lists, downloads or cancels the vehicle's flight logs.
+    ///
+    /// # Errors
+    /// No vehicle, armed, or an operation already running.
+    fn log_command(&mut self, _cmd: crate::vehicle_logs::LogCommand) -> Result<(), String> {
+        Err("not connected: choose a MAVLink source and press Connect".into())
+    }
+    /// The log client's state (`None`: this source has no vehicle logs).
+    fn log_status(&self) -> Option<crate::vehicle_logs::LogStatus> {
+        None
+    }
 }

@@ -449,10 +449,12 @@
   // ---------- start ----------
   if (window.OxiBridge.kind === "browser") $("source-badge").hidden = false;
   renderProps(null);
-  // Deep link for previews and screenshots: #mission, #vehicle, #mission/example.
+  // Deep link for previews and screenshots: #mission, #vehicle,
+  // #vehicle/<section> (e.g. #vehicle/logs), #mission/example.
   const hash = location.hash.slice(1).split("/");
   if (["flight", "mission", "vehicle", "settings"].includes(hash[0])) selectTab(hash[0]);
-  if (hash[1] === "example") mission.example();
+  if (hash[0] === "mission" && hash[1] === "example") mission.example();
+  if (hash[0] === "vehicle" && hash[1]) vehicle.show(hash[1]);
   window.OxiBridge.init(onFrame, addEvents, (list) => vehicle.status(list)).catch((e) => {
     addEvents([{ time_us: 0, kind: "Rejected", text: "Bridge failed to start: " + e }]);
   });

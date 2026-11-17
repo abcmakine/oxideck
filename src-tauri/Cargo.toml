@@ -36,6 +36,12 @@ serde_json = "1"
 mavlink = { version = "0.19", default-features = false, features = ["std", "dialect-common", "transport-udp"] }
 serial2 = "0.2.39"
 
+# The native "Save as" dialog for a downloaded vehicle log (MIT): on Windows
+# it only calls the system's IFileSaveDialog through windows-sys, which
+# Tauri already brings; no other backend is compiled in.
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", default-features = false }
+
 # MPL-2.0 `option-ext` yerine kendi crate'imiz (README "Lisans").
 [patch.crates-io]
 option-ext = { path = "patches/option-ext" }

@@ -129,6 +129,24 @@ impl Hub {
         self.source.params()
     }
 
+    /// The pre-flight checklist of the active source.
+    pub fn preflight(&self) -> crate::preflight::Checklist {
+        self.source.preflight()
+    }
+
+    /// Lists, downloads or cancels the vehicle's flight logs.
+    ///
+    /// # Errors
+    /// See [`TelemetrySource::log_command`].
+    pub fn log_command(&mut self, cmd: crate::vehicle_logs::LogCommand) -> Result<(), String> {
+        self.source.log_command(cmd)
+    }
+
+    /// The vehicle log client's state (`None` without a MAVLink source).
+    pub fn log_status(&self) -> Option<crate::vehicle_logs::LogStatus> {
+        self.source.log_status()
+    }
+
     /// Switches the source. If it fails, the old source stays.
     pub fn select(&mut self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
         let new: Box<dyn TelemetrySource> = match kind {

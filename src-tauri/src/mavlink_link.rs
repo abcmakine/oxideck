@@ -41,11 +41,21 @@
 //!
 //! **STATUSTEXT:** the frame carries the latest one; every one, in order,
 //! is handed out by [`TelemetrySource::drain_status`].
+//!
+//! **Pre-flight checklist:** STATUSTEXT, RC_CHANNELS, ATTITUDE and
+//! SYS_STATUS also feed [`Preflight`], which builds the checklist with the
+//! link, log and parameter state ([`TelemetrySource::preflight`]).
+//!
+//! **Vehicle logs:** LOG_ENTRY and LOG_DATA go to the [`LogClient`]; its
+//! LOG_REQUEST_* messages are sent from `step`, and a finished download is
+//! written to the file the user chose.
 
+use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::telemetry::{
     AckOutcome, Command, CommandResult, Event, EventKind, FlightMode, FlightPhase, LinkState,
     ParamEntry, StatusText, TelemetryFrame, TelemetrySource,
 };
+use crate::vehicle_logs::{LogClient, LogCommand, LogPhase, LogStatus};
 use mavlink::dialects::common::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavParamType,
     MavResult, MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
@@ -181,6 +191,10 @@ fn gcs_only(msg: &MavMessage) -> bool {
             | MavMessage::PARAM_SET(_)
             | MavMessage::PARAM_REQUEST_LIST(_)
             | MavMessage::PARAM_REQUEST_READ(_)
+            | MavMessage::LOG_REQUEST_LIST(_)
+            | MavMessage::LOG_REQUEST_DATA(_)
+            | MavMessage::LOG_REQUEST_END(_)
+            | MavMessage::LOG_ERASE(_)
     )
 }
 
@@ -218,6 +232,10 @@ pub struct MavlinkState {
     global_boot_ms: Option<u32>,
     /// When LOCAL_POSITION_NED last arrived.
     local_pos_us: Option<u64>,
+    /// What the pre-flight checklist is built from.
+    preflight: Preflight,
+    /// Listing and downloading the vehicle's flight logs.
+    logs: LogClient,
 }
 
 /// Most STATUSTEXT kinds remembered.
@@ -264,7 +282,24 @@ impl MavlinkState {
             origin: None,
             global_boot_ms: None,
             local_pos_us: None,
+            preflight: Preflight::new(),
+            logs: LogClient::default(),
         }
+    }
+
+    /// The pre-flight tracker (STATUSTEXT, RC, attitude, SYS_STATUS seen).
+    pub fn preflight_tracker(&self) -> &Preflight {
+        &self.preflight
+    }
+
+    /// The vehicle log client.
+    pub fn logs(&self) -> &LogClient {
+        &self.logs
+    }
+
+    /// The vehicle log client, to start, cancel or poll it.
+    pub fn logs_mut(&mut self) -> &mut LogClient {
+        &mut self.logs
     }
 
     /// Target vehicle (system, component).
@@ -454,6 +489,9 @@ impl MavlinkState {
                     f.armed = armed;
                     let t = if armed { "Armed" } else { "Disarmed" };
                     self.push(now_us, EventKind::Arming, t.into());
+                    if armed {
+                        self.logs.on_armed();
+                    }
                 }
                 let critical = hb.system_status == MavState::MAV_STATE_CRITICAL;
                 if critical != self.frame.vehicle_critical {
@@ -500,6 +538,7 @@ impl MavlinkState {
                 f.pitch_rad = a.pitch;
                 f.yaw_rad = a.yaw;
                 f.rate_rps = [a.rollspeed, a.pitchspeed, a.yawspeed];
+                self.preflight.attitude(now_us, a.roll, a.pitch);
             }
             MavMessage::LOCAL_POSITION_NED(p) => {
                 f.pos_ned_m = [p.x, p.y, p.z];
@@ -576,6 +615,8 @@ impl MavlinkState {
                 } else {
                     u8::try_from(u16::from(r.rssi) * 100 / 254).unwrap_or(100)
                 };
+                self.preflight
+                    .rc(now_us, f.rc_channels, r.chancount, r.rssi);
             }
             MavMessage::SYS_STATUS(s) => {
                 if s.voltage_battery != u16::MAX {
@@ -589,6 +630,14 @@ impl MavlinkState {
                 } else {
                     0.0
                 };
+                self.preflight.sys_status(
+                    now_us,
+                    s.onboard_control_sensors_present.bits(),
+                    s.onboard_control_sensors_enabled.bits(),
+                    s.onboard_control_sensors_health.bits(),
+                    s.voltage_battery,
+                    s.battery_remaining,
+                );
             }
             MavMessage::STATUSTEXT(st) => {
                 let mut text = [0u8; 50];
@@ -598,6 +647,8 @@ impl MavlinkState {
                 let end = text.iter().position(|&b| b == 0).unwrap_or(50);
                 let msg = String::from_utf8_lossy(&text[..end]).into_owned();
                 let sev = st.severity as u8;
+                self.preflight.status(now_us, &msg);
+                self.logs.on_status_text(&msg);
                 if self.status_queue.len() >= STATUS_QUEUE_MAX {
                     self.status_queue.remove(0);
                 }
@@ -640,6 +691,8 @@ impl MavlinkState {
                     g.satellites_visible
                 };
             }
+            MavMessage::LOG_ENTRY(e) => self.logs.on_entry(now_us, e),
+            MavMessage::LOG_DATA(d) => self.logs.on_data(now_us, d),
             _ => {}
         }
         if self.target.is_some() {
@@ -745,6 +798,23 @@ impl MavlinkState {
     /// Drops the parameters received so far (the link was lost).
     pub fn forget_params(&mut self) {
         self.params.clear();
+    }
+
+    /// The link was lost: the vehicle may come back restarted, so what the
+    /// checklist knew is dropped and a log transfer stops.
+    pub fn link_lost(&mut self) {
+        self.preflight.clear();
+        self.logs.on_link_lost();
+    }
+
+    /// The parameters by name, only once the whole list has arrived.
+    pub fn params_by_name(&self) -> Option<BTreeMap<String, f32>> {
+        self.params_complete().then(|| {
+            self.params
+                .values()
+                .map(|(e, _)| (e.name.clone(), e.value))
+                .collect()
+        })
     }
 
     /// The whole list has arrived.
@@ -1263,6 +1333,34 @@ impl MavlinkSource {
         }
     }
 
+    /// Sends what the log client asks for, writes a finished download and
+    /// logs the end of every log operation.
+    fn pump_logs(&mut self) {
+        let before = self.state.logs().status().phase;
+        for m in self.state.logs_mut().poll(self.time_us) {
+            let _ = self.send(&m);
+        }
+        if let Some((path, bytes)) = self.state.logs_mut().take_finished() {
+            let r = std::fs::write(&path, &bytes).map_err(|e| e.to_string());
+            self.state.logs_mut().saved(&path, r);
+        }
+        let st = self.state.logs().status();
+        if st.phase == before {
+            return;
+        }
+        let (kind, text) = match st.phase {
+            LogPhase::Idle => (EventKind::Link, format!("Vehicle logs: {}", st.message)),
+            LogPhase::Done => (EventKind::Link, format!("Vehicle log {}", st.message)),
+            LogPhase::Failed => (
+                EventKind::Rejected,
+                format!("Vehicle log transfer failed: {}", st.message),
+            ),
+            LogPhase::Cancelled => (EventKind::Link, "Vehicle log transfer cancelled".into()),
+            LogPhase::Listing | LogPhase::Downloading | LogPhase::Saving => return,
+        };
+        self.state.push(self.time_us, kind, text);
+    }
+
     /// Drains whatever arrived (never blocks for long).
     fn receive(&mut self) {
         let mut buf = [0u8; 2048];
@@ -1352,6 +1450,7 @@ impl TelemetrySource for MavlinkSource {
                 // watchdog reset, new firmware): what it has is read again
                 // rather than trusted from before the silence.
                 self.state.forget_params();
+                self.state.link_lost();
                 self.param_sync = None;
             }
             self.last_link = link;
@@ -1366,6 +1465,7 @@ impl TelemetrySource for MavlinkSource {
         if link == LinkState::Connected {
             self.sync_params();
         }
+        self.pump_logs();
         let mut f = *self.state.frame();
         f.time_us = self.time_us;
         f.link = link;
@@ -1409,6 +1509,63 @@ impl TelemetrySource for MavlinkSource {
         if let Some(r) = self.rec.as_mut() {
             r.events(events);
         }
+    }
+
+    fn preflight(&self) -> Checklist {
+        let params = self.state.params_by_name();
+        self.state.preflight_tracker().evaluate(&VehicleView {
+            now_us: self.time_us,
+            linked: self.state.link_state(self.time_us) == LinkState::Connected,
+            gcs_log: self.rec.is_some(),
+            critical: self.state.frame().vehicle_critical,
+            params: params.as_ref(),
+            params_progress: self.state.param_progress(),
+        })
+    }
+
+    fn log_command(&mut self, cmd: LogCommand) -> Result<(), String> {
+        let now = self.time_us;
+        let armed = self.state.frame().armed;
+        let target = self.state.target();
+        let r = match cmd {
+            LogCommand::Cancel => {
+                self.state.logs_mut().cancel();
+                Ok(())
+            }
+            _ if self.state.link_state(now) != LinkState::Connected => {
+                Err("no link to the vehicle".to_string())
+            }
+            LogCommand::List => match target {
+                None => Err("no vehicle HEARTBEAT yet".into()),
+                Some(t) => self.state.logs_mut().start_list(now, t, armed),
+            },
+            LogCommand::Download { entry, path } => match target {
+                None => Err("no vehicle HEARTBEAT yet".into()),
+                Some(t) => {
+                    let label = format!(
+                        "Vehicle log {} download started ({} bytes) to {}",
+                        entry.id,
+                        entry.size,
+                        path.display()
+                    );
+                    let r = self
+                        .state
+                        .logs_mut()
+                        .start_download(now, t, armed, entry, path);
+                    if r.is_ok() {
+                        self.state.push(now, EventKind::Link, label);
+                    }
+                    r
+                }
+            },
+        };
+        // The first request goes out now rather than on the next tick.
+        self.pump_logs();
+        r
+    }
+
+    fn log_status(&self) -> Option<LogStatus> {
+        Some(self.state.logs().status())
     }
 
     fn command(&mut self, cmd: Command) -> Result<(), String> {
