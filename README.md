@@ -31,6 +31,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
 | [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
+| [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan (not built): Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with kill and keep-alive, later gamepad flight |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
 
 ## Screen layout
