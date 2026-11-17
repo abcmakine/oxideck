@@ -216,6 +216,53 @@ impl mcp::Context for AppState {
             recorder::summarize(&recorder::log_dir().join(name)).map_err(|e| e.to_string())?;
         Ok(serde_json::json!({"log": name, "messages": counts}))
     }
+
+    fn commands_enabled(&self) -> bool {
+        std::env::var("OXIDECK_MCP_COMMANDS").is_ok_and(|v| v == "1")
+    }
+
+    fn command(&self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
+        let text = |k: &str| args.get(k).and_then(serde_json::Value::as_str);
+        let name = text("command").ok_or("missing argument `command`")?;
+        let cmd = match name {
+            "arm" => Command::Arm,
+            "disarm" => Command::Disarm,
+            "force_disarm" => Command::ForceDisarm,
+            "save_params" => Command::SaveParams,
+            "request_params" => Command::RequestParams,
+            "calibrate_gyro" => Command::CalibrateGyro,
+            "calibrate_accel" => Command::CalibrateAccel,
+            "set_mode" => {
+                let m = text("mode").ok_or("set_mode needs `mode`")?;
+                Command::SetMode(FlightMode::parse(m).ok_or_else(|| format!("unknown mode: {m}"))?)
+            }
+            "set_param" => {
+                let value = args
+                    .get("value")
+                    .and_then(serde_json::Value::as_f64)
+                    .ok_or("set_param needs a numeric `value`")?;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "MAVLink parameters are f32"
+                )]
+                Command::SetParam {
+                    name: text("name").ok_or("set_param needs `name`")?.to_string(),
+                    value: value as f32,
+                }
+            }
+            other => return Err(format!("unknown command `{other}`")),
+        };
+        let mut hub = self.hub();
+        hub.note(telemetry::EventKind::Link, format!("AI (MCP): {name}"));
+        let ticket = hub.command_tracked(cmd).inspect_err(|e| {
+            hub.note_rejected(format!("AI (MCP) {name} not sent: {e}"));
+        })?;
+        Ok(serde_json::json!({
+            "sent": name,
+            "ticket": ticket,
+            "note": "the vehicle's answer appears in get_events"
+        }))
+    }
 }
 
 /// Builds the main window (config has `create: false`) with a WebView2
@@ -270,7 +317,14 @@ pub fn run() {
             let note = match mcp::spawn(ctx, port) {
                 Ok(p) => (
                     telemetry::EventKind::Link,
-                    format!("AI interface (MCP, read-only): http://127.0.0.1:{p}/mcp"),
+                    format!(
+                        "AI interface (MCP, {}): http://127.0.0.1:{p}/mcp",
+                        if mcp::Context::commands_enabled(&state) {
+                            "BENCH COMMANDS ENABLED"
+                        } else {
+                            "read-only"
+                        }
+                    ),
                 ),
                 Err(e) => (
                     telemetry::EventKind::Rejected,
@@ -278,6 +332,24 @@ pub fn run() {
                 ),
             };
             state.hub().note(note.0, note.1);
+            // A source chosen at start-up, for unattended runs (a bench
+            // script, an AI assistant reading through the MCP interface):
+            // `OXIDECK_SOURCE=<kind>[:<address>]`, e.g. `serial:COM7`
+            // or `mavlink:0.0.0.0:14550`. The operator can still switch
+            // in the UI.
+            if let Ok(spec) = std::env::var("OXIDECK_SOURCE") {
+                let (kind, addr) = match spec.split_once(':') {
+                    Some((k, a)) => (k, Some(a)),
+                    None => (spec.as_str(), None),
+                };
+                let mut hub = state.hub();
+                let result = SourceKind::parse(kind)
+                    .ok_or_else(|| format!("unknown source: {kind}"))
+                    .and_then(|k| hub.select(k, addr));
+                if let Err(e) = result {
+                    hub.note_rejected(format!("OXIDECK_SOURCE: {e}"));
+                }
+            }
             open_main_window(app)?;
             Ok(())
         })

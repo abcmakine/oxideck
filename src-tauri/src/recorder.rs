@@ -12,7 +12,8 @@
 //! - `<time>.events.txt`: one line per GCS event (connection, commands,
 //!   refusals, vehicle messages).
 //!
-//! Files go to `Documents/OxiDeck/logs` (override: `OXIDECK_LOG_DIR`). Data
+//! Files go to `Documents/OxiDeck/logs`, or to `logs` next to the executable
+//! when that folder refuses writes (override: `OXIDECK_LOG_DIR`). Data
 //! is flushed at least once a second, so a crash loses at most that.
 
 use std::fs::{self, File};
@@ -27,16 +28,60 @@ use crate::telemetry::Event;
 
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
 
-/// Where logs are written.
+/// Candidate log folders, most preferred first: the override
+/// (`OXIDECK_LOG_DIR`, then nothing else), `Documents/OxiDeck/logs`, and
+/// `logs` next to the executable.
+///
+/// The last one exists because some Windows setups refuse an unsigned
+/// program any write under the user's Documents, AppData and Temp folders
+/// ("access denied", e.g. controlled folder access). Without a log the
+/// arming interlock blocks Arm, so the log must land somewhere.
+#[must_use]
+pub fn log_dir_candidates() -> Vec<PathBuf> {
+    if let Some(d) = std::env::var_os("OXIDECK_LOG_DIR") {
+        return vec![PathBuf::from(d)];
+    }
+    let mut out = Vec::new();
+    if let Some(home) = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")) {
+        out.push(
+            PathBuf::from(home)
+                .join("Documents")
+                .join("OxiDeck")
+                .join("logs"),
+        );
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    {
+        out.push(dir.join("logs"));
+    }
+    if out.is_empty() {
+        out.push(PathBuf::from("logs"));
+    }
+    out
+}
+
+/// Where logs are written: the first candidate a file can be created in
+/// (probed once per run), or the first candidate when none works, so the
+/// error names the preferred folder.
 #[must_use]
 pub fn log_dir() -> PathBuf {
-    if let Some(d) = std::env::var_os("OXIDECK_LOG_DIR") {
-        return PathBuf::from(d);
+    static CHOSEN: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    // The override is read every time: tests change it within one process.
+    if std::env::var_os("OXIDECK_LOG_DIR").is_some() {
+        return log_dir_candidates().remove(0);
     }
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map_or_else(|| PathBuf::from("."), PathBuf::from);
-    home.join("Documents").join("OxiDeck").join("logs")
+    CHOSEN
+        .get_or_init(|| {
+            let all = log_dir_candidates();
+            all.iter()
+                .find(|d| crate::webview_dir::writable(d).is_ok())
+                .or(all.first())
+                .cloned()
+                .unwrap_or_else(|| PathBuf::from("logs"))
+        })
+        .clone()
 }
 
 /// Wall-clock microseconds since the Unix epoch (the GCS is not the core:
@@ -85,11 +130,18 @@ impl Recorder {
     /// # Errors
     /// The directory or files cannot be created.
     pub fn start(dir: &Path) -> std::io::Result<Self> {
-        fs::create_dir_all(dir)?;
+        // Each failure names the step and the path: "access denied" alone
+        // does not say whether the folder or a file was refused.
+        let at = |what: &str, p: &Path, e: std::io::Error| {
+            std::io::Error::new(e.kind(), format!("{what} {}: {e}", p.display()))
+        };
+        fs::create_dir_all(dir).map_err(|e| at("create folder", dir, e))?;
         let base = stamp(wall_us() / 1_000_000);
         let path = dir.join(format!("{base}.tlog"));
-        let tlog = BufWriter::new(File::create(&path)?);
-        let events = BufWriter::new(File::create(dir.join(format!("{base}.events.txt")))?);
+        let tlog = BufWriter::new(File::create(&path).map_err(|e| at("create", &path, e))?);
+        let events_path = dir.join(format!("{base}.events.txt"));
+        let events =
+            BufWriter::new(File::create(&events_path).map_err(|e| at("create", &events_path, e))?);
         Ok(Self {
             tlog,
             events,

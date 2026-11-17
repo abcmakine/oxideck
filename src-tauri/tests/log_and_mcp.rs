@@ -289,3 +289,88 @@ fn arming_is_refused_while_the_gcs_log_is_not_recording() {
         .unwrap_err();
     assert!(!d.contains("GCS log"), "{d}");
 }
+
+/// A context whose operator enabled bench commands.
+struct Bench(std::sync::Mutex<Vec<String>>);
+
+impl Context for Bench {
+    fn status(&self) -> Value {
+        json!({})
+    }
+    fn events(&self, _n: usize) -> Value {
+        json!([])
+    }
+    fn params(&self) -> Value {
+        json!([])
+    }
+    fn logs(&self) -> Value {
+        json!({})
+    }
+    fn log_summary(&self, name: &str) -> Result<Value, String> {
+        Err(format!("no log {name}"))
+    }
+    fn commands_enabled(&self) -> bool {
+        true
+    }
+    fn command(&self, args: &Value) -> Result<Value, String> {
+        self.0
+            .lock()
+            .unwrap()
+            .push(args["command"].as_str().unwrap_or("").to_string());
+        Ok(json!({"sent": args["command"]}))
+    }
+}
+
+#[test]
+fn mcp_commands_exist_only_when_the_operator_enabled_them() {
+    // Default: the tool is neither listed nor callable.
+    let call = rpc(
+        "tools/call",
+        json!({"name": "send_command", "arguments": {"command": "arm"}}),
+    );
+    let refused = mcp::handle(&Fake, &call).unwrap();
+    assert_eq!(refused["result"]["isError"], true);
+
+    let bench = Bench(std::sync::Mutex::new(Vec::new()));
+    let list = mcp::handle(&bench, &rpc("tools/list", json!({}))).unwrap();
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"send_command"));
+    let sent = mcp::handle(&bench, &call).unwrap();
+    assert!(sent["result"]["isError"].is_null());
+    assert_eq!(*bench.0.lock().unwrap(), ["arm"]);
+}
+
+#[test]
+fn the_log_folder_has_a_fallback_next_to_the_executable() {
+    let _guard = ENV_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let saved = std::env::var_os("OXIDECK_LOG_DIR");
+    // SAFETY: tests that touch the environment hold ENV_LOCK.
+    unsafe { std::env::remove_var("OXIDECK_LOG_DIR") };
+    let all = oxideck::recorder::log_dir_candidates();
+    let exe_dir = std::env::current_exe()
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    assert_eq!(all.last().unwrap(), &exe_dir.join("logs"));
+    assert!(
+        all.len() >= 2,
+        "Documents first, then next to the executable"
+    );
+    unsafe { std::env::set_var("OXIDECK_LOG_DIR", "x") };
+    assert_eq!(
+        oxideck::recorder::log_dir_candidates(),
+        [std::path::PathBuf::from("x")]
+    );
+    match saved {
+        Some(v) => unsafe { std::env::set_var("OXIDECK_LOG_DIR", v) },
+        None => unsafe { std::env::remove_var("OXIDECK_LOG_DIR") },
+    }
+}

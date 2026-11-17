@@ -2,11 +2,20 @@
 //! AI interface: a read-only Model Context Protocol (MCP) server.
 //!
 //! An AI assistant (an MCP client) can read the ground station's live
-//! state, event log, vehicle parameters and stored GCS logs. It **cannot
-//! command the vehicle**: there is no tool that arms, changes mode, sets a
-//! parameter or uploads a mission. Commanding a real aircraft through an AI
-//! needs its own design (explicit operator confirmation per command) and is
-//! out of scope here.
+//! state, event log, vehicle parameters and stored GCS logs. By default it
+//! **cannot command the vehicle**: there is no tool that arms, changes
+//! mode or sets a parameter.
+//!
+//! Bench commands are an opt-in of the operator: when OxiDeck is started
+//! with `OXIDECK_MCP_COMMANDS=1` one more tool, `send_command`, appears
+//! (arm, disarm, forced disarm, mode, parameter set, save, gyro and
+//! accelerometer calibration). It is meant for bench work with the
+//! propellers off; every use is written to the event log as "AI (MCP)".
+//! There is deliberately no motor test and no mission upload, and a
+//! command passes the same checks as one from the window (GCS log
+//! interlock, parameters loaded). Commanding a flying aircraft through an
+//! AI would need a per-command confirmation by the operator; that is not
+//! built.
 //!
 //! Transport: MCP "Streamable HTTP" with plain JSON responses, on
 //! `127.0.0.1` only (default port 7845, `OXIDECK_MCP_PORT` overrides).
@@ -37,11 +46,24 @@ pub trait Context: Send + Sync {
     fn logs(&self) -> Value;
     /// Message counts of one stored log, by file name.
     fn log_summary(&self, name: &str) -> Result<Value, String>;
+    /// Whether the operator enabled bench commands for this run.
+    fn commands_enabled(&self) -> bool {
+        false
+    }
+    /// Sends one bench command (`send_command`); only called when
+    /// [`Context::commands_enabled`] is true.
+    ///
+    /// # Errors
+    /// The command is unknown, its arguments are wrong, or the ground
+    /// station refused to send it.
+    fn command(&self, _args: &Value) -> Result<Value, String> {
+        Err("commands are not enabled".into())
+    }
 }
 
-fn tools() -> Value {
+fn tools(commands: bool) -> Value {
     let no_args = json!({"type": "object", "properties": {}});
-    json!([
+    let mut list = json!([
         {
             "name": "get_vehicle_status",
             "description": "Live state of the connected vehicle: link, armed, flight mode, attitude (rad), position NED (m), velocity, battery, critical flag and the last vehicle message. Read-only.",
@@ -74,7 +96,24 @@ fn tools() -> Value {
                 "required": ["name"]
             }
         }
-    ])
+    ]);
+    if commands && let Some(a) = list.as_array_mut() {
+        a.push(json!({
+            "name": "send_command",
+            "description": "Bench only (propellers off), enabled by the operator with OXIDECK_MCP_COMMANDS=1. Sends one command to the vehicle; the vehicle's answer (accepted, denied and why) appears in get_events. Commands: arm, disarm, force_disarm, set_mode (mode), set_param (name, value), save_params (the board restarts), request_params, calibrate_gyro, calibrate_accel.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string"},
+                    "mode": {"type": "string", "description": "For set_mode: Manual, Stabilize, AltHold, PositionHold, Mission, Return, Land."},
+                    "name": {"type": "string", "description": "For set_param: parameter name."},
+                    "value": {"type": "number", "description": "For set_param: new value."}
+                },
+                "required": ["command"]
+            }
+        }));
+    }
+    list
 }
 
 fn text(v: &Value) -> Value {
@@ -99,6 +138,7 @@ fn call(ctx: &dyn Context, params: &Value) -> Value {
             Some(n) => ctx.log_summary(n),
             None => Err("missing argument `name`".into()),
         },
+        "send_command" if ctx.commands_enabled() => ctx.command(&args),
         other => Err(format!("unknown tool `{other}`")),
     };
     match result {
@@ -121,7 +161,7 @@ pub fn handle(ctx: &dyn Context, req: &Value) -> Option<Value> {
             "instructions": "Read-only access to the OxiDeck ground station: live vehicle state, events, parameters and stored ground-station logs. No tool commands the vehicle."
         }),
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools()}),
+        "tools/list" => json!({"tools": tools(ctx.commands_enabled())}),
         "tools/call" => call(ctx, &params),
         _ => {
             return Some(json!({

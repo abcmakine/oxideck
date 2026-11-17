@@ -138,7 +138,12 @@ Constructors: `MavlinkSource::bind(addr)` (UDP, non-blocking;
 (115 200 baud, 1 ms read timeout, DTR raised because USB CDC devices often
 send only after the host raises it). Both go through `with()`, which also
 starts the `Recorder` in `recorder::log_dir()`; if that fails the source
-still opens, `rec` is `None` and arming is refused.
+still opens, `rec` is `None` and arming is refused. `log_dir()` probes its
+candidates once per run (`log_dir_candidates`: `Documents/OxiDeck/logs`,
+then `logs` next to the executable) and takes the first one a file can be
+written in: some Windows setups refuse an unsigned program every write
+under Documents, AppData and Temp, and without the fallback the interlock
+blocked Arm for good. The error text names the step and the path.
 
 ### `MavlinkSource::step` (once per pump tick)
 
@@ -205,6 +210,16 @@ non-loopback `Origin` (403); only `POST /mcp` is served. The five tools
 (`get_vehicle_status`, `get_events`, `get_parameters`, `list_logs`,
 `summarize_log`) are read-only by design; `log_summary` in `lib.rs`
 accepts only a bare `.tlog` file name.
+
+A sixth tool, `send_command`, exists only when the operator started the
+app with `OXIDECK_MCP_COMMANDS=1` (`Context::commands_enabled`): arm,
+disarm, forced disarm, mode, parameter set, save, parameter read and the
+two calibrations, for bench work with the propellers off. It goes through
+`Hub::command_tracked` like a click, so the same refusals apply, and each
+use is noted in the event log as "AI (MCP): ...". There is no motor test
+and no mission upload. `OXIDECK_SOURCE=<kind>[:<address>]` (`serial:COM7`,
+`mavlink:0.0.0.0:14550`) selects the source at start-up so such a run
+needs no click.
 
 ## From a serial byte to a pixel
 
