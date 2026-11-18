@@ -1,7 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Plan: OxiDeck over Bluetooth LE to a Crazyflie 2.1+ running Oxipilot
 
-Status: **proposal, nothing built in OxiDeck** (2026-11-18). A plan
+Status: **Stages 1 to 3 built in OxiDeck and host-tested against fakes;
+nothing tried with a real Crazyflie, adapter or flight** (2026-11-18,
+branch `feat/preflight-and-logs`). What is built and what is still
+planned: [Implementation status](#implementation-status). A plan
 document for the owner. First written before the vehicle-side study was
 seen; **reconciled on 2026-11-18** with the vehicle side as decided and
 built in the Oxipilot repository (branch `feat/crazyflie-board`):
@@ -28,6 +31,86 @@ The take-off / land control is designed as ordinary OxiDeck UI that works
 for any Oxipilot vehicle that takes ground-station sticks (a board with no
 receiver port [V:mavlink]), not as a Crazyflie special. Only the transport
 (Bluetooth LE + CRTP) is Crazyflie-specific.
+
+## Implementation status
+
+Built on 2026-11-18 (OxiDeck, host only). **Nothing below has talked to a
+real Crazyflie or a real Bluetooth adapter, and no hop has flown.** The
+tests run against a fake BLE carrier and a fake vehicle that answer like
+the firmware's `crtp::link` session and MAVLink handling.
+
+| Part | Where | State |
+|---|---|---|
+| Crazyflie profile: GATT UUIDs, BLE control-byte fragmentation and reassembly, tunnel port 10 channel 0, 18-byte pieces, null packet, poll pacing, reconnect timings | `src-tauri/src/crazyflie.rs` (the only place with Crazyflie numbers) | built, unit-tested; items below marked UNVERIFIED |
+| CRTP tunnel: pieces up, reassembly down into the serial-style `FrameBuffer`, a null packet whenever no packet went up for 20 ms, uplink budget (10 ms spacing, bursts of at most 4: the vehicle keeps 4 answer credits), urgent queue so sticks and commands never wait behind parameter traffic (a frame is never cut by another), link quality (answers per packet sent over 1 s) and silence (1 s) | `src-tauri/src/crtp_tunnel.rs` (`CrtpTunnel`, `GattCarrier`, `CarrierLink`) | built, unit-tested |
+| Transport | `mavlink_link.rs`: `Transport::Tunnel`, `MavlinkSource::open_ble` / `open_tunnel`; `hub.rs`: source kind `"ble"` | built; serviced on the 30 Hz pump (packets go out in bursts of 1..4 per tick, averaging the 50 polls/s) |
+| Bluetooth carrier on `btleplug` 0.13 (licence gate passed; builds on Windows GNU): scan (`ble_scan`), connect by device id, subscribe CRTPDOWN, write CRTPUP (without response when the characteristic offers it), reconnect every 2 s after a drop or 2 s without data, writes queued while disconnected are dropped | `src-tauri/src/ble_link.rs` | built, **never run against hardware** |
+| Virtual sticks: `MANUAL_CONTROL` at 25 Hz (`x = y = r = 0`, `z = 0` unless the hop says otherwise), on by default for the Bluetooth source (Sticks switch), only while the page pinged within 300 ms; stop at once on disconnect, source change or page silence | `src-tauri/src/sticks.rs`, `MavlinkSource::run_sticks` | built, tested (rate, worst gap, page silence, switch off, link loss) |
+| Hop state machine (section 4 procedure), started only by the Take off press; Kill in every phase | `src-tauri/src/hop.rs`, `MavlinkSource::run_hop` | built, every abort path tested, end to end through the fake carrier |
+| UI: *MAVLink Bluetooth (Crazyflie)* source with Scan, HOP ribbon group (Sticks, Take off with a confirmation, Land, KILL), Hop panel in the 3D view, KILL also in the status bar | `ui/index.html`, `ui/js/app.js`, `ui/js/bridge.js` | built, checked in a browser with a stubbed bridge |
+| Stage 1 measurements (writes and notifications per second, worst gap, ATTITUDE rate, command round trip, reconnect time) | - | **planned: needs the vehicle on the desk** |
+| Stage 4 first flight, Stage 5 gamepad | - | planned |
+
+**Hop limits** (named constants in `hop.rs`, each with its source there):
+target height 0.3 m (0.1..0.5), hover 3 s (1..10), climb time 0.3 s
+(0.1..1.0; the cap with a height, the whole climb without); confirm
+timeout 1.5 s for the ACK and then the heartbeat; a refusal's
+`arm refused:` text waited for 0.5 s; telemetry lost after 1 s; height
+stale after 0.6 s once used; climb stopped one 5 Hz sample early; tilt
+limit 20 deg; Land: still armed after 20 s is reported with a KILL hint
+(no automatic kill); Kill: forced disarm every 100 ms until the
+heartbeat shows disarmed or 2 s. Sticks: 25 Hz, `z` 0 / 700 / 500.
+
+**Abort rules as built.** Kill is honoured in every phase, idle
+included. From Arming to Hover: a refusal or no answer, lost telemetry,
+a dropped link, a silent page, a stale height once the climb used it, a
+tilt over 20 deg, the vehicle leaving AltHold or disarming by itself,
+or a timeout go to Land (before the vehicle armed: to Aborted, nothing
+to land). In Land the sticks stay centred while telemetry is fresh;
+without it, or when Land is refused, not answered or not confirmed by the
+heartbeat, the sticks stop and the vehicle's own RC-loss landing
+(`FS_HOLD_T` 0) takes over. Nothing is retried; every new hop needs a
+fresh press, and the gate requires a fully green pre-flight card, no
+`prearm:` reason, streaming sticks, a live page and a disarmed vehicle.
+
+**UNVERIFIED assumptions (check on the desk first):**
+
+1. The characteristic UUIDs `00000203-…` (CRTPUP) and `00000204-…`
+   (CRTPDOWN) are taken to share the service's suffix
+   `-1C7F-4F9E-947B-43B7C00A9A08`; Bitcraze's page abbreviates them.
+2. The length field of a first fragment is written as "packet length −
+   1" (the page's rule, `crazyflie::LENGTH_RULE`); the page's own
+   example reads as "packet length". The reader accepts both for packets
+   that fit one fragment, but if the nRF51 reads the other rule it will
+   drop the last byte of every piece OxiDeck sends: parameters would
+   never load (every frame fails its CRC). Switching is one constant.
+3. Whether the stock nRF51 advertises the service UUID: the scan also
+   takes devices named `Crazyflie…` / `Bitcraze…`.
+4. Rates: 10 ms uplink spacing (100 packets/s ceiling) and the 20 ms poll
+   are within the plan's ~52 writes/s; what the owner's adapter and the
+   nRF51 really take is unknown until the desk.
+5. The climb throttle 700 (≈1 m/s in the SITL nano plant), the hover
+   throttle at centre and the barometer's offset near the floor are SITL
+   values (ADR-0024 CF8, CF9).
+
+**Desk checks before a first hop (props off, USB cable out, battery
+in):** scan finds the Crazyflie; connect shows HEARTBEAT, ATTITUDE,
+SYS_STATUS and the status lines; the parameter list loads completely
+(proves fragment rule and UUIDs); the Hop panel shows link quality near
+100 % and sticks at 25 Hz; the pre-flight card goes green (RC from the
+stick stream); arm and KILL from OxiDeck; switching Sticks off (or
+closing the window) shows RC lost and the vehicle disarming on the ground
+within about a second; plugging USB in refuses arming with `charging or
+on USB power: unplug`; a power cycle reconnects by itself. Measure and
+write here the Stage 1 numbers. Only then a tethered or netted hop at
+0.3 m.
+
+**Firmware notes (Oxipilot, read only, not changed):** the simulated hop
+(`sim/runner/src/tests_nano.rs`) lands with `NAV_LAND` and streams sticks
+at 50 Hz, while this plan and OxiDeck use `DO_SET_MODE` 7 and 25 Hz; the
+book says the board answers both, but the 25 Hz stream is not simulated.
+Arm answers DENIED with the reason as a separate STATUSTEXT after the
+ACK, so OxiDeck waits briefly for that text.
 
 ## 1. What the stock nRF51 firmware offers over BLE
 
@@ -394,9 +477,9 @@ procedure) is the vehicle's own limit either way.
 
 ### Gamepad manual flight (Stage 5, optional)
 
-- **Today:** OxiDeck has no gamepad or `MANUAL_CONTROL` code. Stage 2
-  adds the stick stream for the virtual sticks; the gamepad only replaces
-  the scripted values with a human's.
+- **Today:** OxiDeck has no gamepad code. The stick stream for the
+  virtual sticks is built (`sticks.rs`); the gamepad only replaces the
+  scripted values with a human's.
 - **Input:** the WebView's Gamepad API (`navigator.getGamepads`, no new
   dependency); the page forwards axes at 25 Hz to the back end, which
   sends `MANUAL_CONTROL` only while the page's samples are fresh (under

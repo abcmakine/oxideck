@@ -63,12 +63,29 @@ screenshots.
 
 ### FLIGHT
 
-- **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial`,
-  `#source-port` or `#source-addr`, `#btn-connect`), MOTORS (`#btn-arm`
+- **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial` / `ble`,
+  `#source-port`, `#source-addr` or `#source-ble` with `#btn-ble-scan`,
+  `#btn-connect`), MOTORS (`#btn-arm`
   with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
-  `PositionHold`, `ReturnToLaunch`, `Land`), VIEW (`#btn-follow`,
+  `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-sticks`,
+  `#btn-hop-start` with a `confirm()` naming height, hover and climb cap,
+  `#btn-hop-land`, `#btn-hop-kill`), VIEW (`#btn-follow`,
   `#btn-clear-trail`).
+- **Hop panel** (`#hop-panel`, right of the 3D view, under the view
+  cube): `hopTick()` calls `OxiBridge.hopPing()` every 100 ms, which keeps
+  the virtual sticks alive in the back end (they stop 300 ms after the
+  last ping) and returns the `HopPanel`; `showHop(p)` writes the phase,
+  step, height (`?` when older than 0.6 s), battery, link quality, stick
+  rate, the abort reason or warning (`#hop-why`) and why Take off is not
+  available (`#hop-blocked`), and enables the HOP buttons. The settings
+  inputs (`#hop-h`, `#hop-t`, `#hop-c`) are range-checked again in the
+  back end. KILL (`#hop-kill`, `#btn-hop-kill`, and `#sb-kill` in the
+  status bar so it is reachable from every tab) is one press without a
+  dialog. Nothing here has been tried on a real vehicle.
+- **Bluetooth scan** (`#btn-ble-scan`): only on a press (about 2.5 s);
+  fills `#source-ble` and chooses the last device used again
+  (`localStorage` `oxideck.ble`).
 - **Answers on the buttons:** Arm, Disarm and the mode buttons show the
   vehicle's answer for 5 s (`send(cmd, btn, label)`, `showAnswers()`):
   class `answer-ok` / `answer-bad` and the tooltip "Land: denied by the
