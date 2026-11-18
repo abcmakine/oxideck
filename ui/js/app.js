@@ -324,12 +324,18 @@
     // Connected or waiting: the button closes the link (releases the port).
     const open = lastFrame && lastFrame.source !== "none";
     const kind = open ? "none" : $("source-select").value;
-    const addr = kind === "serial" ? $("source-port").value : $("source-addr").value.trim();
+    const addr = kind === "serial" ? $("source-port").value
+      : kind === "ble" ? $("source-ble").value : $("source-addr").value.trim();
     if (kind === "serial" && !addr && !open) {
       addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No serial port found; plug in the flight controller" }]);
       return;
     }
+    if (kind === "ble" && !addr && !open) {
+      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No Crazyflie chosen: press Scan (vehicle on, USB cable out)" }]);
+      return;
+    }
     if (kind === "serial" && addr) { try { localStorage.setItem("oxideck.port", addr); } catch (e) { /* optional */ } }
+    if (kind === "ble" && addr) { try { localStorage.setItem("oxideck.ble", addr); } catch (e) { /* optional */ } }
     const err = await window.OxiBridge.selectSource(kind, addr);
     // In the app the back end logs the failure itself ("Could not switch source").
     if (err && window.OxiBridge.kind !== "tauri") addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
@@ -357,10 +363,98 @@
   $("source-port").addEventListener("mousedown", refreshPorts);
 
   $("source-select").addEventListener("change", (e) => {
-    const serial = e.target.value === "serial";
+    const serial = e.target.value === "serial", ble = e.target.value === "ble";
     $("field-port").hidden = !serial;
-    $("field-addr").hidden = serial;
+    $("field-addr").hidden = serial || ble;
+    $("field-ble").hidden = !ble;
+    $("btn-ble-scan").hidden = !ble;
     if (serial) refreshPorts();
+  });
+  // Bluetooth device picker: filled by Scan only (no background scanning);
+  // the last device used is chosen again when it shows up.
+  $("btn-ble-scan").addEventListener("click", async () => {
+    const b = $("btn-ble-scan");
+    b.disabled = true; b.querySelector("span").textContent = "Scanning";
+    const r = await window.OxiBridge.bleScan();
+    b.disabled = false; b.querySelector("span").textContent = "Scan";
+    const t = lastFrame ? lastFrame.time_us : 0;
+    if (r.error) addEvents([{ time_us: t, kind: "Rejected", text: "Bluetooth scan: " + r.error }]);
+    let saved = null;
+    try { saved = localStorage.getItem("oxideck.ble"); } catch (e) { /* optional */ }
+    const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const sel = $("source-ble");
+    sel.innerHTML = r.devices.length
+      ? r.devices.map((d) => '<option value="' + esc(d.id) + '">' + esc(d.name || d.id) + (d.rssi != null ? " (" + d.rssi + " dBm)" : "") + "</option>").join("")
+      : '<option value="">no Crazyflie found</option>';
+    if (r.devices.some((d) => d.id === saved)) sel.value = saved;
+    if (!r.error) addEvents([{ time_us: t, kind: "Link", text: "Bluetooth scan: " + r.devices.length + " Crazyflie(s) found" }]);
+  });
+
+  // ---------- hop panel ----------
+  // The page pings the back end every 100 ms: virtual sticks go out only
+  // while it does (300 ms), so a frozen or closed page stops them and the
+  // vehicle runs its RC-loss landing. The answer is what the panel shows.
+  const HOP_PHASE = { Idle: "Idle", Arming: "Arming", AltHold: "AltHold", Climb: "Climb", Hover: "Hover",
+    Land: "Landing", Done: "Done", Aborted: "Aborted", Kill: "KILL", Killed: "Killed" };
+  let hop = null;
+  function showHop(p) {
+    hop = p;
+    const open = !!p;
+    $("hop-panel").hidden = !open;
+    $("sb-kill").hidden = !open;
+    $("btn-sticks").disabled = !open;
+    $("btn-hop-kill").disabled = !open;
+    $("btn-hop-start").disabled = !open || !!p.start_blocked;
+    $("btn-hop-land").disabled = !open || !p.hop.active || p.hop.phase === "Land" || p.hop.phase === "Kill";
+    if (!open) return;
+    $("btn-sticks").classList.toggle("active", p.sticks_on);
+    $("hop-panel").classList.toggle("active", p.hop.active);
+    $("hop-phase").textContent = HOP_PHASE[p.hop.phase] || p.hop.phase;
+    $("hop-step").textContent = p.hop.step;
+    $("hop-height").textContent = p.height_m == null ? "-" : p.height_m.toFixed(2) + (p.height_age_s > 0.6 ? "?" : "");
+    $("hop-batt").textContent = p.battery_v == null ? "-" : p.battery_v.toFixed(2);
+    $("hop-link").textContent = p.link ? (p.link.connected ? (p.link.quality_pct == null ? "-" : String(p.link.quality_pct)) : "off") : "n/a";
+    $("hop-sticks").textContent = p.sticks_streaming ? String(p.sticks_hz) : "off";
+    const why = [p.hop.reason, p.hop.warning].filter(Boolean).join(" · ");
+    $("hop-why").hidden = !why;
+    $("hop-why").textContent = why;
+    $("hop-why").classList.toggle("bad", ["Aborted", "Kill", "Killed"].includes(p.hop.phase) || !!p.hop.warning);
+    const blocked = !p.hop.active && p.start_blocked;
+    $("hop-blocked").hidden = !blocked;
+    $("hop-blocked").textContent = blocked ? "Take off not available: " + p.start_blocked : "";
+  }
+  async function hopTick() {
+    showHop(await window.OxiBridge.hopPing());
+  }
+  setInterval(hopTick, 100);
+  async function kill() {
+    // An emergency: one press, no dialog.
+    const err = await window.OxiBridge.hopKill();
+    if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "KILL: " + err }]);
+    hopTick();
+  }
+  $("btn-hop-kill").addEventListener("click", kill);
+  $("hop-kill").addEventListener("click", kill);
+  $("sb-kill").addEventListener("click", kill);
+  $("btn-sticks").addEventListener("click", async () => {
+    if (!hop) return;
+    await window.OxiBridge.sticks(!hop.sticks_on);
+    hopTick();
+  });
+  $("btn-hop-land").addEventListener("click", async () => {
+    const err = await window.OxiBridge.hopLand();
+    if (err) console.warn(err);
+    hopTick();
+  });
+  $("btn-hop-start").addEventListener("click", async () => {
+    const h = Number($("hop-h").value), t = Number($("hop-t").value), c = Number($("hop-c").value);
+    if (!confirm("Take off, hover, land?\n\n" +
+      "Climb to " + h.toFixed(2) + " m on the reported height (at most " + c.toFixed(1) + " s of climb; timed when no height arrives), " +
+      "hover " + t.toFixed(0) + " s, then Land.\n\n" +
+      "Nothing in OxiDeck's hop has been tried on a real vehicle. Net or tether, nobody near the propellers, USB cable out. KILL stops the motors at once.")) return;
+    const err = await window.OxiBridge.hopStart(h, t, c);
+    if (err) console.warn(err);
+    hopTick();
   });
 
   $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });

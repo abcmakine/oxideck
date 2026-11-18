@@ -32,8 +32,13 @@
             <select id="source-select">
               <option value="mavlink">MAVLink UDP</option>
               <option value="serial" selected>MAVLink USB / serial</option>
+              <option value="ble">MAVLink Bluetooth (Crazyflie)</option>
             </select>
           </label>
+          <label class="rfield" id="field-ble" hidden>Device
+            <select id="source-ble" title="Crazyflies found by the last Bluetooth scan"><option value="">press Scan</option></select>
+          </label>
+          <button class="rbtn" id="btn-ble-scan" hidden title="Listen about 2.5 s for Crazyflies advertising over Bluetooth LE (nothing is connected)"><i class="ic ic-sat"></i><span>Scan</span></button>
           <label class="rfield" id="field-port">Port
             <select id="source-port" title="Serial ports on this computer; the list follows plugging and unplugging"></select>
           </label>
@@ -60,6 +65,15 @@
           <button class="rbtn" data-mode="Land" data-tip="Land is not available: no live link to the vehicle" disabled><i class="ic ic-land"></i><span>Land</span></button>
         </div>
         <div class="rlabel">MODE</div>
+      </div>
+      <div class="rgroup" id="hop-group">
+        <div class="rbtns">
+          <button class="rbtn" id="btn-sticks" data-tip="Virtual sticks: stream neutral MANUAL_CONTROL (throttle down) at 25 Hz while this page is open; the vehicle takes them as its RC"><i class="ic ic-target"></i><span>Sticks</span></button>
+          <button class="rbtn" id="btn-hop-start" data-tip="Take off, hover, land: asks first; needs a green pre-flight card and streaming sticks" disabled><i class="ic ic-alt"></i><span>Take off</span></button>
+          <button class="rbtn" id="btn-hop-land" data-tip="Land the running hop (DO_SET_MODE 7, sticks centred)" disabled><i class="ic ic-land"></i><span>Land</span></button>
+          <button class="rbtn kill" id="btn-hop-kill" data-tip="KILL: forced disarm repeated every 100 ms until disarmed, no confirmation. The motors stop at once; a flying vehicle falls"><i class="ic ic-stop"></i><span>KILL</span></button>
+        </div>
+        <div class="rlabel">HOP <span class="chip plan">NOT TRIED ON A VEHICLE</span></div>
       </div>
       <div class="rgroup">
         <div class="rbtns">
@@ -215,6 +229,22 @@
         <button id="btn-layers" class="wide" title="What the view shows">Layers</button>
       </div>
       <div id="replay-banner" hidden>VIEWING HISTORY: press LIVE to return</div>
+      <div id="hop-panel" hidden>
+        <div class="hop-head">HOP <b id="hop-phase">Idle</b></div>
+        <div class="hop-step" id="hop-step">-</div>
+        <div class="hud-row" title="Reported height: -z of LOCAL_POSITION_NED"><span>HGT</span><b id="hop-height">-</b><small>m</small></div>
+        <div class="hud-row" title="Battery voltage (SYS_STATUS)"><span>BAT</span><b id="hop-batt">-</b><small>V</small></div>
+        <div class="hud-row" title="Answers per packet sent over the last second (the vehicle answers each one)"><span>LINK</span><b id="hop-link">-</b><small>%</small></div>
+        <div class="hud-row" title="Virtual stick frames sent in the last second"><span>STK</span><b id="hop-sticks">-</b><small>Hz</small></div>
+        <div class="hop-settings">
+          <label>Height <input id="hop-h" type="number" min="0.1" max="0.5" step="0.05" value="0.3"> m</label>
+          <label>Hover <input id="hop-t" type="number" min="1" max="10" step="1" value="3"> s</label>
+          <label>Climb max <input id="hop-c" type="number" min="0.1" max="1" step="0.1" value="0.3"> s</label>
+        </div>
+        <div class="hop-why" id="hop-why" hidden></div>
+        <div class="hop-blocked" id="hop-blocked" hidden></div>
+        <button class="hop-kill" id="hop-kill" title="KILL: forced disarm, no confirmation">KILL</button>
+      </div>
     </section>
 
     <aside id="props" class="panel">
@@ -413,6 +443,7 @@
     <span class="sb-item">Battery: <span id="sb-batt">-</span></span>
     <span class="sb-item" id="sb-params-item" title="Vehicle parameters, read on connect; commands wait until all have arrived">Params: <b id="sb-params">-</b></span>
     <span class="sb-spacer"></span>
+    <button class="sb-kill" id="sb-kill" hidden title="KILL: forced disarm repeated until disarmed, no confirmation (available in every tab while a MAVLink source is open)">KILL</button>
     <span class="sb-item muted" id="sb-runtime">-</span>
     <span class="sb-item muted" id="sb-rate">0 Hz</span>
   </footer>

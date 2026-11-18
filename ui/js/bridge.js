@@ -173,7 +173,41 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("log_reveal"); return null; } catch (e) { return String(e); }
     },
 
-    // Source: "mavlink" (UDP) | "serial" (USB / serial). Needs the app.
+    // Bluetooth LE: Crazyflies advertising nearby ([{id, name, rssi}]);
+    // listens about 2.5 s, connects nothing.
+    async bleScan() {
+      if (!hasTauri) return { error: "Bluetooth needs the OxiDeck app", devices: [] };
+      try { return { error: null, devices: await tauri.core.invoke("ble_scan") }; }
+      catch (e) { return { error: String(e), devices: [] }; }
+    },
+
+    // Hop panel. hopPing() tells the back end the page is alive (virtual
+    // sticks stop 300 ms after the last ping) and returns what the panel
+    // shows (null without a MAVLink source). The others resolve with null
+    // when done, else the reason.
+    async hopPing() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("hop_ping"); } catch (e) { return null; }
+    },
+    async hopStart(heightM, hoverS, climbS) {
+      if (!hasTauri) return "The hop needs the OxiDeck app";
+      try { await tauri.core.invoke("hop_start", { heightM, hoverS, climbS }); return null; } catch (e) { return String(e); }
+    },
+    async hopLand() {
+      if (!hasTauri) return "The hop needs the OxiDeck app";
+      try { await tauri.core.invoke("hop_land"); return null; } catch (e) { return String(e); }
+    },
+    async hopKill() {
+      if (!hasTauri) return "KILL needs the OxiDeck app";
+      try { await tauri.core.invoke("hop_kill"); return null; } catch (e) { return String(e); }
+    },
+    async sticks(on) {
+      if (!hasTauri) return "Virtual sticks need the OxiDeck app";
+      try { await tauri.core.invoke("sticks_enable", { on }); return null; } catch (e) { return String(e); }
+    },
+
+    // Source: "mavlink" (UDP) | "serial" (USB / serial) | "ble" (Bluetooth,
+    // addr = device id from bleScan). Needs the app.
     async selectSource(kind, addr) {
       if (!hasTauri) return "The browser page cannot open MAVLink connections; run the OxiDeck app";
       try { await tauri.core.invoke("select_source", { kind, addr }); return null; }
