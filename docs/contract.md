@@ -36,7 +36,7 @@ Code: `src-tauri/src/mavlink_link.rs` (back end), `ui/js/vehicle.js`
 | `RC_CHANNELS` | `chan1_raw`..`chan16_raw`, `chancount`, `rssi` (0..254, 255 unknown) | `rc_channels`, `rc_count`, `rc_lq_pct` (rssi × 100 / 254), `reported.rc`, `rc_ok` |
 | `SERVO_OUTPUT_RAW` | `servo1_raw`..`servo8_raw` | `motor_out` (Motors card bars) |
 | `STATUSTEXT` | `severity`, `text` | `status_text` (latest); every line in order as the `status-text` event (VEHICLE cards); an event-log line once per kind (see [STATUSTEXT](#statustext)) |
-| `PARAM_VALUE` | `param_id`, `param_value`, `param_type`, `param_index`, `param_count` | parameter table by index; `updates` count; `params_received` / `params_total` |
+| `PARAM_VALUE` | `param_id`, `param_value`, `param_type`, `param_index`, `param_count` | the sender's (system, component) table, by index; `updates` count; `params_received` / `params_total` count the autopilot's table only. Component 157 is the OSD ([OSD settings](#osd-settings-component-157)) |
 | `LOG_ENTRY` | `id`, `num_logs`, `size`, `time_utc` | the log list (VEHICLE → Logs); `num_logs` 0 = no logs |
 | `LOG_DATA` | `id`, `ofs`, `count`, `data` | a downloaded log, kept by offset (90-byte pieces; repeats, other logs and misaligned pieces ignored) |
 | `COMMAND_ACK` | `command`, `result` | resolves the oldest pending command with that id; `IN_PROGRESS` restarts its timeout. Within 1 s after an ACCEPTED save or bootloader reboot, a second answer for it is matched to the same ticket: a refusal is logged and handed to the UI |
@@ -54,7 +54,8 @@ Everything else is decoded, written to the `.tlog` and otherwise ignored.
 | `HEARTBEAT` | 1 Hz once a peer (UDP) or port (serial) exists |
 | `PARAM_REQUEST_LIST` | When the vehicle is first seen, and again whenever 1.5 s pass without progress and no index is known to be missing; on *Reload* (`request_params`); after an accelerometer calibration |
 | `PARAM_REQUEST_READ` | Up to 16 missing indices (by index, empty `param_id`) after 1.5 s without progress |
-| `PARAM_SET` | `set_param`; `param_type` is the one the vehicle reported for that name (`REAL32` if unknown) |
+| `PARAM_SET` | `set_param`; `param_type` is the one the vehicle reported for that name (`REAL32` if unknown). To component 157: a drop, a checkbox or a selector on VEHICLE → Video / OSD (`osd_place`, `osd_set`), `param_type` from its table |
+| `PARAM_REQUEST_LIST` / `PARAM_REQUEST_READ` to component 157 | when the Video / OSD page opens (`osd_request`) or on its *Reload*; then like the autopilot's list, but a silent component is asked 3 times only |
 | `COMMAND_LONG` | The commands below |
 | `LOG_REQUEST_LIST` | *List logs* (`start` 0, `end` 0xFFFF), and at the start of every download (same session, fresh sizes); again for the first missing run of ids after 500 ms without a new entry |
 | `LOG_REQUEST_DATA` | The first run of chunks not received (`ofs` = chunk × 90, `count` up to the run's end); again after the run's last chunk arrives or 500 ms pass without progress; 20 requests in a row without progress fail the download |
@@ -129,6 +130,28 @@ UI detects the answer by the growing `updates` count, not by the value.
 `PARAM_VALUE.param_count` is the same in every message. Mode-slot pulse
 bands (1230, 1360, 1490, 1620, 1750 µs) and the frame motor tables are
 copies of the core's (`core-autopilot` `lib.rs`, `core_vehicle::Frame`).
+
+## OSD settings (component 157)
+
+Oxipilot ADR-0027. The analog OSD's settings are the parameters of
+component 157 of the vehicle's system (`MAV_COMP_ID_OSD`): requests must
+be addressed to 157 (a broadcast is answered by the autopilot only), the
+answers come from 1/157, and 157 sends no HEARTBEAT (so it is never taken
+for the vehicle). 18 parameters, all `INT32` C-cast into `param_value`:
+
+| Index | Name | OxiDeck |
+|---|---|---|
+| 0 | `OSD_VIDEO` (0 auto: the camera's, PAL without one; 1 PAL; 2 NTSC) | Video selector |
+| 1 | `OSD_FONT` (0 ASCII; 1 Betaflight horizon and crosshair glyphs) | Font selector |
+| 2..16 | `OSD_*_POS` (name, pack and cell voltage, mode, armed, warnings, time, height, climb, throttle, RC link, GNSS, heading, horizon centre, crosshair centre) | one element each on the grid; label, sample and footprint from `osd::info` (a name it does not know: generic) |
+| 17 | `OSD_STATUS` read-only (0 no OSD on this board, 1 starting / chip silent, 2 no camera, 3 PAL camera, 4 NTSC camera) | status line; 0: "No OSD on this vehicle", no grid |
+
+Position: `shown * 1024 + row * 32 + column`, column 0..29, row 0..15
+(PAL 30 x 16; on NTSC 30 x 13 a row past 12 is drawn on row 12). The
+vehicle refuses anything else and answers every `PARAM_SET` with the value
+in effect; changes are drawn within 100 ms. Saving is the autopilot's
+`MAV_CMD_PREFLIGHT_STORAGE` (param1 1, to component 1): it stores both
+tables, refused while armed. There is no reset-to-defaults command.
 
 ## STATUSTEXT
 

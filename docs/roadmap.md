@@ -55,6 +55,7 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | Map (lat/lon tiles) | — | — | none (local NED grid only) |
 | Calibration | accelerometer (six sides) and gyro: yes; compass and level trim: no | PREFLIGHT_CALIBRATION, STATUSTEXT progress | works (VEHICLE → Sensors); compass and level: none |
 | DShot / motor test | yes (ADR-0015) | DO_MOTOR_TEST, SERVO_OUTPUT_RAW | works (VEHICLE → Motors, with live outputs) |
+| Analog OSD layout (MAX7456) | yes (ADR-0027, E21) | parameters of component 157 | built, host-tested only (VEHICLE → Video / OSD) |
 
 ## Duplicates removed (2026-11-13)
 

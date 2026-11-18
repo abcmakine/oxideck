@@ -45,7 +45,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
 | Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
-| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Parameters**, **Logs** (the vehicle's flight logs: list, download to `.oxl`). `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png`, `docs/screenshots/vehicle-logs.png` |
+| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters**, **Logs** (the vehicle's flight logs: list, download to `.oxl`). `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png`, `docs/screenshots/vehicle-logs.png` |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -262,6 +262,7 @@ end stay as they are.
 | `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
 | `ui/js/bridge.js` | The only link to the back end: Tauri events and `invoke` commands, waiting for the vehicle's answer to ticketed commands; in a plain browser it has no data source. |
 | `ui/js/app.js` | UI glue: history buffer, HUD and instruments, properties panel, event log, timeline, status bar, ribbon buttons (Arm asks for confirmation), connection picker, parameter polling. |
+| `ui/js/osd.js` | VEHICLE → Video / OSD: the vehicle's analog OSD layout (MAVLink component 157) on a 30 x 16 character grid, drag and arrow keys, shown / hidden, video standard and font, Save. |
 | `ui/js/vehicle.js` | VEHICLE tab: board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
 | `ui/js/mission.js` | MISSION tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
 | `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes and view cube. |
@@ -358,6 +359,14 @@ end stay as they are.
   or *Import a Betaflight VTX table* (the `.json` files published for
   nearly every transmitter). A band of the standard table is sent as band
   and channel number, any other as a frequency (`VTX_FREQ`).
+- **Analog OSD** (Oxipilot ADR-0027), VEHICLE → *Video / OSD*: the OSD
+  layout read from the vehicle's OSD settings (MAVLink component 157, kept
+  apart from the autopilot's parameters) on a 30 x 16 character grid (13
+  rows on NTSC) with sample text. Drag an element or nudge it with the
+  arrow keys, tick it shown or hidden, choose the video standard and the
+  font; each change is written at once and shows in the goggles within
+  100 ms, *Save to the vehicle* stores it. A vehicle without an OSD says
+  so instead of showing a grid. Not tried on a vehicle yet.
 - **Ports** lists every UART the board has, used or free.
 - **Pre-flight checklist** (Oxipilot roadmap B7), VEHICLE → *Summary*:
   one card, green only when every item is ready: link, GCS log,
@@ -400,7 +409,8 @@ end stay as they are.
   alert shows it.
 - **AI interface (MCP, read-only):** `http://127.0.0.1:7845/mcp`
   (Streamable HTTP, JSON responses; `OXIDECK_MCP_PORT` overrides). Tools:
-  `get_vehicle_status`, `get_events`, `get_parameters`,
+  `get_vehicle_status`, `get_events`, `get_parameters` (with
+  `component: 157`, the OSD settings decoded),
   `get_preflight_checklist`, `list_logs`, `summarize_log`. No tool
   commands the vehicle; only loopback origins are
   accepted. Example client config: `{"type": "http", "url":
@@ -408,7 +418,9 @@ end stay as they are.
 - **Bench commands over MCP (opt-in):** started with
   `OXIDECK_MCP_COMMANDS=1`, the interface gains `send_command` (arm,
   disarm, force_disarm, set_mode, set_param, save_params, request_params,
-  calibrate_gyro, calibrate_accel) for bench work with the propellers off.
+  calibrate_gyro, calibrate_accel; `request_params` and `set_param` take
+  `component: 157` for the OSD, and `set_param` there also takes
+  `column`, `row`, `shown`) for bench work with the propellers off.
   Every use is written to the event log as "AI (MCP): ..." and passes the
   same checks as a click (GCS log interlock, parameters loaded). There is
   no motor test and no mission upload. Without the variable the interface

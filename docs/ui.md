@@ -21,7 +21,8 @@ load in this order at the end of `<body>`, without modules:
 | 4 | `js/charts.js` | `window.OxiCharts.create(canvas)` | Strip charts |
 | 5 | `js/mission.js` | `window.OxiMission.create()` | MISSION tab |
 | 6 | `js/vehicle.js` | `window.OxiVehicle.create()` | VEHICLE tab |
-| 7 | `js/app.js` | nothing (IIFE) | Creates the four objects above, wires the page, calls `OxiBridge.init` |
+| 7 | `js/osd.js` | `window.OxiOsd.create()` | VEHICLE → Video / OSD |
+| 8 | `js/app.js` | nothing (IIFE) | Creates the five objects above, wires the page, calls `OxiBridge.init` |
 
 Each module is an IIFE in `"use strict"` mode that puts one object on
 `window`; `create()` returns the module's small API. `app.js` is the only
@@ -34,6 +35,7 @@ the bridge; it forwards them:
 | `charts.draw(history, cursorUs)` | once per animation frame | |
 | `mission.update(frame)`, `mission.params(list)`, `mission.shown()`, `mission.route()`, `mission.example()` | each frame (redraws the plan only when the vehicle's shown position or heading changed), on parameter change, on tab change | |
 | `vehicle.update(frame)`, `vehicle.status(list)`, `vehicle.params(list)`, `vehicle.shown()` | each frame, every `status-text` event (passed as the third callback of `OxiBridge.init`), on parameter change, on tab change | |
+| `osd.update(frame)`, `osd.shown()` | each frame, on entering VEHICLE | |
 
 `style.css` is one file: colour tokens on `:root` (`--accent` orange by
 default, `:root[data-accent="blue"]` for blue), then a section per area.
@@ -57,7 +59,7 @@ change the 3D view). Entering FLIGHT passes `mission.route()` to the 3D
 view; entering MISSION or VEHICLE calls that module's `shown()`.
 
 Deep links: `index.html#mission`, `#vehicle`, `#settings`,
-`#vehicle/<section>` (for example `#vehicle/logs`; `vehicle.show(name)`)
+`#vehicle/<section>` (for example `#vehicle/logs` or `#vehicle/osd`; `vehicle.show(name)`)
 and `#mission/example` (loads the example plan). Used for previews and
 screenshots.
 
@@ -254,6 +256,57 @@ Betaflight VTX table JSON (`vtx_table.bands_list`,
 `powerlevels_list`). `setVtxChannel(bi, ci)`: a band equal to a standard
 factory band (`stdBand`) is written as `VTX_FREQ` 0 + `VTX_BAND` +
 `VTX_CHANNEL`; any other as `VTX_BAND` 0 + `VTX_FREQ`.
+
+### Video / OSD
+
+| Card | Shows | Uses |
+|---|---|---|
+| VIDEO / OSD (`vh-osd`, `osd.js` `bodyHtml()`) | Tools row: Video (`.osd-set[data-name=OSD_VIDEO]`: Auto / PAL / NTSC), Font (`OSD_FONT`: ASCII only / Betaflight font symbols), *Reload* (`#osd-reload`), *Save to the vehicle* (`#osd-save`) and the unsaved count; a status line (`OSD_STATUS` in words, PAL or NTSC screen, a forced standard that differs from the camera, the last refusal or "no answer"); the screen (`#osd-grid`, 30 x 16 cells of 20 x 28 px; rows 13..15 hatched "not on an NTSC screen" when the screen is NTSC) with one `.osd-el[data-name]` per element drawn as its sample text at its footprint (horizon and crosshair around their centre, horizon in a dashed 9 x 9 box), and the list (`.osd-lrow`: shown checkbox `.osd-show`, label, `*` unsaved, `…` waiting for the answer, column and row, `→ 12` when drawn on another row) | Tauri `osd_layout` (`osd::Layout`, polled every 250 ms while the section is shown), `osd_request`, `osd_place`, `osd_set`, `save_params` |
+
+States before the grid, each one sentence instead of an empty grid:
+browser page (needs the app and a link), no link, asking (also sent by
+the page: `osd_request` when the layout says `NotRequested`, at most every
+2 s), `NoAnswer` ("does not answer as an OSD (component 157)", with *Ask
+again*), `Loading` (received / total), `OSD_STATUS` 0 ("No OSD on this
+vehicle"), no `OSD_*_POS` names.
+
+**Elements** are the `OSD_*_POS` names the vehicle reports, in index
+order; label, sample text and footprint come from the back end
+(`osd::info`): the names of Oxipilot ADR-0027 have their own, any other
+gets its middle word as sample (`OSD_RSSI_POS` → `RSSI`) and "(not known
+to this OxiDeck)". Hidden elements stay on the grid, faded, so they can
+still be moved. An element whose row is past the NTSC screen is drawn on
+row 12 with an amber underline (the vehicle's rule).
+
+**Write model:** every change is one `PARAM_SET` to component 157 at once,
+because the vehicle draws it within 100 ms and the goggles are the real
+preview:
+
+- **Drag** (`pointerdown` on `.osd-el`, pointer capture, `pointermove`
+  snaps to cells and clamps with `clamp()`, the same rule as `osd::clamp`;
+  nothing is re-rendered while dragging): on release `osd_place(name, col,
+  row, shown)`, which clamps again in the back end, packs and sends.
+- **Arrow keys** on the focused grid move the selected element one cell
+  (clamped); shown at once, sent 250 ms after the last press (one write
+  per rest, not per key repeat). Escape drops the selection.
+- **Checkbox** sends the same position with the shown bit changed; the
+  **selectors** send `OSD_VIDEO` / `OSD_FONT` as is (`osd_set`).
+- **Answer:** `req[name] = { want, base, at }` keeps the asked value shown
+  until the element's `updates` grows (`settle()`); then the vehicle's
+  value is shown, and if it is not the asked one the status line says
+  "refused by the vehicle: it keeps column c, row r". No answer within
+  2.5 s: "no answer from the vehicle", the vehicle's value again.
+- **Unsaved** is the back end's (`ComponentParams.unsaved`: differs from
+  the values when the list was first complete on this link, or at the
+  last accepted save), so changes made over MCP count too. *Save to the
+  vehicle* (enabled with unsaved changes, a link and the vehicle
+  disarmed) is `saveParams()`: the autopilot's `PREFLIGHT_STORAGE`, which
+  stores the OSD table with the core's; Oxipilot restarts, the link comes
+  back and the page reads the list again by itself.
+- There is **no reset to defaults**: the vehicle has no command for it.
+
+When the link drops, unanswered writes are dropped (the vehicle may
+restart).
 
 ### Logs
 
@@ -455,7 +508,8 @@ Neither waits for the `PARAM_VALUE` echoes before sending
   `#vtx-import`, `#vtx-file`, `#vtx-std`, `#lg-list`, `#lg-cancel`,
   `#lg-reveal`, `.lg-get`. A control's parameter name is in
   `data-name`. The Parameters page uses listeners on its stable container
-  `#vh-params`. Elements that are part of `index.html` (ribbon, tree,
+  `#vh-params`, the Video / OSD page on `#vh-osd` (`osd.js` renders that
+  card itself, with its own key, not through `vehicle.js`'s `render()`). Elements that are part of `index.html` (ribbon, tree,
   tabs) get direct listeners in `app.js` and `vehicle.js`.
 - **After a state change** a handler sets `key = ""` and calls `render()`.
 - **`localStorage`** is optional: every access is in `try`/`catch` and the
