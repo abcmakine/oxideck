@@ -138,6 +138,30 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("set_param", { name, value }); return null; } catch (e) { return String(e); }
     },
 
+    // OSD settings (MAVLink component 157, Oxipilot ADR-0027). osdLayout()
+    // is the decoded table (null in the browser page); osdRequest() asks
+    // the vehicle for it (again). osdPlace() moves one element (the back
+    // end clamps it onto the screen) and resolves with { value } sent or
+    // { error }; osdSet() writes a setting as is. The vehicle's PARAM_VALUE
+    // answer shows up in the next osdLayout().
+    async osdLayout() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("osd_layout"); } catch (e) { return null; }
+    },
+    async osdRequest() {
+      if (!hasTauri) return "The OSD page needs the OxiDeck app and MAVLink";
+      try { await tauri.core.invoke("osd_request"); return null; } catch (e) { return String(e); }
+    },
+    async osdPlace(name, col, row, shown) {
+      if (!hasTauri) return { error: "The OSD page needs the OxiDeck app and MAVLink" };
+      try { return { value: await tauri.core.invoke("osd_place", { name, col, row, shown }) }; }
+      catch (e) { return { error: String(e) }; }
+    },
+    async osdSet(name, value) {
+      if (!hasTauri) return "The OSD page needs the OxiDeck app and MAVLink";
+      try { await tauri.core.invoke("osd_set", { name, value }); return null; } catch (e) { return String(e); }
+    },
+
     // Pre-flight checklist ({state, ready, items: [{id, label, state,
     // reason, source}]}); null in the browser page (no data source).
     async preflight() {

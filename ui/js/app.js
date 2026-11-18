@@ -27,6 +27,7 @@
   const charts = window.OxiCharts.create($("charts"));
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
+  const osd = window.OxiOsd.create();
   view.onFollowChange = (on) => $("btn-follow").classList.toggle("active", on);
   $("btn-follow").classList.add("active");
 
@@ -252,6 +253,7 @@
     if (history.length > HISTORY_MAX) { history.shift(); if (cursor > 0) cursor--; }
     rateCount++;
     vehicle.update(f);
+    osd.update(f);
     mission.update(f);
     const scrub = $("scrub");
     scrub.max = String(history.length - 1);
@@ -270,7 +272,7 @@
     if (v === "flight") view.setMission(mission.route());
     document.querySelectorAll("main.view").forEach((m) => { m.hidden = m.dataset.view !== v; });
     if (v === "mission") mission.shown();
-    if (v === "vehicle") vehicle.shown();
+    if (v === "vehicle") { vehicle.shown(); osd.shown(); }
   }
   for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => selectTab(t.dataset.tab));
 
@@ -549,7 +551,7 @@
   if (window.OxiBridge.kind === "browser") $("source-badge").hidden = false;
   renderProps(null);
   // Deep link for previews and screenshots: #mission, #vehicle,
-  // #vehicle/<section> (e.g. #vehicle/logs), #mission/example.
+  // #vehicle/<section> (e.g. #vehicle/logs, #vehicle/osd), #mission/example.
   const hash = location.hash.slice(1).split("/");
   if (["flight", "mission", "vehicle", "settings"].includes(hash[0])) selectTab(hash[0]);
   if (hash[0] === "mission" && hash[1] === "example") mission.example();

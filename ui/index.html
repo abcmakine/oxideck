@@ -303,6 +303,7 @@
       <button data-sec="motors">Motors</button>
       <button data-sec="sensors">Sensors</button>
       <button data-sec="vtx">VTX</button>
+      <button data-sec="osd">Video / OSD</button>
       <button data-sec="params">Parameters</button>
       <button data-sec="logs">Logs</button>
     </nav>
@@ -382,6 +383,14 @@
         </section>
       </div>
     </div>
+    <div class="vsec" data-sec="osd" hidden>
+      <div class="cards osdcards">
+        <section class="card" id="card-osd">
+          <div class="panel-head">VIDEO / OSD <span class="chip live">COMPONENT 157 · OSD_*</span></div>
+          <div class="card-body" id="vh-osd"></div>
+        </section>
+      </div>
+    </div>
     <div class="vsec" data-sec="motors" hidden>
       <div class="cards single">
         <section class="card" id="card-motors">
@@ -453,6 +462,7 @@
 <script src="js/charts.js"></script>
 <script src="js/mission.js"></script>
 <script src="js/vehicle.js"></script>
+<script src="js/osd.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
