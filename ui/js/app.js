@@ -407,7 +407,6 @@
     const flying = open && (p.sticks_on || p.hop.active || p.hop.phase === "Kill");
     $("hop-panel").hidden = !open;
     $("hop-group").hidden = !open;
-    $("sb-kill").hidden = !flying;
     $("hop-kill").hidden = !flying;
     $("btn-sticks").disabled = !open;
     $("btn-hop-start").disabled = !open || !!p.start_blocked;
@@ -440,7 +439,6 @@
     hopTick();
   }
   $("hop-kill").addEventListener("click", kill);
-  $("sb-kill").addEventListener("click", kill);
   $("btn-sticks").addEventListener("click", async () => {
     if (!hop) return;
     await window.OxiBridge.sticks(!hop.sticks_on);

@@ -84,9 +84,10 @@ screenshots.
   back end. The HOP group and the panel show only on a tunnel link
   (a Crazyflie over BLE), or while sticks or a hop are running: a
   vehicle with its own RC on a serial or UDP link does not get them.
-  KILL (`#hop-kill` in the panel and `#sb-kill` in the status bar, so it is
-  reachable from every tab) shows only while sticks stream or a hop
-  runs, and is one press without a dialog. Nothing here has been tried
+  The stop control (`#hop-kill`, labelled "Stop motors", an ordinary
+  small button in the panel; no status-bar copy, nothing large or red)
+  shows only while sticks stream or a hop runs, and is one press
+  without a dialog. Nothing here has been tried
   on a real vehicle.
 - **Bluetooth scan** (`#btn-ble-scan`): only on a press (about 2.5 s);
   fills `#source-ble` and chooses the last device used again
