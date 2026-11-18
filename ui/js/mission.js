@@ -391,7 +391,7 @@ window.OxiMission = (function () {
       // The plan is redrawn only when what it shows of the vehicle changed
       // (position to the centimetre, heading to 0.01 rad), not every frame.
       update(f) {
-        const v = f && f.reported && f.reported.position ? f : null;
+        const v = f && f.reported && f.reported.position && f.reported.horizontal ? f : null;
         const sig = v ? v.pos_ned_m[0].toFixed(2) + "," + v.pos_ned_m[1].toFixed(2) + "," + v.yaw_rad.toFixed(2) : "";
         vehicle = v;
         if (sig === vehicleSig) return;

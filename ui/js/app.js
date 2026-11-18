@@ -90,14 +90,15 @@
     const alt = -f.pos_ned_m[2], vs = -f.vel_ned_mps[2];
     const gs = Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]);
     const pos = rep(f, "position");
+    const hpos = pos && rep(f, "horizontal"); // north/east known (NaN x/y: height only)
     let html = isLive(f) ? "" : '<div class="alert">No live link: the values below are the last ones received.</div>';
     const s = selection;
     if (s === "vehicle") {
       html += group("ATTITUDE", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw (heading)", hdg(f.yaw_rad).toFixed(1) + "°"]]);
       html += group("POSITION (NED, from home)", [
-        ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null],
+        ["North", hpos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", hpos ? num(f.pos_ned_m[1], 2, "m") : null],
         ["Height", pos ? num(alt, 2, "m") : null]]);
-      html += group("VELOCITY", [["Ground speed", pos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
+      html += group("VELOCITY", [["Ground speed", hpos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
       if (rep(f, "battery") && rep(f, "battery_pct")) {
         const battColor = f.battery_pct < 30 ? "var(--bad)" : f.battery_pct < 50 ? "var(--warn)" : "var(--ok)";
         html += group("BATTERY", [["Voltage", num(f.battery_v, 2, "V")], ["Remaining", f.battery_pct.toFixed(0) + " %"], { bar: f.battery_pct, color: battColor }]);
@@ -113,11 +114,11 @@
       html += '<div class="pnote">Boot and error status of the baro: VEHICLE tab.</div>';
     } else if (s === "gnss") {
       html += group("GNSS", [["Satellites", rep(f, "gnss") ? String(f.gnss_sats) : null, f.gnss_sats >= 8 ? "good" : "warn"],
-        ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null]]);
+        ["North", hpos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", hpos ? num(f.pos_ned_m[1], 2, "m") : null]]);
     } else if (s === "mag") {
       html += group("MAG", [["Heading", hdg(f.yaw_rad).toFixed(1) + "°"], ["Health", null]]);
     } else if (s === "wp:home") {
-      html += group("HOME", [["Position", "origin (0, 0, 0)"], ["Distance to vehicle", pos ? num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m") : null]]);
+      html += group("HOME", [["Position", "origin (0, 0, 0)"], ["Distance to vehicle", hpos ? num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m") : null]]);
       html += '<div class="pnote">The mission plan is edited in the MISSION tab.</div>';
     }
     body.innerHTML = html;
@@ -193,15 +194,16 @@
     // A frame without a live link: instruments greyed, numbers blanked.
     const on = isLive(f);
     const pos = on && rep(f, "position");
+    const hpos = pos && rep(f, "horizontal");
     for (const id of ["hud", "compass", "horizon"]) $(id).classList.toggle("stale", !on);
     $("hud-alt").textContent = pos ? alt.toFixed(1) : "--";
     $("hud-vs").textContent = pos ? (-f.vel_ned_mps[2]).toFixed(1) : "--";
     $("hud-hdg").textContent = on ? String(Math.round(hdg(f.yaw_rad))).padStart(3, "0") : "---";
-    $("hud-gs").textContent = pos ? Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]).toFixed(1) : "--";
+    $("hud-gs").textContent = hpos ? Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]).toFixed(1) : "--";
     // Home is the origin of the local frame: distance, and the bearing to fly back.
     const homeD = Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1]);
-    $("hud-home").textContent = pos ? homeD.toFixed(homeD < 100 ? 1 : 0) : "--";
-    $("hud-homedir").textContent = pos && homeD > 1
+    $("hud-home").textContent = hpos ? homeD.toFixed(homeD < 100 ? 1 : 0) : "--";
+    $("hud-homedir").textContent = hpos && homeD > 1
       ? "m " + String(Math.round(hdg(Math.atan2(-f.pos_ned_m[1], -f.pos_ned_m[0])))).padStart(3, "0") + "°" : "m";
     $("compass-tape").style.transform = "translateX(" + (140 - (hdg(f.yaw_rad) + 180) * COMPASS_PX).toFixed(1) + "px)";
     $("hz-roll").setAttribute("transform", "rotate(" + (-f.roll_rad * RAD2DEG).toFixed(1) + ")");

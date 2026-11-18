@@ -105,6 +105,10 @@ pub struct Reported {
     /// LOCAL_POSITION_NED arrived, or GLOBAL_POSITION_INT with a fix
     /// (latitude/longitude not 0/0), so north, east and down are known.
     pub position: bool,
+    /// North and east are known too. LOCAL_POSITION_NED from the Oxipilot
+    /// board carries NaN x/y while there is no horizontal fix; then only
+    /// the height (`position`) is known.
+    pub horizontal: bool,
     /// GPS_RAW_INT arrived.
     pub gnss: bool,
     /// RC_CHANNELS arrived (the vehicle reports its receiver).

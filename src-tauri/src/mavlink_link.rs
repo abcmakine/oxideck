@@ -32,7 +32,7 @@
 //! `PARAM_VALUE` is kept by index; `PARAM_SET` is answered by the vehicle with the value in
 //! effect, which replaces the stored one.
 //!
-//! **Position:** `LOCAL_POSITION_NED` is used as is. Without it,
+//! **Position:** `LOCAL_POSITION_NED` is used as is (NaN x/y: height only). Without it,
 //! `GLOBAL_POSITION_INT` gives north/east from latitude/longitude relative
 //! to the session's first fix (equirectangular, in `f64`) and down from
 //! `relative_alt`; the origin is taken again when the vehicle restarts
@@ -541,10 +541,22 @@ impl MavlinkState {
                 self.preflight.attitude(now_us, a.roll, a.pitch);
             }
             MavMessage::LOCAL_POSITION_NED(p) => {
-                f.pos_ned_m = [p.x, p.y, p.z];
-                f.vel_ned_mps = [p.vx, p.vy, p.vz];
-                f.reported.position = true;
-                self.local_pos_us = Some(now_us);
+                // Height is `-z`. NaN x/y mean no horizontal fix: they are
+                // never copied (north/east stay 0 and are not reported). A
+                // NaN z is no height at all: the message is ignored.
+                if p.z.is_finite() {
+                    let horizontal = p.x.is_finite() && p.y.is_finite();
+                    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+                    f.pos_ned_m = if horizontal {
+                        [p.x, p.y, p.z]
+                    } else {
+                        [0.0, 0.0, p.z]
+                    };
+                    f.vel_ned_mps = [finite(p.vx), finite(p.vy), finite(p.vz)];
+                    f.reported.position = true;
+                    f.reported.horizontal = horizontal;
+                    self.local_pos_us = Some(now_us);
+                }
             }
             MavMessage::GLOBAL_POSITION_INT(g) => {
                 let local = self
@@ -559,6 +571,7 @@ impl MavlinkState {
                     self.origin = None;
                     if !local {
                         f.reported.position = false;
+                        f.reported.horizontal = false;
                     }
                 }
                 self.global_boot_ms = Some(g.time_boot_ms);
@@ -574,6 +587,7 @@ impl MavlinkState {
                         f32::from(g.vz) * 0.01,
                     ];
                     f.reported.position = true;
+                    f.reported.horizontal = true;
                 }
             }
             MavMessage::SERVO_OUTPUT_RAW(o) => {

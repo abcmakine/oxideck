@@ -84,8 +84,11 @@ ADR-0024 and the firmware settled them:
   `MANUAL_CONTROL` work as over USB. Down, the radio carries `HEARTBEAT`
   1 Hz, `ATTITUDE` about 8 Hz, `SYS_STATUS` 1 Hz and the STATUSTEXT
   rotation and notices; **no** `RC_CHANNELS`, `SERVO_OUTPUT_RAW`,
-  `GPS_RAW_INT`, and no height or position message at all (the board
-  sends none on any link); log download is USB only [V:mavlink].
+  `GPS_RAW_INT`; `LOCAL_POSITION_NED` 5 Hz on USB and on the radio, only
+  while the board's height estimate is valid (`z` is height down, so the
+  height above the take-off point is `-z`; `x`, `y` are NaN without a
+  horizontal fix, which a Crazyflie with only a barometer never has);
+  log download is USB only [V:mavlink].
 - **A3, USB: reaches the STM32** (PA11/PA12, USB device [V:adr §2.2]),
   so the *MAVLink USB / serial* source works on the bench for parameters,
   calibration and log download. But **the vehicle refuses to arm while
@@ -209,12 +212,17 @@ notifications, which is not published: **unknown until Stage 1**. With the
 | HEARTBEAT | 21 | 1 Hz | 21 |
 | ATTITUDE | 40 | about 8 Hz | 320 |
 | SYS_STATUS (sensor bits, battery, load) | 43 | 1 Hz | 43 |
+| LOCAL_POSITION_NED (only while the height is valid) | 40 | 5 Hz | 200 |
 | STATUSTEXT rotation (one line per second, 21 slots with syslink; text 30..49 characters) | 43..62 | 1 Hz | ~55 |
 | STATUSTEXT `prearm: <reason>` (disarmed and refusing only) | ~30 | 0.5 Hz | ~15 |
 | COMMAND_ACK, notices | 15..62 | on events | - |
-| **Total** | | | **~455 B/s ≈ 26 pieces/s** |
+| **Total** | | | **~655 B/s ≈ 37 pieces/s** (455 B/s ≈ 26 before the height message) |
 
-So the telemetry needs about 26 uplink packets per second; below that the
+So the telemetry needs about 37 uplink packets per second [V:mavlink]
+(Oxipilot `docs/book/src/reference/mavlink.md`, radio telemetry budget),
+of the 52 the 25 Hz sticks and 1 Hz heartbeat open: a margin of about 15
+pieces per second (~280 B/s, about 30 %), enough for notices and a few
+acks, thinner than before the height message. Below that the
 vehicle's 512-byte radio queue fills and a frame that finds no room within
 60 ms is dropped whole [V:mavlink]. The ~8 Hz ATTITUDE rate is the
 firmware's design; "the rates the radio really carries are to be measured
@@ -223,8 +231,8 @@ on the desk" (ADR-0024 CF7) [V:mavlink]: **unknown until the desk**.
 Up: 52 packets/s (sticks and heartbeat, ~1 KB/s with the BLE control
 bytes) plus commands. Parameter download: the core has 83 parameters
 [V:params] plus the board's own (`SER1..6_ALLOW` and others), about 90 ×
-PARAM_VALUE of 37 bytes, ~3.3 KB; with ~480 B/s left over beside the
-streams that is about 7 s, more if OxiDeck's batches of 16 requests
+PARAM_VALUE of 37 bytes, ~3.3 KB; with ~280 B/s left over beside the
+streams that is about 12 s, more if OxiDeck's batches of 16 requests
 (~600 bytes of answers) overflow the 512-byte queue and are asked again.
 **Log download over BLE is not offered** by the vehicle (USB only, A3).
 
@@ -327,9 +335,12 @@ throttle 700 to climb, 500 to hold, Land) [V:sitl]; `MANUAL_CONTROL` axes
 map to RC as roll `y`, pitch `x`, throttle `z` 0..1000 (1000..2000 µs),
 yaw `r` [V:mavlink], so `z` 0 is throttle down and 500 is centre (AltHold
 holds height there). Mode changes go as `COMMAND_LONG` `DO_SET_MODE`
-(param2 = custom mode: 3 AltHold, 7 Land), which the board answers;
-`SET_MODE`, which the SITL test uses, is not taken by the board
-[V:mavlink].
+(param2 = custom mode: 3 AltHold, 7 Land), which the board answers with a
+`COMMAND_ACK` for command 176. The board also takes `SET_MODE` (as the
+`DO_SET_MODE` it means) and answers it with the same ACK for 176
+[V:mavlink] (Oxipilot `docs/book/src/architecture/ground-command.md`,
+`reference/mavlink.md`); OxiDeck sends `DO_SET_MODE` and matches the ACK
+by command number, so both paths end the same way.
 
 Before: battery in, **USB cable out** (the vehicle refuses to arm on USB
 power or while charging), BLE connected, parameters loaded with
@@ -347,17 +358,24 @@ item. From connect on, OxiDeck streams sticks at 25 Hz with `x = y = r =
 | 6 | (or presses **Land** at any time) | `DO_SET_MODE` 7 (Land), sticks `z` 500 | ACK; then the heartbeat disarmed (the vehicle detects touchdown and disarms by itself) | after 20 s still armed: say so, offer KILL |
 | 7 | - | sticks `z` 0 again | - | done; the stream goes on |
 
-**The climb is timed, not closed on height**: on the radio the vehicle
-sends no height (no `GLOBAL_POSITION_INT`, `VFR_HUD` or
-`LOCAL_POSITION_NED` [V:mavlink]), so OxiDeck cannot "throttle up until
-the height reaches the target" as the SITL test does with its
-`GLOBAL_POSITION_INT`. In the SITL nano plant `z` 700 climbs at about
-1 m/s [V:sitl], so 0.3 s for the first 0.3 m hop; on the real vehicle the
-climb rate per stick, the hover thrust and the barometer's offset near the
-floor are **unknown until the desk** (ADR-0024 CF8, CF9). Ask the vehicle
-side for a height message on the radio; until then the climb time is a
-setting the operator confirms, capped (proposal: 1 s), and the geofence
-ceiling (1.5 m, ADR-0024 bench procedure) is the vehicle's own limit.
+**The climb stops on reported height, with the timed climb as the
+fallback.** The board sends `LOCAL_POSITION_NED` at 5 Hz on the radio
+while its height estimate is valid [V:mavlink] (Oxipilot
+`docs/book/src/reference/mavlink.md`); the height above the take-off point
+is `-z` (`x`, `y` are NaN without a horizontal fix and are ignored). Step 4
+sends `z` 700 until `-z` reaches the target height (0.3 m for the first
+hop) or the climb-time cap runs out, whichever comes first, then goes to
+step 5. At 5 Hz one sample is 0.2 s apart, about 0.2 m of climb at 1 m/s
+[V:sitl], so the stop is aimed a sample early (target minus the climb rate
+times 0.2 s) and the first target stays low. If no `LOCAL_POSITION_NED`
+arrives (the height is not valid yet, an older board, a stalled link),
+step 4 is the timed climb as before: `z` 700 for the climb time the
+operator confirmed, capped (proposal: 1 s). In the SITL nano plant `z` 700
+climbs at about 1 m/s [V:sitl], so 0.3 s for the first 0.3 m hop; on the
+real vehicle the climb rate per stick, the hover thrust and the
+barometer's offset near the floor are **unknown until the desk**
+(ADR-0024 CF8, CF9). The geofence ceiling (1.5 m, ADR-0024 bench
+procedure) is the vehicle's own limit either way.
 
 **Abort and kill:**
 
@@ -407,7 +425,7 @@ ceiling (1.5 m, ADR-0024 bench procedure) is the vehicle's own limit.
 | BLE throughput and latency unknown (Windows chooses the connection interval) | telemetry rate, stick-stream gaps, manual flight feasibility | measure in Stage 1; the stick stream needs ~52 writes/s, telemetry ~26 notifications/s |
 | A BLE stall longer than 0.5 s while connected | RC lost: the vehicle lands (safe, but ends the hop) | measure the worst gap in Stage 1; never raise `RC_TIMEOUT_T` to hide it without an owner decision |
 | Windows BLE stack quirks (connection drops, slow reconnects, adapter-specific behaviour) | link loss mid-flight | RC-loss landing (`FS_HOLD_T` 0); reconnect logic; test with the owner's adapter |
-| No height telemetry on the radio | the climb is timed, the reached height not known on the ground | short capped climb, tether or net, low ceiling; ask the vehicle side for a height message |
+| No height message while the board's height is invalid (or a stalled link) | the climb falls back to the timed one, the reached height not known on the ground | short capped climb, tether or net, low ceiling; the climb stops on `-z` as soon as it arrives |
 | nRF firmware older than 2024.2 (S110) | slower BLE | flash the 2024.2+ nRF firmware with Bitcraze's tool (owner decision Q2) |
 | Fragmentation rule ambiguity on Bitcraze's page | corrupt packets | check both encodings in Stage 1 |
 | BLE disabled by any Crazyradio traffic until reboot | no link | UI message; power-cycle procedure |
@@ -422,7 +440,7 @@ ceiling (1.5 m, ADR-0024 bench procedure) is the vehicle's own limit.
 |---|---|---|
 | 1 | BLE transport (scan, connect, CRTP framing, MAVLink tunnel on port 10 channel 0, 18-byte pieces, null-packet poll), with a fake `BleLink` and a fake peripheral | OxiDeck connects to the Crazyflie over BLE and shows HEARTBEAT, ATTITUDE, SYS_STATUS, STATUSTEXT and the parameters; measured: writes and notifications per second, the ATTITUDE rate that arrives, worst gap between notifications, command round trip (median, 95th percentile), reconnect time after a power cycle; written into this document |
 | 2 | Stick stream (`MANUAL_CONTROL` 25 Hz with the UI-liveness rule), checklist and commands over BLE: arm / disarm, AltHold, Land, kill | props off, USB out: the checklist goes green (RC from the stick stream), arm and kill from OxiDeck work; stopping the sticks (adapter off) shows RC lost within 0.5 s and the vehicle disarming on the ground |
-| 3 | AUTO panel (take off, hover, land, KILL) for any vehicle that takes ground-station sticks | SITL: the procedure of section 4 with a timed climb (not closed on height), hover 3 s, land, disarm, driven from OxiDeck; a test with a fake transport that loses the link mid-hover shows the vehicle landing |
+| 3 | AUTO panel (take off, hover, land, KILL) for any vehicle that takes ground-station sticks | SITL: the procedure of section 4 with the climb closed on `-z` from `LOCAL_POSITION_NED` and the timed climb as the fallback, hover 3 s, land, disarm, driven from OxiDeck; a test with a fake transport that loses the link mid-hover shows the vehicle landing |
 | 4 | First flight on the Crazyflie (net or tether, 0.3 m, then 0.5 m) | take off, hover, land and auto-disarm from OxiDeck; one KILL test from hover at low height; the vehicle's log downloaded over USB if a log flash exists (ADR-0024 D6: none at first; telemetry kept instead) |
 | 5 (optional) | Gamepad manual flight | Stage 1 latency criterion met; dead-man and timeouts tested on the bench; a manual hover |
 
