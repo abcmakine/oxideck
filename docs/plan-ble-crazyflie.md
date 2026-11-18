@@ -70,7 +70,8 @@ to land). In Land the sticks stay centred while telemetry is fresh;
 without it, or when Land is refused, not answered or not confirmed by the
 heartbeat, the sticks stop and the vehicle's own RC-loss landing
 (`FS_HOLD_T` 0) takes over. Nothing is retried; every new hop needs a
-fresh press, and the gate requires a fully green pre-flight card, no
+fresh press, and the gate requires the vehicle's own arming checks passed and no
+pre-flight item not ready (unknown items do not block, see Q6), no
 `prearm:` reason, streaming sticks, a live page and a disarmed vehicle.
 
 **UNVERIFIED assumptions (check on the desk first):**
@@ -540,8 +541,10 @@ procedure) is the vehicle's own limit either way.
   ADR-0024 D5.)
 - Q5. Kill on Space, or another key? One press, or a press-and-hold of
   0.3 s?
-- Q6. Should Take off require a fully green checklist, or is "no item not
-  ready" with acknowledged unknowns enough for the first tests?
+- Q6. Decided 2026-11-18 on the bench with the GEPRC board: "no item not
+  ready" plus the vehicle's own arming checks passed. A fully green card
+  is not reachable there (the compliance item stays unknown under the
+  bench profile), so that gate would never open.
 - Q7. Climb time cap and hover time for the first flights (proposal: a
   climb of at most 1 s, 3 s hover; ADR-0024's first hop is 0.3 m, 3 s)?
 - Q8. Should the vehicle side add a height message on the radio (for

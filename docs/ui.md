@@ -70,7 +70,8 @@ screenshots.
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
   `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-sticks`,
   `#btn-hop-start` with a `confirm()` naming height, hover and climb cap,
-  `#btn-hop-land`, `#btn-hop-kill`), VIEW (`#btn-follow`,
+  `#btn-hop-land`; the group `#hop-group` is hidden unless the page flies
+  the vehicle, see the hop panel), VIEW (`#btn-follow`,
   `#btn-clear-trail`).
 - **Hop panel** (`#hop-panel`, right of the 3D view, under the view
   cube): `hopTick()` calls `OxiBridge.hopPing()` every 100 ms, which keeps
@@ -80,9 +81,13 @@ screenshots.
   rate, the abort reason or warning (`#hop-why`) and why Take off is not
   available (`#hop-blocked`), and enables the HOP buttons. The settings
   inputs (`#hop-h`, `#hop-t`, `#hop-c`) are range-checked again in the
-  back end. KILL (`#hop-kill`, `#btn-hop-kill`, and `#sb-kill` in the
-  status bar so it is reachable from every tab) is one press without a
-  dialog. Nothing here has been tried on a real vehicle.
+  back end. The HOP group and the panel show only on a tunnel link
+  (a Crazyflie over BLE), or while sticks or a hop are running: a
+  vehicle with its own RC on a serial or UDP link does not get them.
+  KILL (`#hop-kill` in the panel and `#sb-kill` in the status bar, so it is
+  reachable from every tab) shows only while sticks stream or a hop
+  runs, and is one press without a dialog. Nothing here has been tried
+  on a real vehicle.
 - **Bluetooth scan** (`#btn-ble-scan`): only on a press (about 2.5 s);
   fills `#source-ble` and chooses the last device used again
   (`localStorage` `oxideck.ble`).

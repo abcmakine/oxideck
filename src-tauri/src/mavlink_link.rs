@@ -1621,14 +1621,26 @@ impl MavlinkSource {
         if let Some(p) = &c.prearm {
             return Err(format!("the vehicle would refuse to arm: {p}"));
         }
-        if !c.ready {
-            let open: Vec<String> = c
-                .items
-                .iter()
-                .filter(|i| i.state != crate::preflight::CheckState::Ready)
-                .map(|i| format!("{} ({})", i.label, i.reason))
-                .collect();
-            return Err(format!("pre-flight card not green: {}", open.join("; ")));
+        // The gate is the vehicle's own arming check plus nothing on the
+        // card being wrong. Items the link cannot report ("unknown": the
+        // compliance item under the bench profile, seen on the board
+        // 2026-11-18) do not block: they would keep Take off off for ever.
+        use crate::preflight::CheckState;
+        let vehicle_ready = c
+            .items
+            .iter()
+            .any(|i| i.id == "vehicle" && i.state == CheckState::Ready);
+        if !vehicle_ready {
+            return Err("the vehicle has not reported its arming checks as passed".into());
+        }
+        let wrong: Vec<String> = c
+            .items
+            .iter()
+            .filter(|i| i.state == CheckState::NotReady)
+            .map(|i| format!("{} ({})", i.label, i.reason))
+            .collect();
+        if !wrong.is_empty() {
+            return Err(format!("pre-flight card not ready: {}", wrong.join("; ")));
         }
         Ok(())
     }

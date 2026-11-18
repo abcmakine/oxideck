@@ -66,12 +66,11 @@
         </div>
         <div class="rlabel">MODE</div>
       </div>
-      <div class="rgroup" id="hop-group">
+      <div class="rgroup" id="hop-group" hidden>
         <div class="rbtns">
           <button class="rbtn" id="btn-sticks" data-tip="Virtual sticks: stream neutral MANUAL_CONTROL (throttle down) at 25 Hz while this page is open; the vehicle takes them as its RC"><i class="ic ic-target"></i><span>Sticks</span></button>
-          <button class="rbtn" id="btn-hop-start" data-tip="Take off, hover, land: asks first; needs a green pre-flight card and streaming sticks" disabled><i class="ic ic-alt"></i><span>Take off</span></button>
+          <button class="rbtn" id="btn-hop-start" data-tip="Take off, hover, land: asks first; needs the vehicle ready to arm, no pre-flight item not ready, and streaming sticks" disabled><i class="ic ic-alt"></i><span>Take off</span></button>
           <button class="rbtn" id="btn-hop-land" data-tip="Land the running hop (DO_SET_MODE 7, sticks centred)" disabled><i class="ic ic-land"></i><span>Land</span></button>
-          <button class="rbtn kill" id="btn-hop-kill" data-tip="KILL: forced disarm repeated every 100 ms until disarmed, no confirmation. The motors stop at once; a flying vehicle falls"><i class="ic ic-stop"></i><span>KILL</span></button>
         </div>
         <div class="rlabel">HOP <span class="chip plan">NOT TRIED ON A VEHICLE</span></div>
       </div>

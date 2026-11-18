@@ -399,11 +399,17 @@
   let hop = null;
   function showHop(p) {
     hop = p;
-    const open = !!p;
+    // The hop controls belong to a vehicle flown from here: a tunnel link
+    // (p.link), or sticks or a hop already running. On a plain serial or
+    // UDP link to a vehicle with its own RC they stay out of the way, and
+    // KILL shows only while this page is the vehicle's RC.
+    const open = !!p && (!!p.link || p.sticks_on || p.hop.active);
+    const flying = open && (p.sticks_on || p.hop.active || p.hop.phase === "Kill");
     $("hop-panel").hidden = !open;
-    $("sb-kill").hidden = !open;
+    $("hop-group").hidden = !open;
+    $("sb-kill").hidden = !flying;
+    $("hop-kill").hidden = !flying;
     $("btn-sticks").disabled = !open;
-    $("btn-hop-kill").disabled = !open;
     $("btn-hop-start").disabled = !open || !!p.start_blocked;
     $("btn-hop-land").disabled = !open || !p.hop.active || p.hop.phase === "Land" || p.hop.phase === "Kill";
     if (!open) return;
@@ -433,7 +439,6 @@
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "KILL: " + err }]);
     hopTick();
   }
-  $("btn-hop-kill").addEventListener("click", kill);
   $("hop-kill").addEventListener("click", kill);
   $("sb-kill").addEventListener("click", kill);
   $("btn-sticks").addEventListener("click", async () => {

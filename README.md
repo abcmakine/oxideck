@@ -165,8 +165,9 @@ installed or changed on the system. With real MinGW binutils (`as`,
   (default 0.3 m), the hover time (3 s) and the climb cap (0.3 s), then
   arms, switches to AltHold, climbs on the reported height (the timed
   climb when none arrives), hovers, lands and waits for the vehicle to
-  disarm. It is enabled only with a green pre-flight card, no `prearm:`
-  reason, streaming sticks and the vehicle disarmed; it never repeats
+  disarm. It is enabled only when the vehicle reports its arming checks
+  passed, no pre-flight item is not ready (items the link cannot report
+  stay "unknown" and do not block), no `prearm:` reason, streaming sticks and the vehicle disarmed; it never repeats
   itself. Any refusal, lost telemetry, stale height, tilt over 20 deg,
   lost link or timeout lands the vehicle (or ends before arming). The Hop
   panel in the 3D view shows the phase, height, battery, link quality,
