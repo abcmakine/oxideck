@@ -5,10 +5,10 @@
 //! - [`telemetry`]: source-independent types (frame, events, commands,
 //!   command answers) and the `TelemetrySource` contract,
 //! - [`mavlink_link`]: the MAVLink 2 source over UDP, a serial / USB port
-//!   or the Crazyflie's CRTP tunnel,
-//! - [`crazyflie`]: the Crazyflie profile (BLE UUIDs, fragmentation, CRTP
-//!   tunnel port, poll pacing), [`crtp_tunnel`]: MAVLink in CRTP over a
-//!   carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
+//!   or a Bluetooth LE link framed by a device profile,
+//! - [`ble_profile`]: the Bluetooth LE device profiles as data
+//!   (`ble-profiles/*.toml`: UUIDs, sizes, framing, timing),
+//!   [`crtp_tunnel`]: the `crtp` framing, MAVLink in CRTP over a carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
 //! - [`sticks`]: the virtual sticks stream, [`hop`]: the take-off / hover
 //!   / land state machine,
 //! - [`hub`]: the active source and the event backlog,
@@ -17,6 +17,8 @@
 //!   reports,
 //! - [`vehicle_logs`]: listing and downloading the vehicle's flight logs
 //!   (MAVLink LOG_* protocol),
+//! - [`osd`]: the vehicle's analog OSD settings (MAVLink component 157):
+//!   packing, footprints, the layout the Video / OSD page draws,
 //! - [`mcp`]: the read-only AI interface (MCP over HTTP on localhost),
 //! - [`webview_dir`]: picks a writable WebView2 data folder.
 //!
@@ -30,12 +32,13 @@
 //! depend on the core crates (core-*, oxi-log...) for now: the contract is MAVLink 2.
 
 pub mod ble_link;
-pub mod crazyflie;
+pub mod ble_profile;
 pub mod crtp_tunnel;
 pub mod hop;
 pub mod hub;
 pub mod mavlink_link;
 pub mod mcp;
+pub mod osd;
 pub mod preflight;
 pub mod recorder;
 pub mod sticks;
@@ -108,7 +111,7 @@ fn serial_ports() -> Vec<String> {
     mavlink_link::serial_ports()
 }
 
-/// Crazyflies advertising nearby (listens about 2.5 s). Runs off the UI
+/// Devices advertising nearby that match a profile (listens about 2.5 s). Runs off the UI
 /// thread; nothing is connected.
 #[tauri::command]
 async fn ble_scan() -> Result<Vec<ble_link::BleDevice>, String> {
@@ -207,6 +210,43 @@ fn set_param(state: tauri::State<'_, AppState>, name: String, value: f32) -> Res
 #[tauri::command]
 fn params(state: tauri::State<'_, AppState>) -> Vec<telemetry::ParamEntry> {
     state.hub().params()
+}
+
+/// The OSD settings (component 157), decoded for the Video / OSD page.
+#[tauri::command]
+fn osd_layout(state: tauri::State<'_, AppState>) -> osd::Layout {
+    state.hub().osd_layout()
+}
+
+/// Asks component 157 for its list (again).
+#[tauri::command]
+fn osd_request(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state
+        .hub()
+        .command(Command::RequestComponentParams(osd::COMPONENT))
+}
+
+/// Moves (and shows or hides) one OSD element: clamped onto the screen,
+/// packed and written at once. Returns the value sent.
+#[tauri::command]
+fn osd_place(
+    state: tauri::State<'_, AppState>,
+    name: String,
+    col: i32,
+    row: i32,
+    shown: bool,
+) -> Result<f32, String> {
+    state.hub().osd_place(&name, col, row, shown)
+}
+
+/// Writes one OSD setting as is (video standard, font).
+#[tauri::command]
+fn osd_set(state: tauri::State<'_, AppState>, name: String, value: f32) -> Result<(), String> {
+    state.hub().command(Command::SetComponentParam {
+        component: osd::COMPONENT,
+        name,
+        value,
+    })
 }
 
 #[tauri::command]
@@ -408,6 +448,15 @@ impl mcp::Context for AppState {
         serde_json::to_value(self.hub().params()).unwrap_or_default()
     }
 
+    fn component_params(&self, component: u8) -> serde_json::Value {
+        let hub = self.hub();
+        if component == osd::COMPONENT {
+            serde_json::to_value(hub.osd_layout()).unwrap_or_default()
+        } else {
+            serde_json::to_value(hub.component_params(component)).unwrap_or_default()
+        }
+    }
+
     fn preflight(&self) -> serde_json::Value {
         serde_json::to_value(self.hub().preflight()).unwrap_or_default()
     }
@@ -434,12 +483,31 @@ impl mcp::Context for AppState {
     fn command(&self, args: &serde_json::Value) -> Result<serde_json::Value, String> {
         let text = |k: &str| args.get(k).and_then(serde_json::Value::as_str);
         let name = text("command").ok_or("missing argument `command`")?;
+        let component = match args.get("component") {
+            None => None,
+            Some(c) => Some(
+                c.as_u64()
+                    .and_then(|c| u8::try_from(c).ok())
+                    .filter(|&c| c > 0)
+                    .ok_or("`component` must be 1..255")?,
+            ),
+        };
         let cmd = match name {
             "arm" => Command::Arm,
             "disarm" => Command::Disarm,
             "force_disarm" => Command::ForceDisarm,
             "save_params" => Command::SaveParams,
-            "request_params" => Command::RequestParams,
+            "request_params" => {
+                component.map_or(Command::RequestParams, Command::RequestComponentParams)
+            }
+            "set_param" if component.is_some() => {
+                let comp = component.unwrap_or(osd::COMPONENT);
+                Command::SetComponentParam {
+                    component: comp,
+                    name: text("name").ok_or("set_param needs `name`")?.to_string(),
+                    value: mcp_component_value(args, comp)?,
+                }
+            }
             "calibrate_gyro" => Command::CalibrateGyro,
             "calibrate_accel" => Command::CalibrateAccel,
             "set_mode" => {
@@ -472,6 +540,47 @@ impl mcp::Context for AppState {
             "ticket": ticket,
             "note": "the vehicle's answer appears in get_events"
         }))
+    }
+}
+
+/// The value of an MCP `set_param` on another component: `value`, or for
+/// the OSD `column`, `row` and `shown` (default true) packed. Not clamped:
+/// a bench test may want to see the vehicle refuse a value.
+///
+/// # Errors
+/// No usable value.
+pub fn mcp_component_value(args: &serde_json::Value, component: u8) -> Result<f32, String> {
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "MAVLink parameters are f32"
+    )]
+    let value = args
+        .get("value")
+        .and_then(serde_json::Value::as_f64)
+        .map(|v| v as f32);
+    if let Some(v) = value {
+        return Ok(v);
+    }
+    let cell = |k: &str| {
+        args.get(k)
+            .and_then(serde_json::Value::as_u64)
+            .and_then(|v| u8::try_from(v).ok())
+    };
+    match (component, cell("column"), cell("row")) {
+        (osd::COMPONENT, Some(col), Some(row)) => {
+            let shown = args
+                .get("shown")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true);
+            let v = osd::pack(osd::Position { shown, col, row })
+                .ok_or("column must be 0..29 and row 0..15")?;
+            #[allow(clippy::cast_precision_loss, reason = "0..=1535 is exact")]
+            Ok(v as f32)
+        }
+        (osd::COMPONENT, ..) => {
+            Err("set_param on component 157 needs `value`, or `column` and `row`".into())
+        }
+        _ => Err("set_param needs a numeric `value`".into()),
     }
 }
 
@@ -578,6 +687,10 @@ pub fn run() {
             motor_test,
             set_param,
             params,
+            osd_layout,
+            osd_request,
+            osd_place,
+            osd_set,
             event_backlog,
             preflight,
             log_list,

@@ -18,8 +18,9 @@ pub enum SourceKind {
     MavlinkUdp,
     /// MAVLink 2 over a serial / USB COM port.
     MavlinkSerial,
-    /// MAVLink 2 in the CRTP tunnel over Bluetooth LE (a Crazyflie running
-    /// Oxipilot); the address is the device id from the scan.
+    /// MAVLink 2 over Bluetooth LE, framed by a device profile
+    /// (`ble-profiles/`); the address is the scan's `choice` (profile id and
+    /// device id).
     MavlinkBle,
     /// No source: the link is closed (the port or socket is released).
     Idle,
@@ -128,9 +129,42 @@ impl Hub {
         self.source.drain_results()
     }
 
-    /// Parameters reported by the vehicle.
+    /// The autopilot's parameters as reported by the vehicle.
     pub fn params(&self) -> Vec<crate::telemetry::ParamEntry> {
         self.source.params()
+    }
+
+    /// The parameters of another component of the vehicle (`None` without
+    /// a MAVLink source).
+    pub fn component_params(&self, component: u8) -> Option<crate::telemetry::ComponentParams> {
+        self.source.component_params(component)
+    }
+
+    /// The vehicle's OSD settings (component 157), decoded.
+    pub fn osd_layout(&self) -> crate::osd::Layout {
+        crate::osd::layout(self.component_params(crate::osd::COMPONENT).as_ref())
+    }
+
+    /// Moves or shows/hides OSD element `name` (clamped onto the screen)
+    /// and sends it to the vehicle; returns the value sent.
+    ///
+    /// # Errors
+    /// The settings are not read yet, `name` is no element, or the source
+    /// refused to send.
+    pub fn osd_place(
+        &mut self,
+        name: &str,
+        col: i32,
+        row: i32,
+        shown: bool,
+    ) -> Result<f32, String> {
+        let value = crate::osd::place(&self.osd_layout(), name, col, row, shown)?;
+        self.command(Command::SetComponentParam {
+            component: crate::osd::COMPONENT,
+            name: name.to_string(),
+            value,
+        })?;
+        Ok(value)
     }
 
     /// The pre-flight checklist of the active source.
@@ -172,10 +206,14 @@ impl Hub {
                 )
             }
             SourceKind::MavlinkBle => {
-                let id = addr
+                let choice = addr
                     .filter(|a| !a.is_empty())
-                    .ok_or("Bluetooth device needed: scan and pick a Crazyflie")?;
-                Box::new(crate::mavlink_link::MavlinkSource::open_ble(id)?)
+                    .ok_or("Bluetooth device needed: scan and pick a device")?;
+                let (profile, id) = crate::ble_profile::split_choice(choice)
+                    .ok_or("Bluetooth device not understood: scan again and pick a device")?;
+                let profile = crate::ble_profile::find(profile)
+                    .ok_or_else(|| format!("unknown Bluetooth profile {profile}"))?;
+                Box::new(crate::mavlink_link::MavlinkSource::open_ble(profile, id)?)
             }
         };
         // The old source is dropped here: its port, socket or Bluetooth

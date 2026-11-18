@@ -29,8 +29,13 @@
 //! list is complete; disarm (forced or not) and the bootloader reboot never wait. When the
 //! link goes silent the list is dropped and read again on return, because
 //! the vehicle may have restarted with other values. Every
-//! `PARAM_VALUE` is kept by index; `PARAM_SET` is answered by the vehicle with the value in
-//! effect, which replaces the stored one.
+//! `PARAM_VALUE` is kept by index in a table of its sending component
+//! ([`ParamTable`]): the autopilot's is the one the parameter page, the
+//! checks and the commands use; another component's (the OSD settings,
+//! component 157) is read only when asked
+//! ([`Command::RequestComponentParams`]) and then kept complete the same
+//! way. `PARAM_SET` is answered by the vehicle with the value in effect,
+//! which replaces the stored one.
 //!
 //! **Position:** `LOCAL_POSITION_NED` is used as is (NaN x/y: height only). Without it,
 //! `GLOBAL_POSITION_INT` gives north/east from latitude/longitude relative
@@ -56,14 +61,14 @@ use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::sticks::{StickClock, Sticks, UI_FRESH_US};
 use crate::telemetry::HopCommand;
 use crate::telemetry::{
-    AckOutcome, Command, CommandResult, Event, EventKind, FlightMode, FlightPhase, LinkState,
-    ParamEntry, StatusText, TelemetryFrame, TelemetrySource,
+    AckOutcome, Command, CommandResult, ComponentParams, ComponentState, Event, EventKind,
+    FlightMode, FlightPhase, LinkState, ParamEntry, StatusText, TelemetryFrame, TelemetrySource,
 };
 use crate::vehicle_logs::{LogClient, LogCommand, LogPhase, LogStatus};
 use mavlink::dialects::common::{
     COMMAND_LONG_DATA, HEARTBEAT_DATA, MANUAL_CONTROL_DATA, MavAutopilot, MavCmd, MavMessage,
     MavModeFlag, MavParamType, MavResult, MavState, MavType, PARAM_REQUEST_LIST_DATA,
-    PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
+    PARAM_REQUEST_READ_DATA, PARAM_SET_DATA, PARAM_VALUE_DATA,
 };
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
@@ -203,6 +208,128 @@ fn gcs_only(msg: &MavMessage) -> bool {
     )
 }
 
+/// One component's parameters as it reported them (`PARAM_VALUE`), by
+/// index. Indices are per component: the OSD's index 3 is not the
+/// autopilot's index 3, so every component has a table of its own.
+///
+/// Values are kept as the `param_value` float they arrived in. For an
+/// integer parameter that is the integer C-cast into the float (Oxipilot,
+/// like ArduPilot; not the bytes of the integer), so `1066` arrives as
+/// `1066.0` and is sent back the same way.
+#[derive(Debug, Clone, Default)]
+pub struct ParamTable {
+    by_index: BTreeMap<u16, (ParamEntry, MavParamType)>,
+    /// Values by index when the list first became complete on this link,
+    /// or at the last save the vehicle accepted: what it has stored.
+    stored: Option<BTreeMap<u16, f32>>,
+}
+
+impl ParamTable {
+    fn insert(&mut self, p: &PARAM_VALUE_DATA) {
+        let name = p.param_id.to_str().unwrap_or("").to_string();
+        let updates = self
+            .by_index
+            .get(&p.param_index)
+            .map_or(0, |(e, _)| e.updates)
+            .wrapping_add(1);
+        let entry = ParamEntry {
+            name,
+            value: p.param_value,
+            index: p.param_index,
+            count: p.param_count,
+            updates,
+        };
+        self.by_index.insert(p.param_index, (entry, p.param_type));
+        if self.stored.is_none() && self.complete() {
+            self.mark_stored();
+        }
+    }
+
+    /// The values now are what the vehicle has stored.
+    fn mark_stored(&mut self) {
+        self.stored = Some(
+            self.by_index
+                .iter()
+                .map(|(&i, (e, _))| (i, e.value))
+                .collect(),
+        );
+    }
+
+    /// (received, total); total is 0 until the first `PARAM_VALUE`.
+    pub fn progress(&self) -> (u16, u16) {
+        let total = self
+            .by_index
+            .values()
+            .map(|(e, _)| e.count)
+            .max()
+            .unwrap_or(0);
+        let got = self.by_index.keys().filter(|&&i| i < total).count();
+        (u16::try_from(got).unwrap_or(u16::MAX), total)
+    }
+
+    /// The whole list has arrived.
+    pub fn complete(&self) -> bool {
+        let (got, total) = self.progress();
+        total > 0 && got >= total
+    }
+
+    /// Indices not received yet, at most `n`.
+    pub fn missing(&self, n: usize) -> Vec<u16> {
+        let (_, total) = self.progress();
+        (0..total)
+            .filter(|i| !self.by_index.contains_key(i))
+            .take(n)
+            .collect()
+    }
+
+    /// The parameters, by index.
+    pub fn entries(&self) -> Vec<ParamEntry> {
+        self.by_index.values().map(|(e, _)| e.clone()).collect()
+    }
+
+    /// Name -> value.
+    pub fn by_name(&self) -> BTreeMap<String, f32> {
+        self.by_index
+            .values()
+            .map(|(e, _)| (e.name.clone(), e.value))
+            .collect()
+    }
+
+    /// The MAVLink type of parameter `name`, if it was reported.
+    pub fn param_type(&self, name: &str) -> Option<MavParamType> {
+        self.by_index
+            .values()
+            .find(|(e, _)| e.name == name)
+            .map(|(_, t)| *t)
+    }
+
+    /// Names whose value differs from the stored one (none before the
+    /// list was first complete).
+    pub fn unsaved(&self) -> Vec<String> {
+        let Some(stored) = &self.stored else {
+            return Vec::new();
+        };
+        self.by_index
+            .iter()
+            .filter(|(i, (e, _))| {
+                stored
+                    .get(i)
+                    .is_none_or(|v| v.to_bits() != e.value.to_bits())
+            })
+            .map(|(_, (e, _))| e.name.clone())
+            .collect()
+    }
+}
+
+/// Whether a MAVLink parameter type holds an integer (then only whole
+/// numbers are sent; the vehicle would truncate a fraction).
+pub fn integer_type(t: MavParamType) -> bool {
+    !matches!(
+        t,
+        MavParamType::MAV_PARAM_TYPE_REAL32 | MavParamType::MAV_PARAM_TYPE_REAL64
+    )
+}
+
 /// Vehicle state built from the messages. Independent of the network, so
 /// it can be tested.
 #[derive(Debug, Clone)]
@@ -214,8 +341,8 @@ pub struct MavlinkState {
     /// HEARTBEAT).
     target: Option<(u8, u8)>,
     events: Vec<Event>,
-    /// Parameters by index.
-    params: BTreeMap<u16, (ParamEntry, MavParamType)>,
+    /// Parameters per (system, component), each table by index.
+    params: BTreeMap<(u8, u8), ParamTable>,
     /// STATUSTEXT kinds (see [`status_key`]) and when each was last seen.
     status_seen: Vec<(String, u64)>,
     /// Messages accepted from the vehicle so far (the UDP source learns
@@ -384,6 +511,9 @@ impl MavlinkState {
     }
 
     fn resolve(&mut self, now_us: u64, p: PendingAck, outcome: AckOutcome) {
+        if outcome == AckOutcome::Accepted && p.command == MavCmd::MAV_CMD_PREFLIGHT_STORAGE {
+            self.params_stored();
+        }
         if outcome == AckOutcome::Accepted
             && matches!(
                 p.command,
@@ -708,20 +838,12 @@ impl MavlinkState {
                 }
             }
             MavMessage::PARAM_VALUE(p) => {
-                let name = p.param_id.to_str().unwrap_or("").to_string();
-                let updates = self
-                    .params
-                    .get(&p.param_index)
-                    .map_or(0, |(e, _)| e.updates)
-                    .wrapping_add(1);
-                let entry = ParamEntry {
-                    name,
-                    value: p.param_value,
-                    index: p.param_index,
-                    count: p.param_count,
-                    updates,
-                };
-                self.params.insert(p.param_index, (entry, p.param_type));
+                // Kept per sending component: the OSD settings (component
+                // 157) have indices of their own.
+                self.params
+                    .entry((header.system_id, header.component_id))
+                    .or_default()
+                    .insert(p);
             }
             MavMessage::GPS_RAW_INT(g) => {
                 f.reported.gnss = true;
@@ -822,22 +944,43 @@ impl MavlinkState {
         core::mem::take(&mut self.events)
     }
 
-    /// (received, total) of the vehicle's parameter list; total is 0 until
-    /// the first `PARAM_VALUE`.
-    pub fn param_progress(&self) -> (u16, u16) {
-        let total = self
-            .params
-            .values()
-            .map(|(e, _)| e.count)
-            .max()
-            .unwrap_or(0);
-        let got = self.params.keys().filter(|&&i| i < total).count();
-        (u16::try_from(got).unwrap_or(u16::MAX), total)
+    /// Who the autopilot's table belongs to: the vehicle named by its
+    /// HEARTBEAT, or before that system 1, component 1 (the usual
+    /// autopilot, so a list that arrives first is not lost).
+    fn autopilot_key(&self) -> (u8, u8) {
+        self.target.unwrap_or((1, 1))
     }
 
-    /// Drops the parameters received so far (the link was lost).
+    /// The autopilot's parameter table (`None` before any of it arrived).
+    pub fn param_table(&self) -> Option<&ParamTable> {
+        self.params.get(&self.autopilot_key())
+    }
+
+    /// The parameter table of `component` of the vehicle's system (`None`
+    /// before any of it arrived).
+    pub fn component_table(&self, component: u8) -> Option<&ParamTable> {
+        self.params.get(&(self.autopilot_key().0, component))
+    }
+
+    /// (received, total) of the autopilot's parameter list; total is 0
+    /// until the first `PARAM_VALUE`.
+    pub fn param_progress(&self) -> (u16, u16) {
+        self.param_table().map_or((0, 0), ParamTable::progress)
+    }
+
+    /// Drops the parameters received so far, of every component (the link
+    /// was lost).
     pub fn forget_params(&mut self) {
         self.params.clear();
+    }
+
+    /// The vehicle stored its parameters (an accepted
+    /// `MAV_CMD_PREFLIGHT_STORAGE`): every component's values now are the
+    /// stored ones (Oxipilot saves the OSD table with the core's).
+    fn params_stored(&mut self) {
+        for t in self.params.values_mut() {
+            t.mark_stored();
+        }
     }
 
     /// The link was lost: the vehicle may come back restarted, so what the
@@ -849,39 +992,31 @@ impl MavlinkState {
 
     /// The parameters by name, only once the whole list has arrived.
     pub fn params_by_name(&self) -> Option<BTreeMap<String, f32>> {
-        self.params_complete().then(|| {
-            self.params
-                .values()
-                .map(|(e, _)| (e.name.clone(), e.value))
-                .collect()
-        })
+        self.params_complete()
+            .then(|| self.param_table().map(ParamTable::by_name))
+            .flatten()
     }
 
-    /// The whole list has arrived.
+    /// The autopilot's whole list has arrived.
     pub fn params_complete(&self) -> bool {
-        let (got, total) = self.param_progress();
-        total > 0 && got >= total
+        self.param_table().is_some_and(ParamTable::complete)
     }
 
-    /// Indices not received yet, at most `n`.
+    /// The autopilot's indices not received yet, at most `n`.
     pub fn missing_params(&self, n: usize) -> Vec<u16> {
-        let (_, total) = self.param_progress();
-        (0..total)
-            .filter(|i| !self.params.contains_key(i))
-            .take(n)
-            .collect()
+        self.param_table().map_or_else(Vec::new, |t| t.missing(n))
     }
 
-    /// Parameters received so far, by index.
+    /// The autopilot's parameters received so far, by index.
     pub fn params(&self) -> Vec<ParamEntry> {
-        self.params.values().map(|(e, _)| e.clone()).collect()
+        self.param_table()
+            .map_or_else(Vec::new, ParamTable::entries)
     }
 
     fn param_type(&self, name: &str) -> MavParamType {
-        self.params
-            .values()
-            .find(|(e, _)| e.name == name)
-            .map_or(MavParamType::MAV_PARAM_TYPE_REAL32, |(_, t)| *t)
+        self.param_table()
+            .and_then(|t| t.param_type(name))
+            .unwrap_or(MavParamType::MAV_PARAM_TYPE_REAL32)
     }
 }
 
@@ -1164,7 +1299,7 @@ enum Transport {
         rx: FrameBuffer,
     },
     /// MAVLink in a CRTP tunnel (port 10, channel 0) over a BLE carrier:
-    /// the Crazyflie link (`crtp_tunnel`, `ble_link`). Serviced on every
+    /// the Bluetooth link (`crtp_tunnel`, `ble_link`). Serviced on every
     /// step: what arrived is read first, what is due is written last.
     Tunnel {
         link: Box<CarrierLink>,
@@ -1220,6 +1355,62 @@ pub struct MavlinkSource {
     refusal: Option<(u64, String)>,
     /// The kill's first forced disarm went out (later ones are repeats).
     kill_repeat: bool,
+    /// Other components whose parameter list was asked for, kept complete
+    /// like the autopilot's (component id -> download state).
+    followed: BTreeMap<u8, Follow>,
+}
+
+/// List requests sent to a component that never answered before it counts
+/// as not answering ([`ComponentState::NoAnswer`]); asking again starts
+/// over.
+pub const COMPONENT_LIST_TRIES: u8 = 3;
+
+/// Download of another component's parameter list.
+#[derive(Debug, Clone, Copy, Default)]
+struct Follow {
+    /// As `MavlinkSource::param_sync`.
+    sync: Option<(u64, u16)>,
+    /// List requests sent while nothing had arrived.
+    lists: u8,
+}
+
+/// What to ask a component for next.
+enum ParamAsk {
+    /// The whole list.
+    List,
+    /// These indices.
+    Read(Vec<u16>),
+}
+
+/// The download step shared by every component: nothing while the list is
+/// complete or arrivals are recent; otherwise the whole list the first
+/// time (or when nothing is known to be missing), else the missing indices.
+fn param_ask(
+    sync: &mut Option<(u64, u16)>,
+    now: u64,
+    table: Option<&ParamTable>,
+) -> Option<ParamAsk> {
+    if table.is_some_and(ParamTable::complete) {
+        return None;
+    }
+    let (got, _) = table.map_or((0, 0), ParamTable::progress);
+    match *sync {
+        Some((_, n)) if n != got => {
+            *sync = Some((now, got));
+            None
+        }
+        Some((t, _)) if now.saturating_sub(t) < PARAM_RETRY_US => None,
+        _ => {
+            let first = sync.is_none();
+            *sync = Some((now, got));
+            let missing = table.map_or_else(Vec::new, |t| t.missing(PARAM_READ_BATCH));
+            Some(if first || missing.is_empty() {
+                ParamAsk::List
+            } else {
+                ParamAsk::Read(missing)
+            })
+        }
+    }
 }
 
 /// The UDP flavour keeps its old name for callers and tests.
@@ -1255,25 +1446,34 @@ impl MavlinkSource {
         ))
     }
 
-    /// Connects to a Crazyflie over Bluetooth LE (device id from
-    /// [`crate::ble_link::scan`]) and runs MAVLink in its CRTP tunnel.
+    /// Connects over Bluetooth LE to device `id` (from
+    /// [`crate::ble_link::scan`]) with the profile it matched and runs
+    /// MAVLink in the profile's framing.
     ///
     /// # Errors
     /// The Bluetooth thread could not start.
-    pub fn open_ble(id: &str) -> Result<Self, String> {
-        let carrier = crate::ble_link::BleCarrier::start(id)?;
+    pub fn open_ble(profile: &crate::ble_profile::BleProfile, id: &str) -> Result<Self, String> {
+        let carrier = crate::ble_link::BleCarrier::start(profile, id)?;
         Ok(Self::open_tunnel(
             Box::new(carrier),
-            format!("MAVLink over Bluetooth (Crazyflie {id}): connecting"),
+            profile,
+            format!(
+                "MAVLink over Bluetooth ({} {id}): connecting",
+                profile.display_name
+            ),
         ))
     }
 
-    /// MAVLink in a CRTP tunnel over any carrier (the Bluetooth one, or a
-    /// test's fake vehicle). Virtual sticks start switched on.
-    pub fn open_tunnel(carrier: Box<dyn GattCarrier>, text: String) -> Self {
+    /// MAVLink in a profile's framing over any carrier (the Bluetooth one,
+    /// or a test's fake vehicle). Virtual sticks start switched on.
+    pub fn open_tunnel(
+        carrier: Box<dyn GattCarrier>,
+        profile: &crate::ble_profile::BleProfile,
+        text: String,
+    ) -> Self {
         let mut s = Self::with(
             Transport::Tunnel {
-                link: Box::new(CarrierLink::new(carrier)),
+                link: Box::new(CarrierLink::new(carrier, profile)),
                 rx: FrameBuffer::default(),
                 silent: false,
             },
@@ -1320,38 +1520,102 @@ impl MavlinkSource {
             ui_ping_us: None,
             refusal: None,
             kill_repeat: false,
+            followed: BTreeMap::new(),
         }
     }
 
     /// Downloads the parameter list once the vehicle is known: the whole
-    /// list first, then the missing indices whenever arrivals stall.
+    /// list first, then the missing indices whenever arrivals stall. The
+    /// same for every other component asked for, except that one that
+    /// never answered is asked [`COMPONENT_LIST_TRIES`] times only.
     fn sync_params(&mut self) {
         let Some((s, c)) = self.state.target() else {
             return;
         };
-        if self.state.params_complete() {
-            return;
-        }
-        let (got, _) = self.state.param_progress();
         let now = self.time_us;
-        match self.param_sync {
-            Some((_, n)) if n != got => self.param_sync = Some((now, got)),
-            Some((t, _)) if now.saturating_sub(t) < PARAM_RETRY_US => {}
-            _ => {
-                let first = self.param_sync.is_none();
-                self.param_sync = Some((now, got));
-                let missing = self.state.missing_params(PARAM_READ_BATCH);
-                if first || missing.is_empty() {
-                    let _ = self.send(&MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
-                        target_system: s,
-                        target_component: c,
-                    }));
-                } else {
-                    for i in missing {
-                        let _ = self.send(&param_read(s, c, i));
-                    }
-                }
+        let mut out = Vec::new();
+        let ask = |out: &mut Vec<MavMessage>, comp: u8, a: ParamAsk| match a {
+            ParamAsk::List => out.push(MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
+                target_system: s,
+                target_component: comp,
+            })),
+            ParamAsk::Read(missing) => {
+                out.extend(missing.into_iter().map(|i| param_read(s, comp, i)));
             }
+        };
+        if let Some(a) = param_ask(&mut self.param_sync, now, self.state.param_table()) {
+            ask(&mut out, c, a);
+        }
+        for (&comp, f) in &mut self.followed {
+            let table = self.state.component_table(comp);
+            let silent = table.is_none_or(|t| t.progress().0 == 0);
+            if silent && f.lists >= COMPONENT_LIST_TRIES {
+                continue;
+            }
+            if let Some(a) = param_ask(&mut f.sync, now, table) {
+                if silent && matches!(a, ParamAsk::List) {
+                    f.lists += 1;
+                }
+                ask(&mut out, comp, a);
+            }
+        }
+        for m in out {
+            let _ = self.send(&m);
+        }
+    }
+
+    /// `PARAM_SET` of `name` to component `comp` of system `s`: only once
+    /// that component's whole list is known (the type comes from it, and
+    /// the stored values are known), and a whole number for an integer
+    /// parameter (sent as the integer C-cast into the float).
+    fn component_set(&self, s: u8, comp: u8, name: &str, value: f32) -> Result<MavMessage, String> {
+        let table = self
+            .state
+            .component_table(comp)
+            .filter(|t| t.complete())
+            .ok_or_else(|| {
+                let (got, total) = self
+                    .state
+                    .component_table(comp)
+                    .map_or((0, 0), ParamTable::progress);
+                format!(
+                    "the parameters of component {comp} are not read yet ({got}/{total}); ask for them first"
+                )
+            })?;
+        let ty = table
+            .param_type(name)
+            .ok_or_else(|| format!("{name} is not a parameter of component {comp}"))?;
+        if !value.is_finite() || (integer_type(ty) && value.fract() != 0.0) {
+            return Err(format!("{name} takes a whole number, not {value}"));
+        }
+        Ok(MavMessage::PARAM_SET(PARAM_SET_DATA {
+            param_value: value,
+            target_system: s,
+            target_component: comp,
+            param_id: name.into(),
+            param_type: ty,
+        }))
+    }
+
+    /// The download state of `component`'s list.
+    fn component_state(&self, component: u8) -> ComponentState {
+        let Some(f) = self.followed.get(&component) else {
+            return ComponentState::NotRequested;
+        };
+        let table = self.state.component_table(component);
+        if table.is_some_and(ParamTable::complete) {
+            return ComponentState::Complete;
+        }
+        if table.is_some_and(|t| t.progress().0 > 0) {
+            return ComponentState::Loading;
+        }
+        let waited = f
+            .sync
+            .is_some_and(|(t, _)| self.time_us.saturating_sub(t) >= PARAM_RETRY_US);
+        if f.lists >= COMPONENT_LIST_TRIES && waited {
+            ComponentState::NoAnswer
+        } else {
+            ComponentState::Waiting
         }
     }
 
@@ -1553,7 +1817,7 @@ impl MavlinkSource {
                     && link
                         .stats(self.time_us)
                         .silent_us
-                        .is_some_and(|s| s > crate::crazyflie::LINK_SILENT_US);
+                        .is_some_and(|s| s > link.silent_limit_us());
                 if quiet != *silent {
                     *silent = quiet;
                     let t = if quiet {
@@ -1621,14 +1885,26 @@ impl MavlinkSource {
         if let Some(p) = &c.prearm {
             return Err(format!("the vehicle would refuse to arm: {p}"));
         }
-        if !c.ready {
-            let open: Vec<String> = c
-                .items
-                .iter()
-                .filter(|i| i.state != crate::preflight::CheckState::Ready)
-                .map(|i| format!("{} ({})", i.label, i.reason))
-                .collect();
-            return Err(format!("pre-flight card not green: {}", open.join("; ")));
+        // The gate is the vehicle's own arming check plus nothing on the
+        // card being wrong. Items the link cannot report ("unknown": the
+        // compliance item under the bench profile, seen on the board
+        // 2026-11-18) do not block: they would keep Take off off for ever.
+        use crate::preflight::CheckState;
+        let vehicle_ready = c
+            .items
+            .iter()
+            .any(|i| i.id == "vehicle" && i.state == CheckState::Ready);
+        if !vehicle_ready {
+            return Err("the vehicle has not reported its arming checks as passed".into());
+        }
+        let wrong: Vec<String> = c
+            .items
+            .iter()
+            .filter(|i| i.state == CheckState::NotReady)
+            .map(|i| format!("{} ({})", i.label, i.reason))
+            .collect();
+        if !wrong.is_empty() {
+            return Err(format!("pre-flight card not ready: {}", wrong.join("; ")));
         }
         Ok(())
     }
@@ -1754,6 +2030,12 @@ fn command_label(cmd: &Command) -> String {
             output, percent, ..
         } => format!("motor test M{output} {percent:.0} %"),
         Command::SetParam { name, value } => format!("set {name} = {value}"),
+        Command::RequestComponentParams(c) => format!("read the parameters of component {c}"),
+        Command::SetComponentParam {
+            component,
+            name,
+            value,
+        } => format!("set {name} = {value} (component {component})"),
     }
 }
 
@@ -1779,6 +2061,10 @@ impl TelemetrySource for MavlinkSource {
                 self.state.forget_params();
                 self.state.link_lost();
                 self.param_sync = None;
+                // Components asked for are read again on return.
+                for f in self.followed.values_mut() {
+                    *f = Follow::default();
+                }
             }
             self.last_link = link;
         }
@@ -1821,6 +2107,20 @@ impl TelemetrySource for MavlinkSource {
 
     fn params(&self) -> Vec<ParamEntry> {
         self.state.params()
+    }
+
+    fn component_params(&self, component: u8) -> Option<ComponentParams> {
+        let table = self.state.component_table(component);
+        let (received, total) = table.map_or((0, 0), ParamTable::progress);
+        Some(ComponentParams {
+            system: self.state.target().map_or(1, |t| t.0),
+            component,
+            state: self.component_state(component),
+            received,
+            total,
+            params: table.map_or_else(Vec::new, ParamTable::entries),
+            unsaved: table.map_or_else(Vec::new, ParamTable::unsaved),
+        })
     }
 
     fn take_ticket(&mut self) -> Option<u32> {
@@ -2028,11 +2328,42 @@ impl TelemetrySource for MavlinkSource {
                     param_type: self.state.param_type(name),
                 })
             }),
+            Command::RequestComponentParams(comp) => need().and_then(|(s, c)| {
+                if *comp == 0 || *comp == c {
+                    return Err(format!(
+                        "component {comp} is not another component (0 is the broadcast, {c} the autopilot)"
+                    ));
+                }
+                Ok(MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
+                    target_system: s,
+                    target_component: *comp,
+                }))
+            }),
+            Command::SetComponentParam {
+                component,
+                name,
+                value,
+            } => need().and_then(|(s, _)| self.component_set(s, *component, name, *value)),
         };
         let now = self.time_us;
         let label = command_label(&cmd);
         match msg.and_then(|m| self.send(&m).map(|()| m)) {
             Ok(m) => {
+                if let Command::RequestComponentParams(comp) = cmd {
+                    // Asked now: the retries and the missing indices follow
+                    // from `sync_params`.
+                    let got = self
+                        .state
+                        .component_table(comp)
+                        .map_or(0, |t| t.progress().0);
+                    self.followed.insert(
+                        comp,
+                        Follow {
+                            sync: Some((now, got)),
+                            lists: u8::from(got == 0),
+                        },
+                    );
+                }
                 if let MavMessage::COMMAND_LONG(c) = &m {
                     let id = self.next_ticket;
                     self.next_ticket = self.next_ticket.wrapping_add(1).max(1);

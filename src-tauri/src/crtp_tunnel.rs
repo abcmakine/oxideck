@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! MAVLink over a CRTP tunnel: the transport under the Crazyflie's
-//! Bluetooth LE link (`docs/plan-ble-crazyflie.md`, sections 2 and 3).
+//! MAVLink over a CRTP tunnel (CRTP: the packet protocol of Bitcraze's
+//! radio firmware): the `crtp` framing of the Bluetooth LE link profiles
+//! ([`crate::ble_profile`]). Every number (port, channel, piece size, pacing,
+//! BLE value size) comes from the profile (`docs/plan-ble-crazyflie.md`,
+//! sections 2 and 3, for the design).
 //!
 //! Three layers, each pure and tested on its own:
 //!
 //! - [`CrtpTunnel`]: the MAVLink byte stream cut into pieces of at most
-//!   [`crazyflie::PIECE`] bytes on CRTP port 10 channel 0, and the poll
+//!   [`CrtpFraming::piece`] bytes on the profile's tunnel port and channel, and the poll
 //!   pacing. The vehicle answers each received radio packet with exactly
 //!   one packet (a piece of its own stream, or the null packet), so the
 //!   ground side must keep sending: whenever no packet went up for
-//!   [`crazyflie::NULL_POLL_US`] a CRTP null packet goes up instead.
-//!   Uplink packets are spaced [`crazyflie::UPLINK_SPACING_US`] apart on
-//!   average, at most [`crazyflie::UPLINK_BURST`] back to back. Received
+//!   [`Timing::poll_period_us`] a CRTP null packet goes up instead.
+//!   Uplink packets are spaced [`Timing::uplink_spacing_us`] apart on
+//!   average, at most [`Timing::uplink_burst`] back to back. Received
 //!   pieces of the tunnel port are handed on in order; the caller parses
 //!   them as from a serial line, so a lost piece costs only the frames it
 //!   touched (the MAVLink CRC rejects them). It also measures the link:
@@ -20,10 +23,10 @@
 //!   packet) each way. The Bluetooth carrier (`ble_link`) and the tests'
 //!   fake vehicle implement it.
 //! - [`CarrierLink`]: the two put together with the BLE fragmentation of
-//!   the Crazyflie profile. Time is an argument: the caller (the MAVLink
+//!   the profile. Time is an argument: the caller (the MAVLink
 //!   source, on the 30 Hz telemetry pump) supplies it.
 
-use crate::crazyflie::{self, Reassembler};
+use crate::ble_profile::{BleProfile, CrtpFraming, Framing, LengthRule, Timing};
 use serde::Serialize;
 use std::collections::VecDeque;
 
@@ -37,7 +40,7 @@ pub struct LinkStats {
     /// The carrier says it is connected.
     pub connected: bool,
     /// Answers received per packet sent over the last
-    /// [`crazyflie::QUALITY_WINDOW_US`], percent (`None` before a packet
+    /// [`Timing::quality_window_us`], percent (`None` before a packet
     /// went up in the window).
     pub quality_pct: Option<u8>,
     /// Packets sent up in the last window (pieces and null packets).
@@ -61,8 +64,10 @@ pub struct LinkStats {
 }
 
 /// The tunnel and its pacing (no I/O).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct CrtpTunnel {
+    framing: CrtpFraming,
+    timing: Timing,
     /// Frames sent before the others (sticks, commands), oldest first.
     urgent: VecDeque<Vec<u8>>,
     /// The other frames (heartbeat, parameter requests), oldest first.
@@ -94,6 +99,28 @@ pub struct CrtpTunnel {
 }
 
 impl CrtpTunnel {
+    /// A tunnel with the profile's framing and timing.
+    pub fn new(framing: CrtpFraming, timing: Timing) -> Self {
+        Self {
+            framing,
+            timing,
+            urgent: VecDeque::new(),
+            normal: VecDeque::new(),
+            cur: None,
+            queued: 0,
+            last_us: None,
+            up_budget_us: 0,
+            poll_debt_us: 0,
+            sent: VecDeque::new(),
+            received: VecDeque::new(),
+            last_down_us: None,
+            pieces_up: 0,
+            nulls_up: 0,
+            pieces_down: 0,
+            refused: 0,
+        }
+    }
+
     /// Queues one encoded MAVLink frame, whole or not at all: `false` when
     /// it does not fit in [`UPLINK_QUEUE_MAX`]. An `urgent` frame (virtual
     /// sticks, commands) goes up before the waiting ordinary ones, so a
@@ -115,10 +142,10 @@ impl CrtpTunnel {
         true
     }
 
-    /// The next piece of the stream (at most [`crazyflie::PIECE`] bytes).
+    /// The next piece of the stream (at most [`CrtpFraming::piece`] bytes).
     fn piece(&mut self) -> Vec<u8> {
-        let mut piece = Vec::with_capacity(crazyflie::PIECE);
-        while piece.len() < crazyflie::PIECE {
+        let mut piece = Vec::with_capacity(self.framing.piece);
+        while piece.len() < self.framing.piece {
             if self.cur.is_none() {
                 self.cur = self
                     .urgent
@@ -129,7 +156,7 @@ impl CrtpTunnel {
             let Some((frame, sent)) = self.cur.as_mut() else {
                 break;
             };
-            let n = (frame.len() - *sent).min(crazyflie::PIECE - piece.len());
+            let n = (frame.len() - *sent).min(self.framing.piece - piece.len());
             piece.extend_from_slice(&frame[*sent..*sent + n]);
             *sent += n;
             self.queued -= n;
@@ -143,10 +170,9 @@ impl CrtpTunnel {
     /// Drops everything waiting and the pacing state (connect, disconnect):
     /// commands queued for a link that went away are never sent later.
     pub fn reset(&mut self) {
-        *self = Self {
-            refused: self.refused,
-            ..Self::default()
-        };
+        let refused = self.refused;
+        *self = Self::new(self.framing, self.timing);
+        self.refused = refused;
     }
 
     /// MAVLink bytes waiting.
@@ -161,28 +187,28 @@ impl CrtpTunnel {
         let elapsed = match self.last_us {
             Some(t) => now_us.saturating_sub(t),
             // The first call may send a full burst.
-            None => crazyflie::UPLINK_BURST * crazyflie::UPLINK_SPACING_US,
+            None => self.timing.uplink_burst * self.timing.uplink_spacing_us,
         };
         self.last_us = Some(now_us);
-        let burst_us = crazyflie::UPLINK_BURST * crazyflie::UPLINK_SPACING_US;
+        let burst_us = self.timing.uplink_burst * self.timing.uplink_spacing_us;
         self.up_budget_us = (self.up_budget_us + elapsed).min(burst_us);
-        let poll_cap = crazyflie::UPLINK_BURST * crazyflie::NULL_POLL_US;
+        let poll_cap = self.timing.uplink_burst * self.timing.poll_period_us;
         self.poll_debt_us = (self.poll_debt_us + elapsed).min(poll_cap);
         let mut out = Vec::new();
-        while self.up_budget_us >= crazyflie::UPLINK_SPACING_US {
+        while self.up_budget_us >= self.timing.uplink_spacing_us {
             let packet = if self.queued == 0 {
-                if self.poll_debt_us < crazyflie::NULL_POLL_US {
+                if self.poll_debt_us < self.timing.poll_period_us {
                     break;
                 }
                 self.nulls_up += 1;
-                crazyflie::null_packet()
+                self.framing.null_packet()
             } else {
                 let piece = self.piece();
                 self.pieces_up += 1;
-                crazyflie::tunnel_packet(&piece)
+                self.framing.tunnel_packet(&piece)
             };
-            self.up_budget_us -= crazyflie::UPLINK_SPACING_US;
-            self.poll_debt_us = self.poll_debt_us.saturating_sub(crazyflie::NULL_POLL_US);
+            self.up_budget_us -= self.timing.uplink_spacing_us;
+            self.poll_debt_us = self.poll_debt_us.saturating_sub(self.timing.poll_period_us);
             self.sent.push_back(now_us);
             out.push(packet);
         }
@@ -196,13 +222,14 @@ impl CrtpTunnel {
         self.last_down_us = Some(now_us);
         self.received.push_back(now_us);
         self.trim(now_us);
-        let bytes = crazyflie::tunnel_payload(crtp)?;
+        let bytes = self.framing.tunnel_payload(crtp)?;
         self.pieces_down += 1;
         Some(bytes)
     }
 
     fn trim(&mut self, now_us: u64) {
-        let old = |t: &u64| now_us.saturating_sub(*t) > crazyflie::QUALITY_WINDOW_US;
+        let window = self.timing.quality_window_us;
+        let old = |t: &u64| now_us.saturating_sub(*t) > window;
         while self.sent.front().is_some_and(old) {
             self.sent.pop_front();
         }
@@ -222,7 +249,7 @@ impl CrtpTunnel {
         let recent = |q: &VecDeque<u64>| {
             let n = q
                 .iter()
-                .filter(|t| now_us.saturating_sub(**t) <= crazyflie::QUALITY_WINDOW_US)
+                .filter(|t| now_us.saturating_sub(**t) <= self.timing.quality_window_us)
                 .count();
             u32::try_from(n).unwrap_or(u32::MAX)
         };
@@ -243,8 +270,8 @@ impl CrtpTunnel {
     }
 }
 
-/// Carries BLE values of the Crazyflie's CRTP characteristics: writes to
-/// CRTPUP, notifications from CRTPDOWN. Implemented by the Bluetooth
+/// Carries BLE values of a profile's two characteristics: writes to the up
+/// one, notifications from the down one. Implemented by the Bluetooth
 /// carrier and by the tests' fake vehicle.
 pub trait GattCarrier: Send {
     /// Writes one value (a fragment, at most 20 bytes) to the vehicle.
@@ -263,27 +290,37 @@ pub trait GattCarrier: Send {
     }
 }
 
-/// A [`CrtpTunnel`] over a [`GattCarrier`], with the Crazyflie's BLE
+/// A [`CrtpTunnel`] over a [`GattCarrier`], with the profile's BLE
 /// fragmentation in between.
 pub struct CarrierLink {
     carrier: Box<dyn GattCarrier>,
     tunnel: CrtpTunnel,
     reasm: Reassembler,
+    framing: CrtpFraming,
     /// 2-bit packet id of the next CRTP packet sent.
     pid: u8,
+    silent_limit_us: u64,
     was_connected: bool,
 }
 
 impl CarrierLink {
-    /// Wraps a carrier.
-    pub fn new(carrier: Box<dyn GattCarrier>) -> Self {
+    /// Wraps a carrier; the profile gives the framing and the timing.
+    pub fn new(carrier: Box<dyn GattCarrier>, profile: &BleProfile) -> Self {
+        let Framing::Crtp(framing) = profile.framing;
         Self {
             carrier,
-            tunnel: CrtpTunnel::default(),
-            reasm: Reassembler::default(),
+            tunnel: CrtpTunnel::new(framing, profile.timing),
+            reasm: Reassembler::new(framing),
+            framing,
+            silent_limit_us: profile.timing.silent_us,
             pid: 0,
             was_connected: false,
         }
+    }
+
+    /// How long without a downlink packet the link counts as silent, us.
+    pub fn silent_limit_us(&self) -> u64 {
+        self.silent_limit_us
     }
 
     /// Whether the carrier holds a connection.
@@ -337,7 +374,7 @@ impl CarrierLink {
         for packet in self.tunnel.take_uplink(now_us) {
             let pid = self.pid;
             self.pid = (self.pid + 1) & 0x03;
-            for value in crazyflie::fragments(&packet, pid) {
+            for value in self.framing.fragments(&packet, pid) {
                 if self.carrier.write(&value).is_err() {
                     return;
                 }
@@ -351,5 +388,171 @@ impl CarrierLink {
         s.connected = self.carrier.connected();
         s.lost_fragments = self.reasm.lost();
         s
+    }
+}
+
+/// CRTP header bits that the link layer reserves; a sender sets both when it
+/// builds a packet (`(port << 4) | 0x0C | channel`).
+const HEADER_LINK_BITS: u8 = 0x0C;
+/// Largest CRTP payload (the packet is one header byte more).
+pub const CRTP_DATA_MAX: usize = 30;
+
+/// Builds the control byte of a first fragment (`start`) or a
+/// continuation: bit 7 start, bits 6..5 the packet id, bits 4..0 length.
+fn control(start: bool, pid: u8, len_field: u8) -> u8 {
+    (u8::from(start) << 7) | ((pid & 0x03) << 5) | (len_field & 0x1F)
+}
+
+impl CrtpFraming {
+    /// CRTP bytes (header and data) in a first fragment: the BLE value less
+    /// its control byte.
+    fn first_fragment_crtp(&self) -> usize {
+        self.value_max.saturating_sub(1).max(1)
+    }
+
+    /// The length field for a CRTP packet of `crtp_len` bytes.
+    fn length_field(&self, crtp_len: usize) -> u8 {
+        let n = match self.length_rule {
+            LengthRule::LenMinusOne => crtp_len.saturating_sub(1),
+            LengthRule::Len => crtp_len,
+        };
+        u8::try_from(n).unwrap_or(0x1F) & 0x1F
+    }
+
+    /// The packet length a length field announces.
+    fn announced_len(&self, field: u8) -> usize {
+        match self.length_rule {
+            LengthRule::LenMinusOne => usize::from(field) + 1,
+            LengthRule::Len => usize::from(field),
+        }
+    }
+
+    /// Header of a tunnel packet: the port, the channel and the link bits.
+    pub fn tunnel_header(&self) -> u8 {
+        (self.tunnel_port << 4) | HEADER_LINK_BITS | self.tunnel_channel
+    }
+
+    /// Cuts one CRTP packet (header and data, at most 31 bytes) into BLE
+    /// values: one value when it fits the first fragment, else two. `pid` is
+    /// the 2-bit packet id, incremented per packet by the caller. An empty
+    /// or oversized packet gives nothing.
+    pub fn fragments(&self, crtp: &[u8], pid: u8) -> Vec<Vec<u8>> {
+        if crtp.is_empty() || crtp.len() > CRTP_DATA_MAX + 1 {
+            return Vec::new();
+        }
+        let split = crtp.len().min(self.first_fragment_crtp());
+        let mut first = Vec::with_capacity(self.value_max);
+        first.push(control(true, pid, self.length_field(crtp.len())));
+        first.extend_from_slice(&crtp[..split]);
+        let mut out = vec![first];
+        // The rest goes into continuations of at most one value each.
+        for chunk in crtp[split..].chunks(self.value_max.saturating_sub(1).max(1)) {
+            let mut next = Vec::with_capacity(self.value_max);
+            next.push(control(false, pid, 0));
+            next.extend_from_slice(chunk);
+            out.push(next);
+        }
+        out
+    }
+
+    /// A tunnel packet carrying `bytes` (at most [`CRTP_DATA_MAX`]).
+    pub fn tunnel_packet(&self, bytes: &[u8]) -> Vec<u8> {
+        let n = bytes.len().min(CRTP_DATA_MAX);
+        let mut p = Vec::with_capacity(n + 1);
+        p.push(self.tunnel_header());
+        p.extend_from_slice(&bytes[..n]);
+        p
+    }
+
+    /// The null packet (header only).
+    pub fn null_packet(&self) -> Vec<u8> {
+        vec![self.null_header]
+    }
+
+    /// Whether a CRTP header is the null packet (the reserved bits ignored).
+    pub fn is_null(&self, header: u8) -> bool {
+        header & 0xF3 == self.null_header & 0xF3
+    }
+
+    /// The MAVLink bytes of a received CRTP packet: `Some` only on the
+    /// tunnel port and channel (never for the null packet).
+    pub fn tunnel_payload<'a>(&self, crtp: &'a [u8]) -> Option<&'a [u8]> {
+        let (&h, data) = crtp.split_first()?;
+        (!self.is_null(h) && h >> 4 == self.tunnel_port && h & 0x03 == self.tunnel_channel)
+            .then_some(data)
+    }
+}
+
+/// Puts CRTP packets back together from BLE notifications.
+#[derive(Debug, Clone)]
+pub struct Reassembler {
+    framing: CrtpFraming,
+    /// A first fragment waiting for its continuation: (packet id,
+    /// announced length, bytes so far).
+    pending: Option<(u8, usize, Vec<u8>)>,
+    /// Fragments that could not be used (a continuation without its first
+    /// fragment, a first fragment never continued).
+    lost: u32,
+}
+
+impl Reassembler {
+    /// A reassembler for `framing`.
+    pub fn new(framing: CrtpFraming) -> Self {
+        Self {
+            framing,
+            pending: None,
+            lost: 0,
+        }
+    }
+
+    /// Fragments dropped so far.
+    pub fn lost(&self) -> u32 {
+        self.lost
+    }
+
+    /// Forgets a half-received packet (the connection was dropped).
+    pub fn clear(&mut self) {
+        self.pending = None;
+    }
+
+    /// Takes one notification value; returns a whole CRTP packet when this
+    /// value completes one.
+    ///
+    /// A first fragment shorter than a full one cannot have a continuation,
+    /// so it is a whole packet whichever length rule the sender used: the
+    /// announced length only trims padding. Only a full first fragment
+    /// waits for its continuation (with the profile's rule).
+    pub fn push(&mut self, value: &[u8]) -> Option<Vec<u8>> {
+        let (&ctrl, data) = value.split_first()?;
+        let start = ctrl & 0x80 != 0;
+        let pid = (ctrl >> 5) & 0x03;
+        if start {
+            if self.pending.take().is_some() {
+                self.lost = self.lost.saturating_add(1);
+            }
+            if data.is_empty() {
+                return None;
+            }
+            let want = self.framing.announced_len(ctrl & 0x1F);
+            if data.len() < self.framing.first_fragment_crtp() || want <= data.len() {
+                let n = want.clamp(1, data.len());
+                return Some(data[..n].to_vec());
+            }
+            self.pending = Some((pid, want, data.to_vec()));
+            return None;
+        }
+        match self.pending.take() {
+            Some((p, want, mut bytes)) if p == pid => {
+                bytes.extend_from_slice(data);
+                bytes.truncate(want.min(CRTP_DATA_MAX + 1));
+                Some(bytes)
+            }
+            other => {
+                // A continuation without its first fragment (or of another
+                // packet): both are lost.
+                self.lost = self.lost.saturating_add(1 + u32::from(other.is_some()));
+                None
+            }
+        }
     }
 }

@@ -27,6 +27,7 @@
   const charts = window.OxiCharts.create($("charts"));
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
+  const osd = window.OxiOsd.create();
   view.onFollowChange = (on) => $("btn-follow").classList.toggle("active", on);
   $("btn-follow").classList.add("active");
 
@@ -252,6 +253,7 @@
     if (history.length > HISTORY_MAX) { history.shift(); if (cursor > 0) cursor--; }
     rateCount++;
     vehicle.update(f);
+    osd.update(f);
     mission.update(f);
     const scrub = $("scrub");
     scrub.max = String(history.length - 1);
@@ -270,7 +272,7 @@
     if (v === "flight") view.setMission(mission.route());
     document.querySelectorAll("main.view").forEach((m) => { m.hidden = m.dataset.view !== v; });
     if (v === "mission") mission.shown();
-    if (v === "vehicle") vehicle.shown();
+    if (v === "vehicle") { vehicle.shown(); osd.shown(); }
   }
   for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => selectTab(t.dataset.tab));
 
@@ -331,7 +333,7 @@
       return;
     }
     if (kind === "ble" && !addr && !open) {
-      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No Crazyflie chosen: press Scan (vehicle on, USB cable out)" }]);
+      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No Bluetooth device chosen: wait for the scan to end or open the Device list to scan again (device on, USB cable out)" }]);
       return;
     }
     if (kind === "serial" && addr) { try { localStorage.setItem("oxideck.port", addr); } catch (e) { /* optional */ } }
@@ -367,28 +369,39 @@
     $("field-port").hidden = !serial;
     $("field-addr").hidden = serial || ble;
     $("field-ble").hidden = !ble;
-    $("btn-ble-scan").hidden = !ble;
     if (serial) refreshPorts();
+    if (ble) scanBle();
   });
-  // Bluetooth device picker: filled by Scan only (no background scanning);
-  // the last device used is chosen again when it shows up.
-  $("btn-ble-scan").addEventListener("click", async () => {
-    const b = $("btn-ble-scan");
-    b.disabled = true; b.querySelector("span").textContent = "Scanning";
+  // Bluetooth LE device picker, like the port picker: a scan starts when
+  // Bluetooth LE is chosen and when the list is opened, never in the
+  // background, never while another source is chosen or a link is open, and
+  // not again within one scan time of the last one. The last device used is
+  // chosen again when it shows up.
+  const BLE_SCAN_MS = 2500;
+  let bleScanning = false, bleScannedAt = 0;
+  async function scanBle() {
+    const open = lastFrame && lastFrame.source !== "none";
+    if (bleScanning || open || $("source-select").value !== "ble") return;
+    if (Date.now() - bleScannedAt < BLE_SCAN_MS) return;
+    bleScanning = true;
+    const sel = $("source-ble");
+    sel.innerHTML = '<option value="">scanning...</option>';
     const r = await window.OxiBridge.bleScan();
-    b.disabled = false; b.querySelector("span").textContent = "Scan";
+    bleScanning = false;
+    bleScannedAt = Date.now();
     const t = lastFrame ? lastFrame.time_us : 0;
     if (r.error) addEvents([{ time_us: t, kind: "Rejected", text: "Bluetooth scan: " + r.error }]);
     let saved = null;
     try { saved = localStorage.getItem("oxideck.ble"); } catch (e) { /* optional */ }
     const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-    const sel = $("source-ble");
     sel.innerHTML = r.devices.length
-      ? r.devices.map((d) => '<option value="' + esc(d.id) + '">' + esc(d.name || d.id) + (d.rssi != null ? " (" + d.rssi + " dBm)" : "") + "</option>").join("")
-      : '<option value="">no Crazyflie found</option>';
-    if (r.devices.some((d) => d.id === saved)) sel.value = saved;
-    if (!r.error) addEvents([{ time_us: t, kind: "Link", text: "Bluetooth scan: " + r.devices.length + " Crazyflie(s) found" }]);
-  });
+      ? r.devices.map((d) => '<option value="' + esc(d.choice) + '">' + esc(d.name || d.id) + " · " + esc(d.profile) + (d.rssi != null ? " (" + d.rssi + " dBm)" : "") + "</option>").join("")
+      : '<option value="">no device found</option>';
+    if (r.devices.some((d) => d.choice === saved)) sel.value = saved;
+    if (!r.error) addEvents([{ time_us: t, kind: "Link", text: "Bluetooth scan: " + r.devices.length + " device(s) found" }]);
+  }
+  $("source-ble").addEventListener("mousedown", scanBle);
+  $("source-ble").addEventListener("focus", scanBle);
 
   // ---------- hop panel ----------
   // The page pings the back end every 100 ms: virtual sticks go out only
@@ -399,11 +412,16 @@
   let hop = null;
   function showHop(p) {
     hop = p;
-    const open = !!p;
+    // The hop controls belong to a vehicle flown from here: a tunnel link
+    // (p.link), or sticks or a hop already running. On a plain serial or
+    // UDP link to a vehicle with its own RC they stay out of the way, and
+    // KILL shows only while this page is the vehicle's RC.
+    const open = !!p && (!!p.link || p.sticks_on || p.hop.active);
+    const flying = open && (p.sticks_on || p.hop.active || p.hop.phase === "Kill");
     $("hop-panel").hidden = !open;
-    $("sb-kill").hidden = !open;
+    $("hop-group").hidden = !open;
+    $("hop-kill").hidden = !flying;
     $("btn-sticks").disabled = !open;
-    $("btn-hop-kill").disabled = !open;
     $("btn-hop-start").disabled = !open || !!p.start_blocked;
     $("btn-hop-land").disabled = !open || !p.hop.active || p.hop.phase === "Land" || p.hop.phase === "Kill";
     if (!open) return;
@@ -433,9 +451,7 @@
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "KILL: " + err }]);
     hopTick();
   }
-  $("btn-hop-kill").addEventListener("click", kill);
   $("hop-kill").addEventListener("click", kill);
-  $("sb-kill").addEventListener("click", kill);
   $("btn-sticks").addEventListener("click", async () => {
     if (!hop) return;
     await window.OxiBridge.sticks(!hop.sticks_on);
@@ -546,7 +562,7 @@
   if (window.OxiBridge.kind === "browser") $("source-badge").hidden = false;
   renderProps(null);
   // Deep link for previews and screenshots: #mission, #vehicle,
-  // #vehicle/<section> (e.g. #vehicle/logs), #mission/example.
+  // #vehicle/<section> (e.g. #vehicle/logs, #vehicle/osd), #mission/example.
   const hash = location.hash.slice(1).split("/");
   if (["flight", "mission", "vehicle", "settings"].includes(hash[0])) selectTab(hash[0]);
   if (hash[0] === "mission" && hash[1] === "example") mission.example();

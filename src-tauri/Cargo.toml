@@ -39,6 +39,8 @@ btleplug = "0.13"
 tokio = { version = "1", default-features = false, features = ["rt", "time", "sync"] }
 futures-util = { version = "0.3", default-features = false }
 uuid = { version = "1", default-features = false }
+# Reads the Bluetooth LE profiles (ble-profiles/*.toml; MIT OR Apache-2.0).
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 
 # The native "Save as" dialog for a downloaded vehicle log (MIT): on Windows
 # it only calls the system's IFileSaveDialog through windows-sys, which

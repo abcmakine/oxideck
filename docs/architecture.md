@@ -120,8 +120,10 @@ Implementations today: `IdleSource` (hub.rs) and `MavlinkSource`
 
 - `MavlinkState`: the vehicle model built from messages. No I/O, so tests
   feed it bytes directly (`apply_datagram`, `apply_stream_with`). Holds the
-  frame, the target `(system, component)`, the parameter table
-  (`BTreeMap<u16, (ParamEntry, MavParamType)>` by index), the STATUSTEXT
+  frame, the target `(system, component)`, the parameter tables
+  (`BTreeMap<(u8, u8), ParamTable>`: one per sending (system, component),
+  each by index, so the OSD's index 3 never overwrites the autopilot's;
+  see [Parameter tables per component](#parameter-tables-per-component)), the STATUSTEXT
   repeat filter (`status_seen`), every STATUSTEXT not handed out yet
   (`status_queue`, at most 64), pending ACKs (`acks`), saves and
   bootloader reboots already ACCEPTED (`settled`, for a second answer),
@@ -132,7 +134,7 @@ Implementations today: `IdleSource` (hub.rs) and `MavlinkSource`
   and the vehicle log client (`logs`, `vehicle_logs::LogClient`).
 - `MavlinkSource`: the `TelemetrySource`. Owns a `Transport`
   (`Udp { socket, peer }`, `Serial { port, name, tried_us, rx }` or
-  `Tunnel { link, rx, silent }`: MAVLink in the Crazyflie's CRTP tunnel
+  `Tunnel { link, rx, silent }`: MAVLink in a CRTP tunnel
   over a `GattCarrier`, see below), the
   `MavlinkState`, the `Recorder` (GCS log), the GCS sequence number, the
   parameter-download state (`param_sync`) and the ticket counter.
@@ -149,22 +151,33 @@ written in: some Windows setups refuse an unsigned program every write
 under Documents, AppData and Temp, and without the fallback the interlock
 blocked Arm for good. The error text names the step and the path.
 
-### The CRTP tunnel transport (Crazyflie over Bluetooth LE)
+### The CRTP tunnel transport (Bluetooth LE, framed by a profile)
 
-`MavlinkSource::open_ble(id)` starts a `ble_link::BleCarrier` (a thread
-with a small tokio runtime that holds the `btleplug` connection,
+Everything specific to a device family is a profile, parsed from
+`ble-profiles/*.toml` by `ble_profile` (`BleProfile`: UUIDs, value size,
+a `Framing`, `Timing`; bundled with `include_str!`, bad files refused with
+the file named). `ble_link::scan` matches each peripheral against every
+profile (advertised service first, then name prefix) and returns the
+device with the profile's display name and a `choice` (profile id and
+device id); an unmatched device is not listed. The UI hands the `choice`
+back to `select_source("ble", choice)`, and the hub looks the profile up.
+
+`MavlinkSource::open_ble(profile, id)` starts a `ble_link::BleCarrier` (a
+thread with a small tokio runtime that holds the `btleplug` connection,
 reconnects and forwards BLE values over channels) and wraps it with
-`open_tunnel(carrier, text)`, which tests call with a fake carrier.
+`open_tunnel(carrier, profile, text)`, which tests call with a fake
+carrier.
 `crtp_tunnel::CarrierLink` sits between: received notifications are put
-back together into CRTP packets (`crazyflie::Reassembler`), the tunnel
+back together into CRTP packets (`crtp_tunnel::Reassembler`), the tunnel
 port's bytes go into the same `FrameBuffer` / `apply_stream_with` as a
 serial port; encoded frames are queued (`MANUAL_CONTROL` and
-`COMMAND_LONG` as urgent) and cut into 18-byte pieces, and when nothing
-waits a CRTP null packet polls the vehicle at least every 20 ms, because
+`COMMAND_LONG` as urgent) and cut into pieces of the profile's size (18
+bytes in the bundled profile), and when nothing waits a CRTP null packet
+polls the vehicle at least every poll period (20 ms there), because
 the vehicle sends one packet only per packet received. A change of the
 carrier's connection state empties the queue, so nothing queued for a
-lost link is sent later. Every Crazyflie-specific number is in
-`crazyflie.rs`. The design and what is still unverified:
+lost link is sent later. No device-specific number is in code: ports,
+sizes, UUIDs and times come from the profile (`ble_profile.rs`). The design and what is still unverified:
 [plan-ble-crazyflie.md](plan-ble-crazyflie.md#implementation-status).
 
 ### `MavlinkSource::step` (once per pump tick)
@@ -238,20 +251,73 @@ connection, `Connection: close`) for MCP "Streamable HTTP" with JSON
 replies, protocol `PROTOCOL_VERSION` 2025-06-18. `handle()` is the
 network-free JSON-RPC part (`initialize`, `ping`, `tools/list`,
 `tools/call`; notifications get no body, HTTP 202). `origin_ok` refuses a
-non-loopback `Origin` (403); only `POST /mcp` is served. The five tools
-(`get_vehicle_status`, `get_events`, `get_parameters`, `list_logs`,
-`summarize_log`) are read-only by design; `log_summary` in `lib.rs`
-accepts only a bare `.tlog` file name.
+non-loopback `Origin` (403); only `POST /mcp` is served. The six tools
+(`get_vehicle_status`, `get_events`, `get_parameters`,
+`get_preflight_checklist`, `list_logs`, `summarize_log`) are read-only by
+design; `log_summary` in `lib.rs` accepts only a bare `.tlog` file name.
+`get_parameters` takes an optional `component`: without it the
+autopilot's list, with it that component's table
+(`Context::component_params`; for 157 the decoded `osd::Layout`).
 
 A sixth tool, `send_command`, exists only when the operator started the
 app with `OXIDECK_MCP_COMMANDS=1` (`Context::commands_enabled`): arm,
 disarm, forced disarm, mode, parameter set, save, parameter read and the
-two calibrations, for bench work with the propellers off. It goes through
+two calibrations (`set_param` and `request_params` take an optional
+`component`; for 157 `set_param` also takes `column`, `row`, `shown`
+instead of `value`, packed by `mcp_component_value` and not clamped), for bench work with the propellers off. It goes through
 `Hub::command_tracked` like a click, so the same refusals apply, and each
 use is noted in the event log as "AI (MCP): ...". There is no motor test
 and no mission upload. `OXIDECK_SOURCE=<kind>[:<address>]` (`serial:COM7`,
 `mavlink:0.0.0.0:14550`) selects the source at start-up so such a run
 needs no click.
+
+## Parameter tables per component
+
+Oxipilot serves two parameter tables over MAVLink: the autopilot's
+(component 1, the one its HEARTBEAT names) and the analog OSD's
+(component 157, `MAV_COMP_ID_OSD`, Oxipilot ADR-0027; it sends no
+HEARTBEAT and answers only requests addressed to 157). Indices are per
+component, so `MavlinkState` keeps a `ParamTable` per (system, component)
+of the sender:
+
+- **The autopilot's table** is the target's (before the first HEARTBEAT:
+  system 1, component 1). Everything that existed before uses only it:
+  `params()`, `param_progress()` (the status bar's counter),
+  `params_complete()` (the gate on Arm, mode, `set_param`, Save),
+  `params_by_name()` (the checklist), `missing_params()`, the `params`
+  Tauri command, MCP `get_parameters` without `component`. A
+  `PARAM_VALUE` from any other component cannot change any of these.
+- **Another component's table** (`component_table(c)`) is read only when
+  asked: `Command::RequestComponentParams(c)` sends `PARAM_REQUEST_LIST`
+  to it and puts it in `MavlinkSource::followed`; from then on
+  `sync_params` keeps it complete like the autopilot's (missing indices
+  by `PARAM_REQUEST_READ` to that component). A component that never
+  answers is asked `COMPONENT_LIST_TRIES` (3) times, 1.5 s apart, then
+  counts as `NoAnswer`; asking again starts over. On a lost link every
+  table is dropped and the followed components are read again on return.
+  `TelemetrySource::component_params(c)` hands out a `ComponentParams`
+  (`state` NotRequested / Waiting / NoAnswer / Loading / Complete,
+  received, total, the entries, `unsaved`).
+- **Writes** to another component, `Command::SetComponentParam`, need its
+  complete table: the type comes from it, and an integer type takes whole
+  numbers only.
+- **Values** stay the `param_value` float as received. For `INT32`
+  Oxipilot C-casts the integer into the float (`n as f32`, ArduPilot
+  style, not the integer's bytes), so `1066` travels as `1066.0` both
+  ways; positions (at most 1535) are exact in an `f32`. Tested in
+  `tests/osd_and_components.rs`.
+- **Unsaved:** each table remembers its values when it was first complete
+  on this link (what the vehicle loaded from flash) and again when a
+  `PREFLIGHT_STORAGE` is ACCEPTED; `unsaved()` lists the names that
+  differ. Oxipilot restarts to store, so after a Save the list is read
+  again anyway.
+
+`src-tauri/src/osd.rs` decodes the OSD table for the Video / OSD page and
+MCP: packing (`pack`, `unpack`), the NTSC row rule (`drawn_row`,
+`rows_for`), footprints (`info`, with a generic one for an `OSD_*_POS`
+name it does not know) and `clamp`; `place` is what a drop sends
+(`Hub::osd_place`). Tauri commands: `osd_layout`, `osd_request`,
+`osd_place`, `osd_set`.
 
 ## From a serial byte to a pixel
 
@@ -285,7 +351,7 @@ needs no click.
    SYS_STATUS  battery, battery_pct                       GPS_RAW_INT  gnss_sats
    RC_CHANNELS  rc_channels, rc_count, rc_lq_pct          SERVO_OUTPUT_RAW  motor_out
    STATUSTEXT  status_text, status_queue (+ event once per kind)
-   PARAM_VALUE  params[index], updates += 1
+   PARAM_VALUE  params[(system, component)][index], updates += 1
    COMMAND_ACK  resolve the pending ticket (or a second answer, see below)
         |
         v

@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! The hop: take off, hover, land, as a small explicit state machine
 //! (plan section 4, "Take-off and land procedure"). It works for any
-//! Oxipilot vehicle that takes ground-station sticks; nothing here is
-//! Crazyflie-specific.
+//! Oxipilot vehicle that takes ground-station sticks, over any link.
 //!
 //! Started **only** by the operator's button ([`Hop::start`]), never
 //! again by itself: every phase that ends (done, aborted, killed) waits for
