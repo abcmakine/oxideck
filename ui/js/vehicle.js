@@ -69,7 +69,7 @@ window.OxiVehicle = (function () {
       const f = frame;
       const linked = f && f.source !== "none" && f.link === "Connected";
       let h = head("BOOT (F15b)");
-      h += row("Status", lines.boot ? lines.boot.replace(/, reset: .*/, "") : "", "").replace("<b></b>", naHtml(linked ? "waiting for the line" : "no link"));
+      h += row("Status", lines.boot ? lines.boot.replace(/[,;] reset: .*/, "") : "", "").replace("<b></b>", naHtml(linked ? "waiting for the line" : "no link"));
       const rc = resetCause();
       h += rc ? row("Reset cause (F15d)", rc, /WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : row("Reset cause (F15d)", NA());
       if (rc && /WATCHDOG|BROWNOUT/.test(rc)) h += src("Arming is refused (UnexpectedReset) until a deliberate restart.");
@@ -115,13 +115,15 @@ window.OxiVehicle = (function () {
       const title = c.ready ? "READY" : c.state === "NotReady" ? "NOT READY" : "NOT CONFIRMED";
       let h = '<div class="pf-sum pf-' + esc(c.state) + '"><b>' + title + "</b><span>" + n.Ready + " ready · " +
         n.NotReady + " not ready · " + n.Unknown + " unknown</span></div>";
+      // The vehicle's own answer ("prearm: <reason>", every 2 s while it would refuse).
+      if (c.prearm) h += '<div class="pf-prearm">Vehicle would refuse to arm: <b>' + esc(c.prearm) + "</b></div>";
       for (const i of c.items) {
         const [txt, cls] = PF_STATE[i.state] || PF_STATE.Unknown;
         h += '<div class="pf-item pf-' + esc(i.state) + '" title="from ' + esc(i.source) + '"><i></i><span>' + esc(i.label) +
           '</span><b class="' + cls + '">' + txt + "</b>" + (i.reason ? "<small>" + esc(i.reason) + "</small>" : "") + "</div>";
       }
       h += '<div class="pnote">Green only when every item is ready. <i>Unknown</i> means the vehicle does not report it (yet), or the report is older than its rotation; it never counts as ready. ' +
-        "An arming refusal from the vehicle (\"arm refused: ...\") marks its item for 10 s. The vehicle's own checks decide when you arm; this card cannot see all of them.</div>";
+        "An arming refusal from the vehicle (\"arm refused: ...\") marks its item for 10 s; its pre-arm reason (\"prearm: ...\", every 2 s while it would refuse) marks it until the lines stop. The vehicle's own checks decide when you arm.</div>";
       return h;
     }
 

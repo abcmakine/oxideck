@@ -12,12 +12,21 @@
 //! "ready" from missing or stale data.
 //!
 //! Freshness: a rotating STATUSTEXT line counts for [`STATUS_LINE_FRESH_US`]
-//! (the rotation repeats every 18 s, every 36 s with the bench profile);
-//! RC_CHANNELS and ATTITUDE for [`STREAM_FRESH_US`]; SYS_STATUS for
-//! [`SYS_STATUS_FRESH_US`]. An arming refusal marks its item not ready for
-//! [`REFUSAL_HOLD_US`]. Without a live link every vehicle item is unknown,
-//! and the tracker is emptied when the link drops (the vehicle may come
-//! back restarted).
+//! (the rotation repeats every 20 s, 21 s with a syslink port, twice that
+//! with the bench profile); RC_CHANNELS and ATTITUDE for
+//! [`STREAM_FRESH_US`]; SYS_STATUS for [`SYS_STATUS_FRESH_US`]. An arming
+//! refusal marks its item not ready for [`REFUSAL_HOLD_US`]. Without a live
+//! link every vehicle item is unknown, and the tracker is emptied when the
+//! link drops (the vehicle may come back restarted).
+//!
+//! The pre-arm report (Oxipilot B7a): while disarmed and an arm would be
+//! refused, the firmware sends `prearm: <reason>` every 2 s (in the words
+//! of `arm refused: <reason>`) and clears the SYS_STATUS pre-arm bit; when
+//! an arm would be accepted the lines stop and the bit is healthy. The
+//! reason marks its item and the vehicle's own checks not ready, and is
+//! shown on the card ([`Checklist::prearm`]); it is forgotten when no line
+//! came for [`PREARM_FRESH_US`] or a SYS_STATUS reports the pre-arm bit
+//! healthy.
 //!
 //! The logic is independent of MAVLink framing and of the wall clock (time
 //! is an argument), so it is tested directly (`tests/birim.rs`, module
@@ -27,9 +36,13 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// A rotating STATUSTEXT line older than this is stale. Oxipilot firmware
-/// sends one line per second over 18 slots, and over 36 s while the bench
-/// profile is on; this is above both.
-pub const STATUS_LINE_FRESH_US: u64 = 40_000_000;
+/// sends one line per second over 20 slots (21 while a syslink port runs),
+/// and one every two seconds while the bench profile is on (40 s, 42 s);
+/// this is above all of them.
+pub const STATUS_LINE_FRESH_US: u64 = 45_000_000;
+/// A `prearm: <reason>` line older than this no longer counts: the firmware
+/// repeats it every 2 s while an arm would be refused.
+pub const PREARM_FRESH_US: u64 = 3_000_000;
 /// RC_CHANNELS and ATTITUDE (sent several times a second) older than this
 /// are stale.
 pub const STREAM_FRESH_US: u64 = 1_000_000;
@@ -48,6 +61,18 @@ pub const THROTTLE_LOW_US: u16 = 1050;
 /// Tilt above which the core refuses to arm (`ARM_TILT_MAX_RAD`, 30 deg).
 pub const ARM_TILT_MAX_RAD: f32 = 30.0 * core::f32::consts::PI / 180.0;
 
+/// `SYS_STATUS` sensor bit of the gyroscope (MAVLink
+/// `MAV_SYS_STATUS_SENSOR_3D_GYRO`): present when the board image has an
+/// IMU, healthy while it reads without errors.
+pub const SENSOR_GYRO: u32 = 0x0000_0001;
+/// `SYS_STATUS` sensor bit of the accelerometer (MAVLink
+/// `MAV_SYS_STATUS_SENSOR_3D_ACCEL`), the same rule as the gyroscope.
+pub const SENSOR_ACCEL: u32 = 0x0000_0002;
+/// `SYS_STATUS` sensor bit of the RC input (MAVLink
+/// `MAV_SYS_STATUS_SENSOR_RC_RECEIVER`): a receiver port, or ground-station
+/// sticks (`MANUAL_CONTROL`) on a board without one; healthy with frames
+/// within 500 ms.
+pub const SENSOR_RC_RECEIVER: u32 = 0x0001_0000;
 /// `SYS_STATUS` sensor bit of the battery (MAVLink `MAV_SYS_STATUS_SENSOR_BATTERY`).
 pub const SENSOR_BATTERY: u32 = 0x0200_0000;
 /// `SYS_STATUS` sensor bit of the attitude estimator (MAVLink
@@ -94,6 +119,9 @@ pub struct Checklist {
     pub ready: bool,
     /// The items, in display order.
     pub items: Vec<CheckItem>,
+    /// Why the vehicle would refuse an arm request now, from its fresh
+    /// `prearm: <reason>` line (`None`: no such line).
+    pub prearm: Option<String>,
 }
 
 impl Checklist {
@@ -112,6 +140,7 @@ impl Checklist {
             ready: state == CheckState::Ready,
             state,
             items,
+            prearm: None,
         }
     }
 
@@ -175,6 +204,9 @@ pub struct Preflight {
     lines: BTreeMap<&'static str, (u64, String)>,
     /// The last "arm refused: <reason>" (time, reason).
     refusal: Option<(u64, String)>,
+    /// The last "prearm: <reason>" (time, reason), until a SYS_STATUS says
+    /// the pre-arm checks pass.
+    prearm: Option<(u64, String)>,
     rc: Option<RcSample>,
     /// (time, roll, pitch) of the last ATTITUDE.
     attitude: Option<(u64, f32, f32)>,
@@ -199,12 +231,34 @@ fn line_kind(text: &str) -> Option<&'static str> {
         .map(|(k, _)| *k)
 }
 
+/// A boot line taken apart: (the boot problem, `None` when the boot went
+/// well; the reset cause, `None` when the line carries none). The firmware
+/// ends every boot line with the cause (B7a): `Oxipilot ready, reset:
+/// <cause>` or `<problem>; reset: <cause>`, for example `board image has
+/// no crystal; reset: pin`.
+fn boot_parts(text: &str) -> (Option<&str>, Option<&str>) {
+    if let Some(cause) = text.strip_prefix("Oxipilot ready, reset: ") {
+        return (None, Some(cause.trim()));
+    }
+    match text.rsplit_once("; reset: ") {
+        Some((problem, cause)) if problem.starts_with("Oxipilot ready") => {
+            (None, Some(cause.trim()))
+        }
+        Some((problem, cause)) => (Some(problem.trim()), Some(cause.trim())),
+        None if text.starts_with("Oxipilot ready") => (None, None),
+        None => (Some(text), None),
+    }
+}
+
 /// Which item an arming refusal reason (the firmware's wording after
 /// "arm refused: ") belongs to.
 fn refusal_item(reason: &str) -> &'static str {
-    const MAP: [(&str, &str); 16] = [
+    const MAP: [(&str, &str); 18] = [
         ("kill switch", "switches"),
         ("two RC functions", "switches"),
+        ("arm switch", "switches"),
+        // A syslink power co-processor reports charging or USB power.
+        ("charging", "battery"),
         ("unexpected reset", "boot"),
         ("board setup fault", "boot"),
         ("firmware CRC", "firmware"),
@@ -350,6 +404,8 @@ impl Preflight {
     pub fn status(&mut self, now_us: u64, text: &str) {
         if let Some(reason) = text.strip_prefix("arm refused: ") {
             self.refusal = Some((now_us, reason.trim().to_string()));
+        } else if let Some(reason) = text.strip_prefix("prearm: ") {
+            self.prearm = Some((now_us, reason.trim().to_string()));
         } else if let Some(kind) = line_kind(text) {
             self.lines.insert(kind, (now_us, text.trim().to_string()));
         }
@@ -382,6 +438,12 @@ impl Preflight {
         voltage_mv: u16,
         remaining_pct: i8,
     ) {
+        // The vehicle says an arm would be accepted now: its last reason
+        // no longer holds.
+        let bit = SENSOR_PREARM;
+        if present & bit != 0 && enabled & bit != 0 && health & bit != 0 {
+            self.prearm = None;
+        }
         self.sys = Some(SysSample {
             at_us: now_us,
             present,
@@ -397,10 +459,10 @@ impl Preflight {
         match self.lines.get(kind) {
             Some((t, text)) if now_us.saturating_sub(*t) <= STATUS_LINE_FRESH_US => Ok(text),
             Some((t, _)) => Err(format!(
-                "status line not seen for {} s (it rotates every 18 s)",
+                "status line not seen for {} s (it rotates about every 20 s)",
                 ago_s(now_us, *t)
             )),
-            None => Err("no status line from the vehicle yet (it rotates every 18 s)".into()),
+            None => Err("no status line from the vehicle yet (it rotates about every 20 s)".into()),
         }
     }
 
@@ -429,6 +491,19 @@ impl Preflight {
     fn fresh_sys(&self, now_us: u64) -> Option<SysSample> {
         self.sys
             .filter(|s| now_us.saturating_sub(s.at_us) <= SYS_STATUS_FRESH_US)
+    }
+
+    /// The fresh `prearm:` reason, if any.
+    fn fresh_prearm(&self, now_us: u64) -> Option<&str> {
+        self.prearm
+            .as_ref()
+            .filter(|(t, _)| now_us.saturating_sub(*t) <= PREARM_FRESH_US)
+            .map(|(_, r)| r.as_str())
+    }
+
+    /// The vehicle reports its pre-arm checks passing (fresh SYS_STATUS).
+    fn prearm_passes(&self, now_us: u64) -> bool {
+        self.sensor(now_us, SENSOR_PREARM) == Some(true)
     }
 
     /// The checklist at `v.now_us`.
@@ -512,6 +587,17 @@ impl Preflight {
         items.push(self.compliance(now));
         items.push(self.battery(now));
         items.push(self.vehicle_checks(now));
+        // A fresh pre-arm reason: the vehicle says it would refuse an arm
+        // now; its item and the vehicle's checks are not ready.
+        let prearm = self.fresh_prearm(now).map(str::to_string);
+        if let Some(reason) = &prearm {
+            let id = refusal_item(reason);
+            let why = format!("the vehicle would refuse to arm: {reason}");
+            for it in items.iter_mut().filter(|i| i.id == id || i.id == "vehicle") {
+                it.state = NotReady;
+                it.reason = why.clone();
+            }
+        }
         // A fresh arming refusal: its item is not ready, whatever the
         // other data says, until it is older than REFUSAL_HOLD_US.
         if let Some((t, reason)) = &self.refusal
@@ -527,7 +613,9 @@ impl Preflight {
                 it.reason = why.clone();
             }
         }
-        Checklist::from_items(items)
+        let mut list = Checklist::from_items(items);
+        list.prearm = prearm;
+        list
     }
 
     fn boot(&self, now: u64, critical: bool) -> CheckItem {
@@ -543,22 +631,32 @@ impl Preflight {
         let line = self.line(now, "boot");
         let it = match &line {
             Err(e) => mk(Unknown, e.clone()),
-            Ok(text) => match text.strip_prefix("Oxipilot ready, reset: ") {
-                Some(cause) if cause.contains("WATCHDOG") || cause.contains("BROWNOUT") => mk(
+            Ok(text) => match boot_parts(text) {
+                (_, Some(cause)) if cause.contains("WATCHDOG") || cause.contains("BROWNOUT") => mk(
                     NotReady,
                     format!(
                         "unexpected reset ({cause}): the vehicle refuses to arm until a deliberate restart"
                     ),
                 ),
-                Some(cause) => mk(Ready, format!("booted, reset: {cause}")),
-                None if text.starts_with("board image has no crystal") => mk(
+                (None, Some(cause)) => mk(Ready, format!("booted, reset: {cause}")),
+                // No crystal: a warning, the firmware still arms (its
+                // `boot_fault` leaves it out).
+                (Some(p), Some(cause)) if p.starts_with("board image has no crystal") => mk(
+                    Ready,
+                    format!("booted with a warning: {p} (USB clock inexact), reset: {cause}"),
+                ),
+                (Some(p), Some(cause)) => {
+                    mk(NotReady, format!("boot failed: {p} (reset: {cause})"))
+                }
+                // Older firmware: boot lines without the reset cause.
+                (_, None) if text.starts_with("board image has no crystal") => mk(
                     Unknown,
                     format!("{text}; this boot line carries no reset cause"),
                 ),
-                None if text.starts_with("Oxipilot ready") => {
+                (_, None) if text.starts_with("Oxipilot ready") => {
                     mk(Unknown, "boot line carries no reset cause".into())
                 }
-                None => mk(NotReady, format!("boot failed: {text}")),
+                (_, None) => mk(NotReady, format!("boot failed: {text}")),
             },
         };
         if critical && it.state != NotReady {
@@ -623,6 +721,20 @@ impl Preflight {
     fn rc_item(&self, now: u64) -> CheckItem {
         let mk = |s, r: String| item("rc", "RC receiver", "RC_CHANNELS", s, r);
         match self.fresh_rc(now) {
+            // No RC_CHANNELS (the radio link sends none): the SYS_STATUS
+            // RC bit, which ground-station sticks set too.
+            Err((Unknown, r)) => match self.sensor(now, SENSOR_RC_RECEIVER) {
+                Some(true) => mk(
+                    Ready,
+                    "the vehicle reports RC frames (SYS_STATUS; no RC_CHANNELS on this link)".into(),
+                ),
+                Some(false) => mk(
+                    NotReady,
+                    "the vehicle reports no RC frames within 500 ms (receiver, or OxiDeck's sticks)"
+                        .into(),
+                ),
+                None => mk(Unknown, r),
+            },
             Err((s, r)) => mk(s, r),
             Ok(r) => {
                 let lq = if r.rssi == 255 {
@@ -675,6 +787,16 @@ impl Preflight {
         }
         let rc = match self.fresh_rc(now) {
             Ok(r) => r,
+            // The vehicle's pre-arm answer includes the kill switch (the
+            // channel clash is checked above); the arm switch's position
+            // belongs to one arm attempt and is not part of it.
+            Err((Unknown, _)) if self.prearm_passes(now) => {
+                return mk(
+                    Ready,
+                    "implied: the vehicle's pre-arm checks pass (no RC_CHANNELS on this link; arm switch position not reported)"
+                        .into(),
+                );
+            }
             Err((_, why)) => return mk(Unknown, format!("positions need RC: {why}")),
         };
         let at = |c: i32| -> Option<u16> {
@@ -755,6 +877,14 @@ impl Preflight {
         };
         let rc = match self.fresh_rc(now) {
             Ok(r) => r,
+            // The vehicle's pre-arm answer includes the throttle rule.
+            Err((Unknown, _)) if self.prearm_passes(now) => {
+                return mk(
+                    Ready,
+                    "implied: the vehicle's pre-arm checks pass (no RC_CHANNELS on this link)"
+                        .into(),
+                );
+            }
             Err((_, why)) => return mk(Unknown, format!("needs RC: {why}")),
         };
         #[allow(clippy::cast_possible_truncation, reason = "channel numbers")]
@@ -813,6 +943,14 @@ impl Preflight {
 
     fn estimator(&self, now: u64) -> CheckItem {
         let mk = |s, r: &str| item("estimator", "Estimator ready", "SYS_STATUS", s, r);
+        if self.sensor(now, SENSOR_GYRO) == Some(false)
+            || self.sensor(now, SENSOR_ACCEL) == Some(false)
+        {
+            return mk(
+                NotReady,
+                "the vehicle reports an IMU fault (SYS_STATUS gyro or accelerometer unhealthy)",
+            );
+        }
         match (
             self.sensor(now, SENSOR_AHRS),
             self.sensor(now, SENSOR_PREARM),
@@ -914,7 +1052,7 @@ impl Preflight {
             Some(true) => mk(Ready, "the vehicle reports its pre-arm checks pass"),
             Some(false) => mk(
                 NotReady,
-                "the vehicle reports a pre-arm check failing (the reason follows when an arm is refused)",
+                "the vehicle reports a pre-arm check failing (its prearm: line names it every 2 s)",
             ),
             None => mk(
                 Unknown,

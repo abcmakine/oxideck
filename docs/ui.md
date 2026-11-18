@@ -156,7 +156,7 @@ are the two write flows described in
 | Card (body id, function) | Shows | Uses |
 |---|---|---|
 | BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, version and board identity ("awaiting"), baro, serial ports result, parameter storage result, control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
-| PRE-FLIGHT CHECKLIST (`vh-preflight`, `preflightCard()`) | A summary bar (READY green / NOT READY red / NOT CONFIRMED amber, with counts) and one row per item: dot, label, state (ready / not ready / unknown), the reason under it; the card border turns green only when the list is ready. The items and how each is derived: [contract.md](contract.md#pre-flight-checklist) | Tauri `preflight` (the back end's `preflight::Checklist`), polled every 500 ms while the Summary section is shown; `checklist` is in the render key |
+| PRE-FLIGHT CHECKLIST (`vh-preflight`, `preflightCard()`) | A summary bar (READY green / NOT READY red / NOT CONFIRMED amber, with counts), under it the vehicle's own refusal reason while its `prearm:` lines arrive ("Vehicle would refuse to arm: ...", `Checklist::prearm`), and one row per item: dot, label, state (ready / not ready / unknown), the reason under it; the card border turns green only when the list is ready. The items and how each is derived: [contract.md](contract.md#pre-flight-checklist) | Tauri `preflight` (the back end's `preflight::Checklist`), polled every 500 ms while the Summary section is shown; `checklist` is in the render key |
 | FAILSAFE CHAIN (`vh-failsafe`, `failsafe()`) | RC loss → Hold → Return → Land → Descend → Disarm with the vehicle's values, other triggers (static text) | Parameters `RC_TIMEOUT_T`, `FS_HOLD_T`, `RTL_CLIMB_VEL`, `RTL_RETURN_ALT`, `RTL_LOITER_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T` through `pv(name, unit)` (a missing one shows `NAME ?`) |
 | ESTIMATOR AND SENSORS (`vh-est`, `estimator()`) | StateFlags rows (all "not reported"), IMU ("answered at boot" if the boot line starts with `Oxipilot `), baro line, GNSS satellites, mag | Lines `boot`, `baro`; `frame.reported.gnss`, `frame.gnss_sats` |
 | CORE EVENTS (`vh-events`, `coreEvents()`) | Static: the core's event categories | nothing |
@@ -264,7 +264,7 @@ changes. Order matters: `vtxlv` before `vtx`, `accside` before `acccal`.
 
 | Kind | Pattern (start of the text) | Read by | Further parsing |
 |---|---|---|---|
-| `boot` | `^(Oxipilot \|no board image\|board image \|imu )` | board, arm checks, estimator | `reset: ([A-Za-z-]+)` = reset cause; `WATCHDOG\|BROWNOUT` = bad; `, reset: .*` stripped for the status row; `^Oxipilot ` = IMU answered |
+| `boot` | `^(Oxipilot \|no board image\|board image \|imu )` | board, arm checks, estimator | `reset: ([A-Za-z-]+)` = reset cause; `WATCHDOG\|BROWNOUT` = bad; `, reset: .*` or `; reset: .*` (a boot problem line, B7a) stripped for the status row; `^Oxipilot ` = IMU answered |
 | `firmware` | `^(firmware \|FIRMWARE )` | board | `MISMATCH` bad, `not stamped` warn, else good |
 | `params` | `^params: ` | board | `FAILED\|corrupt` bad |
 | `baro` | `^baro` | board, estimator | `^baro:? ?` stripped |

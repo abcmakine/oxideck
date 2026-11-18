@@ -26,7 +26,7 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | Flight modes (Stabilize, AltHold, PositionHold, Mission, Return, Land) | yes | HEARTBEAT custom_mode (SITL and firmware) | works (ribbon MODE; Mission via the mission tab) |
 | Arm / disarm | yes | COMMAND_LONG + COMMAND_ACK (SITL and firmware) | works; GCS log interlock |
 | Arm rejection reason | yes (`ArmRejected{reason}`) | STATUSTEXT `arm refused: ...` (firmware) | works (vehicle message; marks its checklist item) |
-| Pre-flight checklist (B7) | partial (checks in the core; no summary sent) | STATUSTEXT lines, RC_CHANNELS, ATTITUDE, parameters; no SYS_STATUS | works (VEHICLE → Summary); estimator, compliance, battery and the pre-arm summary stay "unknown" until the vehicle sends SYS_STATUS bits (contract.md) |
+| Pre-flight checklist (B7) | yes (B7a: pre-arm answer, `prearm:` line, reset cause in every boot line) | STATUSTEXT lines, RC_CHANNELS, ATTITUDE, SYS_STATUS sensor bits, parameters | works (VEHICLE → Summary), shows the vehicle's `prearm:` reason; can turn green with B7a firmware; tested against a fake board only (contract.md) |
 | Vehicle flight logs (download) | yes (board, `oxi_log::download`) | LOG_* (board only; not in SITL) | works (VEHICLE → Logs); tested against a fake vehicle only |
 | Parameters (64) | yes (SITL + board) | PARAM_* | works (VEHICLE → Parameters; read on connect) |
 | Save parameters to flash | yes (PREFLIGHT_STORAGE) | yes (command) | works (ribbon, Ports, Motors, VTX) |

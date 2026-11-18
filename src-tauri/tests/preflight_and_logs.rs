@@ -48,7 +48,8 @@ mod preflight {
         c
     }
 
-    /// Everything the firmware sends today, all good, at time `t`.
+    /// The rotating lines and streams of the board firmware over USB, all
+    /// good, at time `t` (before and after B7a alike).
     fn feed_board(pf: &mut Preflight, t: u64) {
         pf.status(t, "Oxipilot ready, reset: power-on");
         pf.status(t, "firmware crc ok");
@@ -58,12 +59,22 @@ mod preflight {
         pf.attitude(t, 0.01, -0.02);
     }
 
-    /// The SYS_STATUS proposed for the vehicle: battery and pre-arm bits
-    /// present, enabled and healthy (AHRS left out).
+    /// The SYS_STATUS of the board firmware (B7a) on a vehicle that would
+    /// arm: IMU, RC, attitude estimate, battery and pre-arm bits present,
+    /// enabled and healthy.
     fn feed_sys_status(pf: &mut Preflight, t: u64) {
-        let bits = SENSOR_BATTERY | SENSOR_PREARM;
-        pf.sys_status(t, bits, bits, bits, 16_200, 87);
+        let bits = B7A_BITS;
+        pf.sys_status(t, bits, bits, bits, 16_200, -1);
     }
+
+    /// The bits the firmware sets on a board with an IMU, a receiver (or
+    /// ground-station sticks) and a battery reading.
+    const B7A_BITS: u32 = SENSOR_GYRO
+        | SENSOR_ACCEL
+        | SENSOR_RC_RECEIVER
+        | SENSOR_AHRS
+        | SENSOR_BATTERY
+        | SENSOR_PREARM;
 
     fn view(now_us: u64, params: Option<&BTreeMap<String, f32>>) -> VehicleView<'_> {
         VehicleView {
@@ -157,10 +168,10 @@ mod preflight {
     }
 
     #[test]
-    fn todays_board_firmware_all_good_is_still_not_confirmed() {
-        // Everything the GEPRC firmware sends, all good: the estimator,
-        // compliance, battery and the vehicle's own summary are not
-        // reported, so the card cannot go green.
+    fn firmware_without_sys_status_all_good_is_still_not_confirmed() {
+        // Everything the GEPRC firmware sent before B7a, all good: the
+        // estimator, compliance, battery and the vehicle's own summary are
+        // not reported, so the card cannot go green.
         let p = good_params();
         let mut pf = Preflight::new();
         feed_board(&mut pf, 10 * S);
@@ -190,7 +201,7 @@ mod preflight {
     }
 
     #[test]
-    fn with_the_proposed_sys_status_a_good_vehicle_goes_green() {
+    fn with_the_firmwares_sys_status_bits_a_good_vehicle_goes_green() {
         let p = good_params();
         let mut pf = Preflight::new();
         feed_board(&mut pf, 10 * S);
@@ -213,7 +224,7 @@ mod preflight {
         let mut pf = Preflight::new();
         feed_board(&mut pf, 10 * S);
         feed_sys_status(&mut pf, 10 * S);
-        // Lines are fresh within the 40 s window...
+        // Lines are fresh within the 45 s window...
         let t = 10 * S + STATUS_LINE_FRESH_US;
         pf.rc(t, rc_low(), 16, 254);
         pf.attitude(t, 0.0, 0.0);
@@ -238,11 +249,18 @@ mod preflight {
         let p = good_params();
         let mut pf = Preflight::new();
         feed_board(&mut pf, 10 * S);
-        feed_sys_status(&mut pf, 10 * S);
         let c = pf.evaluate(&view(10 * S + STREAM_FRESH_US + 1, Some(&p)));
         for id in ["rc", "switches", "throttle", "level"] {
             assert_eq!(state(&c, id), CheckState::Unknown, "{id}");
         }
+        // With a fresh SYS_STATUS the RC items fall back on the vehicle's
+        // own bits; the attitude has no such fallback.
+        feed_sys_status(&mut pf, 10 * S);
+        let c = pf.evaluate(&view(10 * S + STREAM_FRESH_US + 1, Some(&p)));
+        for id in ["rc", "switches", "throttle"] {
+            assert_eq!(state(&c, id), CheckState::Ready, "{id}");
+        }
+        assert_eq!(state(&c, "level"), CheckState::Unknown);
         assert_eq!(state(&c, "battery"), CheckState::Ready);
         let c = pf.evaluate(&view(10 * S + SYS_STATUS_FRESH_US + 1, Some(&p)));
         for id in ["battery", "vehicle", "estimator", "compliance"] {
@@ -543,11 +561,198 @@ mod preflight {
         assert_eq!(state(&c, "vehicle"), CheckState::Unknown);
     }
 
+    /// The SYS_STATUS of a vehicle that would refuse to arm: every bit as
+    /// in [`B7A_BITS`] but the pre-arm bit unhealthy.
+    fn feed_sys_status_refusing(pf: &mut Preflight, t: u64) {
+        pf.sys_status(t, B7A_BITS, B7A_BITS, B7A_BITS & !SENSOR_PREARM, 16_200, -1);
+    }
+
+    #[test]
+    fn a_prearm_line_marks_its_item_and_is_shown_on_the_card() {
+        let p = good_params();
+        let mut pf = Preflight::new();
+        feed_board(&mut pf, 10 * S);
+        feed_sys_status_refusing(&mut pf, 10 * S);
+        pf.status(10 * S, "prearm: throttle not low");
+        let c = pf.evaluate(&view(10 * S, Some(&p)));
+        assert_eq!(c.prearm.as_deref(), Some("throttle not low"));
+        // The reason is the vehicle's word: it marks the item even though
+        // the RC frames OxiDeck sees say the throttle is low.
+        assert_eq!(state(&c, "throttle"), CheckState::NotReady);
+        assert!(reason(&c, "throttle").contains("would refuse to arm: throttle not low"));
+        assert_eq!(state(&c, "vehicle"), CheckState::NotReady);
+        assert!(!c.ready);
+        // Repeated every 2 s, it stays.
+        let t = 12 * S;
+        feed_board(&mut pf, t);
+        feed_sys_status_refusing(&mut pf, t);
+        pf.status(t, "prearm: throttle not low");
+        let c = pf.evaluate(&view(t + PREARM_FRESH_US, Some(&p)));
+        assert_eq!(c.prearm.as_deref(), Some("throttle not low"));
+        // No line for longer than the timeout: forgotten; the unhealthy bit
+        // still keeps the vehicle's checks not ready, the throttle item
+        // follows the live RC again.
+        let t = t + PREARM_FRESH_US + 1;
+        feed_board(&mut pf, t);
+        feed_sys_status_refusing(&mut pf, t);
+        let c = pf.evaluate(&view(t, Some(&p)));
+        assert_eq!(c.prearm, None);
+        assert_eq!(state(&c, "throttle"), CheckState::Ready);
+        assert_eq!(state(&c, "vehicle"), CheckState::NotReady);
+    }
+
+    #[test]
+    fn a_healthy_prearm_bit_clears_the_reason_at_once() {
+        let p = good_params();
+        let mut pf = Preflight::new();
+        feed_board(&mut pf, 10 * S);
+        feed_sys_status_refusing(&mut pf, 10 * S);
+        pf.status(10 * S, "prearm: estimator not ready");
+        assert_eq!(
+            state(&pf.evaluate(&view(10 * S, Some(&p))), "estimator"),
+            CheckState::NotReady
+        );
+        // Half a second later the vehicle would arm: SYS_STATUS says so
+        // before the line's timeout runs out.
+        let t = 10 * S + S / 2;
+        feed_sys_status(&mut pf, t);
+        let c = pf.evaluate(&view(t, Some(&p)));
+        assert_eq!(c.prearm, None);
+        assert_eq!(state(&c, "estimator"), CheckState::Ready);
+        assert!(c.ready, "{:?}", c.items);
+        // A new refusal after that shows again.
+        pf.status(t, "prearm: charging or on USB power: unplug");
+        let c = pf.evaluate(&view(t, Some(&p)));
+        assert_eq!(state(&c, "battery"), CheckState::NotReady);
+        assert!(reason(&c, "battery").contains("charging"));
+    }
+
+    #[test]
+    fn prearm_reasons_reach_the_items_the_firmware_names() {
+        let p = good_params();
+        for (text, id) in [
+            ("prearm: no RC", "rc"),
+            ("prearm: throttle not low", "throttle"),
+            ("prearm: estimator not ready", "estimator"),
+            ("prearm: compliance (Remote ID/fence)", "compliance"),
+            ("prearm: kill switch is on", "switches"),
+            ("prearm: unexpected reset, reboot", "boot"),
+            ("prearm: battery low (BAT_WARN_V)", "battery"),
+            ("prearm: board setup fault (boot message)", "boot"),
+            ("prearm: charging or on USB power: unplug", "battery"),
+            ("prearm: not level (or IMU rotation wrong)", "level"),
+            ("prearm: system overloaded", "load"),
+            ("prearm: firmware CRC mismatch: reflash", "firmware"),
+            ("prearm: clock fault", "vehicle"),
+        ] {
+            let mut pf = Preflight::new();
+            feed_board(&mut pf, S);
+            feed_sys_status_refusing(&mut pf, S);
+            pf.status(S, text);
+            let c = pf.evaluate(&view(S, Some(&p)));
+            assert_eq!(state(&c, id), CheckState::NotReady, "{text}");
+            assert_eq!(state(&c, "vehicle"), CheckState::NotReady, "{text}");
+            assert_eq!(c.prearm.as_deref(), text.strip_prefix("prearm: "));
+        }
+    }
+
+    #[test]
+    fn every_boot_line_carries_the_reset_cause() {
+        let p = good_params();
+        let boot = |pf: &Preflight| {
+            let c = pf.evaluate(&view(S, Some(&p)));
+            (state(&c, "boot"), reason(&c, "boot").to_string())
+        };
+        let mut pf = Preflight::new();
+        feed_board(&mut pf, S);
+        // The firmware's boot problems (B7a), each with its cause.
+        for problem in [
+            "no board image in flash sector 11",
+            "board image has no imu sensor",
+            "imu bus could not be configured",
+            "imu driver not in this firmware",
+            "imu did not answer (WHO_AM_I)",
+            "board image app_offset mismatch",
+            "board image loop_hz unsupported",
+        ] {
+            pf.status(S, &format!("{problem}; reset: power-on"));
+            let (s, r) = boot(&pf);
+            assert_eq!(s, CheckState::NotReady, "{problem}");
+            assert!(r.contains(problem) && r.contains("reset: power-on"), "{r}");
+        }
+        // No crystal is a warning: the vehicle arms, the cause is known.
+        pf.status(S, "board image has no crystal; reset: pin");
+        let (s, r) = boot(&pf);
+        assert_eq!(s, CheckState::Ready);
+        assert!(r.contains("no crystal") && r.contains("reset: pin"), "{r}");
+        // An unexpected reset in a problem line is still an unexpected reset.
+        pf.status(S, "board image has no crystal; reset: WATCHDOG");
+        let (s, r) = boot(&pf);
+        assert_eq!(s, CheckState::NotReady);
+        assert!(r.contains("WATCHDOG"));
+        // The old form is still read.
+        pf.status(S, "Oxipilot ready, reset: software");
+        assert_eq!(
+            boot(&pf),
+            (CheckState::Ready, "booted, reset: software".into())
+        );
+    }
+
+    #[test]
+    fn over_the_radio_the_sys_status_bits_stand_in_for_rc_channels() {
+        // The radio tunnel sends HEARTBEAT, ATTITUDE, SYS_STATUS and the
+        // STATUSTEXT lines, no RC_CHANNELS; OxiDeck's sticks are the RC.
+        let p = good_params();
+        let mut pf = Preflight::new();
+        pf.status(S, "Oxipilot ready, reset: power-on");
+        pf.status(S, "firmware crc ok");
+        pf.status(S, "params: loaded from flash");
+        pf.status(S, "load 1s avg 31% max 35%, arm limit 80%");
+        pf.attitude(S, 0.0, 0.01);
+        feed_sys_status(&mut pf, S);
+        let c = pf.evaluate(&view(S, Some(&p)));
+        let bad: Vec<_> = c
+            .items
+            .iter()
+            .filter(|i| i.state != CheckState::Ready)
+            .map(|i| (i.id, i.reason.clone()))
+            .collect();
+        assert!(bad.is_empty(), "{bad:?}");
+        assert!(c.ready);
+        // The sticks stop: the RC bit goes unhealthy, the vehicle refuses.
+        let lost = B7A_BITS & !(SENSOR_RC_RECEIVER | SENSOR_PREARM);
+        pf.sys_status(2 * S, B7A_BITS, B7A_BITS, lost, 16_200, -1);
+        pf.status(2 * S, "prearm: no RC");
+        pf.attitude(2 * S, 0.0, 0.01);
+        let c = pf.evaluate(&view(2 * S, Some(&p)));
+        assert_eq!(state(&c, "rc"), CheckState::NotReady);
+        // Without the pre-arm bit nothing implies the sticks' positions.
+        assert_eq!(state(&c, "throttle"), CheckState::Unknown);
+        assert!(!c.ready);
+    }
+
+    #[test]
+    fn an_imu_fault_bit_makes_the_estimator_not_ready() {
+        let p = good_params();
+        let mut pf = Preflight::new();
+        let healthy = B7A_BITS & !SENSOR_GYRO;
+        pf.sys_status(S, B7A_BITS, B7A_BITS, healthy, u16::MAX, -1);
+        let c = pf.evaluate(&view(S, Some(&p)));
+        assert_eq!(state(&c, "estimator"), CheckState::NotReady);
+        assert!(reason(&c, "estimator").contains("IMU"));
+        // No IMU in the board image: the bits are absent, not unhealthy.
+        let no_imu = B7A_BITS & !(SENSOR_GYRO | SENSOR_ACCEL);
+        pf.sys_status(S, no_imu, no_imu, no_imu, u16::MAX, -1);
+        let c = pf.evaluate(&view(S, Some(&p)));
+        assert_eq!(state(&c, "estimator"), CheckState::Ready);
+    }
+
     #[test]
     fn the_checklist_serializes_with_the_names_the_card_reads() {
         let v = serde_json::to_value(Checklist::disconnected()).unwrap();
         assert_eq!(v["ready"], false);
         assert_eq!(v["state"], "NotReady");
+        assert!(v["prearm"].is_null());
         let it = &v["items"][0];
         for k in ["id", "label", "state", "reason", "source"] {
             assert!(it.get(k).is_some(), "missing {k}");
@@ -627,6 +832,96 @@ mod preflight {
             let c = eval(&s, 3_000);
             assert_eq!(c.item("boot").unwrap().state, CheckState::Unknown);
             assert_eq!(c.item("battery").unwrap().state, CheckState::Unknown);
+        }
+
+        /// The board firmware's pre-arm report (Oxipilot B7a) as it goes
+        /// over the radio tunnel: HEARTBEAT and SYS_STATUS at 1 Hz with the
+        /// sensor bits, one rotating status line per second (here only the
+        /// boot line, slot 0), and `prearm: <reason>` every 2 s while an
+        /// arm would be refused.
+        struct FakeBoard {
+            /// Why an arm would be refused now (`None`: it would be accepted).
+            refusal: Option<&'static str>,
+            /// The boot line, as the firmware writes it.
+            boot: &'static str,
+        }
+
+        impl FakeBoard {
+            /// The bits the firmware sets with an IMU, sticks arriving, a
+            /// valid attitude and a battery reading.
+            const BITS: u32 = 0x1 | 0x2 | 0x0001_0000 | 0x0020_0000 | 0x0200_0000 | 0x1000_0000;
+
+            /// What the board sends in second `k`.
+            fn second(&self, k: u64) -> Vec<MavMessage> {
+                let mut out = vec![heartbeat()];
+                let health = match self.refusal {
+                    Some(_) => Self::BITS & !0x1000_0000,
+                    None => Self::BITS,
+                };
+                let bits = MavSysStatusSensor::from_bits_retain(Self::BITS);
+                out.push(MavMessage::SYS_STATUS(SYS_STATUS_DATA {
+                    onboard_control_sensors_present: bits,
+                    onboard_control_sensors_enabled: bits,
+                    onboard_control_sensors_health: MavSysStatusSensor::from_bits_retain(health),
+                    voltage_battery: 4_050,
+                    battery_remaining: -1,
+                    current_battery: -1,
+                    ..SYS_STATUS_DATA::DEFAULT
+                }));
+                out.push(MavMessage::STATUSTEXT(STATUSTEXT_DATA {
+                    severity: MavSeverity::MAV_SEVERITY_INFO,
+                    text: self.boot.into(),
+                }));
+                if let Some(r) = self.refusal
+                    && k.is_multiple_of(2)
+                {
+                    out.push(MavMessage::STATUSTEXT(STATUSTEXT_DATA {
+                        severity: MavSeverity::MAV_SEVERITY_NOTICE,
+                        text: format!("prearm: {r}").as_str().into(),
+                    }));
+                }
+                out
+            }
+
+            /// Runs seconds `from..to` into the state; returns the time of
+            /// the last message, us.
+            fn run(&self, s: &mut MavlinkState, from: u64, to: u64) -> u64 {
+                let mut t = 0;
+                for k in from..to {
+                    for (i, m) in self.second(k).iter().enumerate() {
+                        t = k * 1_000_000 + 10_000 * i as u64;
+                        s.apply_datagram(t, &vehicle_frame(m));
+                    }
+                }
+                t
+            }
+        }
+
+        #[test]
+        fn the_fake_boards_prearm_report_reaches_the_card_and_clears() {
+            let mut s = MavlinkState::new();
+            let mut board = FakeBoard {
+                refusal: Some("no RC"),
+                boot: "board image has no crystal; reset: pin",
+            };
+            let t = board.run(&mut s, 0, 5);
+            let c = eval(&s, t);
+            assert_eq!(c.prearm.as_deref(), Some("no RC"));
+            assert_eq!(c.item("rc").unwrap().state, CheckState::NotReady);
+            assert_eq!(c.item("vehicle").unwrap().state, CheckState::NotReady);
+            // The no-crystal boot line now carries its cause: confirmed.
+            let boot = c.item("boot").unwrap();
+            assert_eq!(boot.state, CheckState::Ready, "{}", boot.reason);
+            assert!(boot.reason.contains("reset: pin"));
+            // The sticks arrive: the lines stop, the bit turns healthy.
+            board.refusal = None;
+            let t = board.run(&mut s, 5, 6);
+            let c = eval(&s, t);
+            assert_eq!(c.prearm, None);
+            for id in ["rc", "estimator", "compliance", "battery", "vehicle"] {
+                let it = c.item(id).unwrap();
+                assert_eq!(it.state, CheckState::Ready, "{id}: {}", it.reason);
+            }
         }
     }
 }

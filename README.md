@@ -463,9 +463,10 @@ built (VEHICLE → Logs); they are saved as the vehicle stores them.
 1. **MAVLink:** move to the project's `oxi-mavlink` crate; wire the
    MISSION_* protocol for mission upload (PARAM_* and commands with
    COMMAND_ACK are done).
-2. **Pre-flight checklist:** built; it turns green only once the vehicle
-   reports what is unknown today (SYS_STATUS with the pre-arm, AHRS and
-   battery bits: [docs/contract.md](docs/contract.md#what-the-vehicle-would-have-to-send)).
+2. **Pre-flight checklist:** built; it reads the firmware's pre-arm report
+   (SYS_STATUS sensor bits, `prearm:` lines, the reset cause in every boot
+   line: [docs/contract.md](docs/contract.md#pre-flight-checklist)) and can
+   turn green; to be checked against a real board.
 3. **Map:** a 2D map tab with an offline tile cache (a tile source with a
    suitable licence must be chosen), latitude/longitude ↔ NED conversion in
    the 3D scene.

@@ -138,7 +138,8 @@ in the last column):
 
 | Kind | Text OxiDeck parses | Firmware source |
 |---|---|---|
-| `boot` | `Oxipilot ready, reset: <power-on\|pin\|software\|WATCHDOG\|BROWNOUT\|unknown>`; failures starting `no board image`, `board image `, `imu ` | `crates/firmware/src/main.rs` |
+| `boot` | `Oxipilot ready, reset: <power-on\|pin\|software\|WATCHDOG\|BROWNOUT\|unknown>`; problems starting `no board image`, `board image `, `imu ` (`no board image in flash sector 11`, `board image has no imu sensor`, `imu bus could not be configured`, `imu driver not in this firmware`, `imu did not answer (WHO_AM_I)`, `board image has no crystal` (a warning), `board image app_offset mismatch`, `board image loop_hz unsupported`), each ending `; reset: <cause>` (B7a; older firmware: no cause) | `crates/firmware/src/main.rs` (`boot_text`, `status`) |
+| `prearm` | `prearm: <reason>`, every 2 s while disarmed and an arm would be refused, none otherwise; `<reason>` as in `arm refused: <reason>` | `notices.rs` (`prearm_text`) |
 | `firmware` | `firmware crc ok`, `FIRMWARE CRC MISMATCH: reflash`, `firmware not stamped (dev build)` | `main.rs` |
 | `params` | `params: ...` (`FAILED` or `corrupt` = bad) | `params.rs` |
 | `baro` | `baro <Pa> Pa ... C imu ... C err <n>`, `baro: ...` | `main.rs` |
@@ -170,45 +171,60 @@ Without a live link (2 s) every vehicle item is unknown, and what the
 checklist knew is dropped when the link goes (the vehicle may come back
 restarted). An `arm refused: <reason>` STATUSTEXT marks its item not
 ready for 10 s (`REFUSAL_HOLD_US`), and the "vehicle's own checks" item
-too; a reason without an item marks only the latter.
+too; a reason without an item marks only the latter. A `prearm: <reason>`
+line does the same with "the vehicle would refuse to arm: <reason>", and
+the card shows the reason above the items (`Checklist::prearm`), until no
+line came for 3 s (`PREARM_FRESH_US`, the firmware repeats it every 2 s) or
+a SYS_STATUS reports the pre-arm bit healthy. The table that maps a reason
+to its item is the one for refusals, plus `arm switch` (switches) and
+`charging` (battery: `charging or on USB power: unplug`).
 
 | Item | Reads | Ready when | Unknown when |
 |---|---|---|---|
 | Link | vehicle messages | one in the last 2 s | - (not ready otherwise) |
 | GCS log | OxiDeck's recorder | recording | - |
 | Parameters | PARAM_VALUE | the whole list arrived | - (not ready while loading) |
-| Boot and reset cause | `boot` line, HEARTBEAT `CRITICAL` | `Oxipilot ready, reset: <cause>` without WATCHDOG / BROWNOUT, and not CRITICAL | no fresh line; the "no crystal" boot line (it has no reset cause) |
+| Boot and reset cause | `boot` line, HEARTBEAT `CRITICAL` | `Oxipilot ready, reset: <cause>`, or `board image has no crystal; reset: <cause>` (a warning; the vehicle arms), without WATCHDOG / BROWNOUT, and not CRITICAL; any other `<problem>; reset: <cause>` is not ready | no fresh line; a boot line without the cause (older firmware) |
 | Firmware integrity | `firmware` line | `firmware crc ok` or `not stamped (dev build)` | no fresh line |
 | Parameter storage | `params:` line | not `FAILED` / `corrupt` | no fresh line |
 | Control loop load | `load 1s avg P% ... arm limit L%` | P < L | no fresh line, `avg -` |
 | Accelerometer calibration | `ACC_OFF_*`, `ACC_SCALE_*` | not all at 0 / 1 | a parameter missing |
-| RC receiver | RC_CHANNELS | fresh (1 s), `chancount` > 0 | no RC_CHANNELS, or stale |
-| Switches | `RC_MAP_*`, `RC_*_CH`, RC_CHANNELS | no two functions on one channel; kill switch below 1700 µs; arm switch below 1300 µs; return switch below 1700 µs | a parameter missing; no fresh RC; a switch channel the receiver does not deliver |
-| Throttle low | `RC_MAP_THR`, RC_CHANNELS | under 1050 µs (the core's `0.5 (stick + 1) < 0.05`) | no fresh RC |
+| RC receiver | RC_CHANNELS, else SYS_STATUS bit `RC_RECEIVER` | fresh (1 s), `chancount` > 0; without RC_CHANNELS (the radio tunnel sends none) the RC bit healthy (frames, or OxiDeck's `MANUAL_CONTROL`, within 500 ms) | no RC_CHANNELS, or stale, and no RC bit |
+| Switches | `RC_MAP_*`, `RC_*_CH`, RC_CHANNELS, else the pre-arm bit | no two functions on one channel; kill switch below 1700 µs; arm switch below 1300 µs; return switch below 1700 µs; without fresh RC_CHANNELS: no clash and the pre-arm bit healthy (it covers the kill switch, not the arm switch's position) | a parameter missing; no fresh RC and no healthy pre-arm bit; a switch channel the receiver does not deliver |
+| Throttle low | `RC_MAP_THR`, RC_CHANNELS, else the pre-arm bit | under 1050 µs (the core's `0.5 (stick + 1) < 0.05`); without fresh RC_CHANNELS the pre-arm bit healthy | no fresh RC and no healthy pre-arm bit |
 | Level | ATTITUDE | tilt (from roll and pitch) at most 30 deg | no ATTITUDE, stale (1 s), NaN |
 | Motor outputs | `FRAME_TYPE`, `OUT1..8_FUNC` (-1 resolved as the vehicle does) | each motor of the frame has exactly one output | a parameter missing |
-| Estimator | SYS_STATUS bit `MAV_SYS_STATUS_AHRS`, else the pre-arm bit | AHRS present, enabled, healthy; or the pre-arm bit healthy (the core's checks include it) | neither bit reported |
+| Estimator | SYS_STATUS bits `3D_GYRO` / `3D_ACCEL` (an unhealthy one is not ready), `MAV_SYS_STATUS_AHRS`, else the pre-arm bit | AHRS present, enabled, healthy; or the pre-arm bit healthy (the core's checks include it) | neither bit reported |
 | Compliance | SYS_STATUS pre-arm bit; `BENCH PROFILE` line (reason only) | pre-arm bit healthy | otherwise |
 | Battery | SYS_STATUS bit `MAV_SYS_STATUS_SENSOR_BATTERY`, voltage, remaining | battery bit present, enabled, healthy (fresh, 3 s) | no SYS_STATUS; a voltage without the battery bit |
 | Vehicle's own checks | SYS_STATUS bit `MAV_SYS_STATUS_PREARM_CHECK` | present, enabled, healthy | no SYS_STATUS or no pre-arm bit |
 
-Freshness: rotating lines 40 s (`STATUS_LINE_FRESH_US`; the rotation is
-18 s, 36 s with the bench profile), RC_CHANNELS and ATTITUDE 1 s, SYS_STATUS
-3 s. Thresholds are copies of the core's (1700 / 1300 µs switches,
+Freshness: rotating lines 45 s (`STATUS_LINE_FRESH_US`; the rotation is
+20 s, 21 s with a syslink port, 40 / 42 s with the bench profile),
+`prearm:` lines 3 s, RC_CHANNELS and ATTITUDE 1 s, SYS_STATUS 3 s.
+Thresholds are copies of the core's (1700 / 1300 µs switches,
 `THROTTLE_IDLE_MAX` 0.05, `ARM_TILT_MAX_RAD` 30 deg, `rc_channels_valid`,
 `motor_outputs_valid` without the board's output count, which is not
 reported). `FRAME_TYPE` is the live value; the vehicle uses the one it
 booted with until it restarts.
 
-**What the board firmware sends today** makes every item but estimator,
-compliance, battery and the vehicle's own checks decidable, so the card is
-at best "NOT CONFIRMED". The SITL sends no STATUSTEXT, RC_CHANNELS or
-SYS_STATUS: against it the card shows link, parameters, calibration,
-level and outputs, the rest unknown.
+**What the board firmware sends** since its pre-arm report (Oxipilot
+B7a, `docs/book/src/reference/mavlink.md` "Board `SYS_STATUS` sensor
+bits"): SYS_STATUS with the IMU, RC, AHRS, battery and pre-arm bits, the
+`prearm:` line and the cause in every boot line, so every item is
+decidable and the card can turn green (host-tested against a fake board
+in `tests/preflight_and_logs.rs`; not yet seen against a real board).
+Over the radio tunnel the vehicle sends no RC_CHANNELS: RC, switches and
+throttle are then read from the SYS_STATUS bits. A firmware older than
+B7a makes every item but estimator, compliance, battery and the vehicle's
+own checks decidable, so the card is at best "NOT CONFIRMED". The SITL
+sends no STATUSTEXT, RC_CHANNELS or sensor bits: against it the card
+shows link, parameters, calibration, level and outputs, the rest unknown.
 
-### What the vehicle would have to send
+### What the vehicle was asked to send
 
-A proposal in the `common` dialect (no new messages):
+The proposal, in the `common` dialect (no new messages); points 1 to 3
+are what the board firmware now sends (B7a), point 4 is still open:
 
 1. **SYS_STATUS at 1 Hz** (board and SITL) with
    `onboard_control_sensors_present` / `_enabled` / `_health`:
@@ -270,7 +286,7 @@ support it).
 | Accelerometer calibration | no limit in OxiDeck: waits for the end line, link loss or arming | `vehicle.js` |
 | Detect | 15 s, 300 µs movement | `vehicle.js` |
 | Telemetry to the UI | ~30 Hz (`TICK`) | `lib.rs` |
-| Checklist freshness | STATUSTEXT lines 40 s, RC_CHANNELS / ATTITUDE 1 s, SYS_STATUS 3 s, arm refusal held 10 s | `preflight.rs` |
+| Checklist freshness | STATUSTEXT lines 45 s, `prearm:` line 3 s, RC_CHANNELS / ATTITUDE 1 s, SYS_STATUS 3 s, arm refusal held 10 s | `preflight.rs` |
 | Checklist poll / log status poll | 500 ms / 250 ms | `vehicle.js` |
 | Log request wait / retries | 500 ms per wait, 20 requests without progress | `vehicle_logs.rs` (`LogSettings`) |
 
