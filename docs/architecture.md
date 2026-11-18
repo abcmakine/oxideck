@@ -134,7 +134,7 @@ Implementations today: `IdleSource` (hub.rs) and `MavlinkSource`
   and the vehicle log client (`logs`, `vehicle_logs::LogClient`).
 - `MavlinkSource`: the `TelemetrySource`. Owns a `Transport`
   (`Udp { socket, peer }`, `Serial { port, name, tried_us, rx }` or
-  `Tunnel { link, rx, silent }`: MAVLink in the Crazyflie's CRTP tunnel
+  `Tunnel { link, rx, silent }`: MAVLink in a CRTP tunnel
   over a `GattCarrier`, see below), the
   `MavlinkState`, the `Recorder` (GCS log), the GCS sequence number, the
   parameter-download state (`param_sync`) and the ticket counter.
@@ -151,22 +151,33 @@ written in: some Windows setups refuse an unsigned program every write
 under Documents, AppData and Temp, and without the fallback the interlock
 blocked Arm for good. The error text names the step and the path.
 
-### The CRTP tunnel transport (Crazyflie over Bluetooth LE)
+### The CRTP tunnel transport (Bluetooth LE, framed by a profile)
 
-`MavlinkSource::open_ble(id)` starts a `ble_link::BleCarrier` (a thread
-with a small tokio runtime that holds the `btleplug` connection,
+Everything specific to a device family is a profile, parsed from
+`ble-profiles/*.toml` by `ble_profile` (`BleProfile`: UUIDs, value size,
+a `Framing`, `Timing`; bundled with `include_str!`, bad files refused with
+the file named). `ble_link::scan` matches each peripheral against every
+profile (advertised service first, then name prefix) and returns the
+device with the profile's display name and a `choice` (profile id and
+device id); an unmatched device is not listed. The UI hands the `choice`
+back to `select_source("ble", choice)`, and the hub looks the profile up.
+
+`MavlinkSource::open_ble(profile, id)` starts a `ble_link::BleCarrier` (a
+thread with a small tokio runtime that holds the `btleplug` connection,
 reconnects and forwards BLE values over channels) and wraps it with
-`open_tunnel(carrier, text)`, which tests call with a fake carrier.
+`open_tunnel(carrier, profile, text)`, which tests call with a fake
+carrier.
 `crtp_tunnel::CarrierLink` sits between: received notifications are put
-back together into CRTP packets (`crazyflie::Reassembler`), the tunnel
+back together into CRTP packets (`crtp_tunnel::Reassembler`), the tunnel
 port's bytes go into the same `FrameBuffer` / `apply_stream_with` as a
 serial port; encoded frames are queued (`MANUAL_CONTROL` and
-`COMMAND_LONG` as urgent) and cut into 18-byte pieces, and when nothing
-waits a CRTP null packet polls the vehicle at least every 20 ms, because
+`COMMAND_LONG` as urgent) and cut into pieces of the profile's size (18
+bytes in the bundled profile), and when nothing waits a CRTP null packet
+polls the vehicle at least every poll period (20 ms there), because
 the vehicle sends one packet only per packet received. A change of the
 carrier's connection state empties the queue, so nothing queued for a
-lost link is sent later. Every Crazyflie-specific number is in
-`crazyflie.rs`. The design and what is still unverified:
+lost link is sent later. No device-specific number is in code: ports,
+sizes, UUIDs and times come from the profile (`ble_profile.rs`). The design and what is still unverified:
 [plan-ble-crazyflie.md](plan-ble-crazyflie.md#implementation-status).
 
 ### `MavlinkSource::step` (once per pump tick)

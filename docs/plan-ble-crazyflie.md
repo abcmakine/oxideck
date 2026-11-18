@@ -17,6 +17,13 @@ firmware either cites a public Bitcraze page or is marked **not
 confirmed**. No code from Bitcraze's clients (GPL) was read or copied;
 only their published protocol descriptions.
 
+> **Note (2026-11-19):** the device's numbers (UUIDs, advertised names,
+> CRTP port and channel, piece size, poll and uplink timing, the
+> UNVERIFIED notes) moved out of code into the profile file
+> `ble-profiles/crazyflie-2.toml`; code that this plan places in
+> `crazyflie.rs` is now generic (`ble_profile.rs`, `crtp_tunnel.rs`). This
+> plan keeps its subject; the numbers it quotes are the file's.
+
 ## Goal and order
 
 The first goal is a **take-off, a short hover and a landing started from

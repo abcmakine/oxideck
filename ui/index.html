@@ -32,13 +32,12 @@
             <select id="source-select">
               <option value="mavlink">MAVLink UDP</option>
               <option value="serial" selected>MAVLink USB / serial</option>
-              <option value="ble">MAVLink Bluetooth (Crazyflie)</option>
+              <option value="ble">MAVLink Bluetooth LE</option>
             </select>
           </label>
           <label class="rfield" id="field-ble" hidden>Device
-            <select id="source-ble" title="Crazyflies found by the last Bluetooth scan"><option value="">press Scan</option></select>
+            <select id="source-ble" title="Bluetooth LE devices that match a device profile; the list scans when Bluetooth LE is chosen and when you open it"><option value="">not scanned</option></select>
           </label>
-          <button class="rbtn" id="btn-ble-scan" hidden title="Listen about 2.5 s for Crazyflies advertising over Bluetooth LE (nothing is connected)"><i class="ic ic-sat"></i><span>Scan</span></button>
           <label class="rfield" id="field-port">Port
             <select id="source-port" title="Serial ports on this computer; the list follows plugging and unplugging"></select>
           </label>

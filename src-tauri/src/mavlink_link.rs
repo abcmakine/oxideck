@@ -1299,7 +1299,7 @@ enum Transport {
         rx: FrameBuffer,
     },
     /// MAVLink in a CRTP tunnel (port 10, channel 0) over a BLE carrier:
-    /// the Crazyflie link (`crtp_tunnel`, `ble_link`). Serviced on every
+    /// the Bluetooth link (`crtp_tunnel`, `ble_link`). Serviced on every
     /// step: what arrived is read first, what is due is written last.
     Tunnel {
         link: Box<CarrierLink>,
@@ -1446,25 +1446,34 @@ impl MavlinkSource {
         ))
     }
 
-    /// Connects to a Crazyflie over Bluetooth LE (device id from
-    /// [`crate::ble_link::scan`]) and runs MAVLink in its CRTP tunnel.
+    /// Connects over Bluetooth LE to device `id` (from
+    /// [`crate::ble_link::scan`]) with the profile it matched and runs
+    /// MAVLink in the profile's framing.
     ///
     /// # Errors
     /// The Bluetooth thread could not start.
-    pub fn open_ble(id: &str) -> Result<Self, String> {
-        let carrier = crate::ble_link::BleCarrier::start(id)?;
+    pub fn open_ble(profile: &crate::ble_profile::BleProfile, id: &str) -> Result<Self, String> {
+        let carrier = crate::ble_link::BleCarrier::start(profile, id)?;
         Ok(Self::open_tunnel(
             Box::new(carrier),
-            format!("MAVLink over Bluetooth (Crazyflie {id}): connecting"),
+            profile,
+            format!(
+                "MAVLink over Bluetooth ({} {id}): connecting",
+                profile.display_name
+            ),
         ))
     }
 
-    /// MAVLink in a CRTP tunnel over any carrier (the Bluetooth one, or a
-    /// test's fake vehicle). Virtual sticks start switched on.
-    pub fn open_tunnel(carrier: Box<dyn GattCarrier>, text: String) -> Self {
+    /// MAVLink in a profile's framing over any carrier (the Bluetooth one,
+    /// or a test's fake vehicle). Virtual sticks start switched on.
+    pub fn open_tunnel(
+        carrier: Box<dyn GattCarrier>,
+        profile: &crate::ble_profile::BleProfile,
+        text: String,
+    ) -> Self {
         let mut s = Self::with(
             Transport::Tunnel {
-                link: Box::new(CarrierLink::new(carrier)),
+                link: Box::new(CarrierLink::new(carrier, profile)),
                 rx: FrameBuffer::default(),
                 silent: false,
             },
@@ -1808,7 +1817,7 @@ impl MavlinkSource {
                     && link
                         .stats(self.time_us)
                         .silent_us
-                        .is_some_and(|s| s > crate::crazyflie::LINK_SILENT_US);
+                        .is_some_and(|s| s > link.silent_limit_us());
                 if quiet != *silent {
                     *silent = quiet;
                     let t = if quiet {

@@ -197,8 +197,10 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("log_reveal"); return null; } catch (e) { return String(e); }
     },
 
-    // Bluetooth LE: Crazyflies advertising nearby ([{id, name, rssi}]);
-    // listens about 2.5 s, connects nothing.
+    // Bluetooth LE: devices advertising nearby that match a device profile
+    // ([{id, name, rssi, profile, choice}]: profile is the display name,
+    // choice is what selectSource takes); listens about 2.5 s, connects
+    // nothing.
     async bleScan() {
       if (!hasTauri) return { error: "Bluetooth needs the OxiDeck app", devices: [] };
       try { return { error: null, devices: await tauri.core.invoke("ble_scan") }; }
@@ -231,7 +233,7 @@ window.OxiBridge = (function () {
     },
 
     // Source: "mavlink" (UDP) | "serial" (USB / serial) | "ble" (Bluetooth,
-    // addr = device id from bleScan). Needs the app.
+    // addr = the choice of a device from bleScan). Needs the app.
     async selectSource(kind, addr) {
       if (!hasTauri) return "The browser page cannot open MAVLink connections; run the OxiDeck app";
       try { await tauri.core.invoke("select_source", { kind, addr }); return null; }

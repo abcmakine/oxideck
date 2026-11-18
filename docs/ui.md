@@ -66,8 +66,8 @@ screenshots.
 ### FLIGHT
 
 - **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial` / `ble`,
-  `#source-port`, `#source-addr` or `#source-ble` with `#btn-ble-scan`,
-  `#btn-connect`), MOTORS (`#btn-arm`
+  `#source-port`, `#source-addr` or `#source-ble` (Bluetooth LE: the
+  Device list; there is no Scan button), `#btn-connect`), MOTORS (`#btn-arm`
   with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
   `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-sticks`,
@@ -84,16 +84,30 @@ screenshots.
   available (`#hop-blocked`), and enables the HOP buttons. The settings
   inputs (`#hop-h`, `#hop-t`, `#hop-c`) are range-checked again in the
   back end. The HOP group and the panel show only on a tunnel link
-  (a Crazyflie over BLE), or while sticks or a hop are running: a
+  (a Bluetooth LE link), or while sticks or a hop are running: a
   vehicle with its own RC on a serial or UDP link does not get them.
   The stop control (`#hop-kill`, labelled "Stop motors", an ordinary
   small button in the panel; no status-bar copy, nothing large or red)
   shows only while sticks stream or a hop runs, and is one press
   without a dialog. Nothing here has been tried
   on a real vehicle.
-- **Bluetooth scan** (`#btn-ble-scan`): only on a press (about 2.5 s);
-  fills `#source-ble` and chooses the last device used again
-  (`localStorage` `oxideck.ble`).
+- **Device list** (`scanBle`, `#source-ble`): Bluetooth LE is one more
+  entry of the Source list and its second field is the Device list, the
+  way serial's is the Port list. A scan (about 2.5 s) starts when
+  Bluetooth LE is chosen and when the list is opened or focused; never in
+  the background, never while another source is chosen or a link is open,
+  and not again within one scan time of the last. While it runs the list
+  reads "scanning..."; then each device shows its name (or id), the
+  display name of the profile it matched (from `ble-profiles/`) and the
+  signal strength, or the list reads "no device found". The value of an
+  entry is the scan's `choice` (profile id and device id), which
+  `selectSource("ble", choice)` takes. The last device used is chosen
+  again when it shows up (`localStorage` `oxideck.ble`). Events: "Bluetooth
+  scan: N device(s) found".
+- **`hidden` attribute:** `style.css` has one rule,
+  `[hidden] { display: none !important; }`, so an element with `hidden`
+  is hidden whatever `display` its class sets (`.rbtn` and `.rfield` are
+  `display: flex`). Use the attribute, not `style.display`.
 - **Answers on the buttons:** Arm, Disarm and the mode buttons show the
   vehicle's answer for 5 s (`send(cmd, btn, label)`, `showAnswers()`):
   class `answer-ok` / `answer-bad` and the tooltip "Land: denied by the
@@ -521,3 +535,33 @@ Neither waits for the `PARAM_VALUE` echoes before sending
   refused without it, and while armed where the vehicle would refuse.
 - **No sample data.** A design card names the data it waits for; it never
   shows invented values as vehicle data.
+
+## Adding a BLE device profile
+
+Everything specific to a family of Bluetooth LE devices is data, not code.
+To support another family that carries MAVLink over Bluetooth LE with an
+already implemented framing (today `crtp`):
+
+1. Copy `ble-profiles/crazyflie-2.toml` to `ble-profiles/<id>.toml` (the
+   file name without `.toml` is the profile's id; keep the SPDX header
+   comment, `Apache-2.0`) and change the values. Keys: `display_name`
+   (shown next to each device), `name_prefixes` (advertised names taken for
+   this family when the advertisement lists no service), `service_uuid`,
+   `up_uuid` (written to), `down_uuid` (notified on), `value_max` (largest
+   BLE value, bytes); table `[framing]` (`kind = "crtp"`, `tunnel_port`,
+   `tunnel_channel`, `piece`, `null_header`, `length_rule`); table
+   `[timing]` (`poll_period_us`, `uplink_spacing_us`, `uplink_burst`,
+   `silent_us`, `reconnect_silence_us`, `reconnect_period_us`,
+   `quality_window_us`). Keep what is unverified as comments.
+2. Add the file to `BUNDLED` in `src-tauri/src/ble_profile.rs` (an
+   `include_str!` line). A test compares that list with the directory, so
+   a forgotten file fails `derle.sh test`.
+3. `derle.sh test` parses every profile; a bad UUID, a zero size or time,
+   an unknown key, an unknown framing kind or a piece that does not fit two
+   values is refused with a message that names the file.
+
+A device is matched by the service it advertises (first) or by a name
+prefix; a device that matches no profile is not listed. A new *framing*
+(a different way to cut packets) is code: add a variant to `Framing` in
+`ble_profile.rs` and its implementation next to `crtp_tunnel.rs`.
+Profiles are bundled only: there is no user profile directory yet.

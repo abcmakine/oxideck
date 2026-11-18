@@ -333,7 +333,7 @@
       return;
     }
     if (kind === "ble" && !addr && !open) {
-      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No Crazyflie chosen: press Scan (vehicle on, USB cable out)" }]);
+      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No Bluetooth device chosen: wait for the scan to end or open the Device list to scan again (device on, USB cable out)" }]);
       return;
     }
     if (kind === "serial" && addr) { try { localStorage.setItem("oxideck.port", addr); } catch (e) { /* optional */ } }
@@ -369,28 +369,39 @@
     $("field-port").hidden = !serial;
     $("field-addr").hidden = serial || ble;
     $("field-ble").hidden = !ble;
-    $("btn-ble-scan").hidden = !ble;
     if (serial) refreshPorts();
+    if (ble) scanBle();
   });
-  // Bluetooth device picker: filled by Scan only (no background scanning);
-  // the last device used is chosen again when it shows up.
-  $("btn-ble-scan").addEventListener("click", async () => {
-    const b = $("btn-ble-scan");
-    b.disabled = true; b.querySelector("span").textContent = "Scanning";
+  // Bluetooth LE device picker, like the port picker: a scan starts when
+  // Bluetooth LE is chosen and when the list is opened, never in the
+  // background, never while another source is chosen or a link is open, and
+  // not again within one scan time of the last one. The last device used is
+  // chosen again when it shows up.
+  const BLE_SCAN_MS = 2500;
+  let bleScanning = false, bleScannedAt = 0;
+  async function scanBle() {
+    const open = lastFrame && lastFrame.source !== "none";
+    if (bleScanning || open || $("source-select").value !== "ble") return;
+    if (Date.now() - bleScannedAt < BLE_SCAN_MS) return;
+    bleScanning = true;
+    const sel = $("source-ble");
+    sel.innerHTML = '<option value="">scanning...</option>';
     const r = await window.OxiBridge.bleScan();
-    b.disabled = false; b.querySelector("span").textContent = "Scan";
+    bleScanning = false;
+    bleScannedAt = Date.now();
     const t = lastFrame ? lastFrame.time_us : 0;
     if (r.error) addEvents([{ time_us: t, kind: "Rejected", text: "Bluetooth scan: " + r.error }]);
     let saved = null;
     try { saved = localStorage.getItem("oxideck.ble"); } catch (e) { /* optional */ }
     const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-    const sel = $("source-ble");
     sel.innerHTML = r.devices.length
-      ? r.devices.map((d) => '<option value="' + esc(d.id) + '">' + esc(d.name || d.id) + (d.rssi != null ? " (" + d.rssi + " dBm)" : "") + "</option>").join("")
-      : '<option value="">no Crazyflie found</option>';
-    if (r.devices.some((d) => d.id === saved)) sel.value = saved;
-    if (!r.error) addEvents([{ time_us: t, kind: "Link", text: "Bluetooth scan: " + r.devices.length + " Crazyflie(s) found" }]);
-  });
+      ? r.devices.map((d) => '<option value="' + esc(d.choice) + '">' + esc(d.name || d.id) + " · " + esc(d.profile) + (d.rssi != null ? " (" + d.rssi + " dBm)" : "") + "</option>").join("")
+      : '<option value="">no device found</option>';
+    if (r.devices.some((d) => d.choice === saved)) sel.value = saved;
+    if (!r.error) addEvents([{ time_us: t, kind: "Link", text: "Bluetooth scan: " + r.devices.length + " device(s) found" }]);
+  }
+  $("source-ble").addEventListener("mousedown", scanBle);
+  $("source-ble").addEventListener("focus", scanBle);
 
   // ---------- hop panel ----------
   // The page pings the back end every 100 ms: virtual sticks go out only

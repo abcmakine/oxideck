@@ -18,8 +18,9 @@ pub enum SourceKind {
     MavlinkUdp,
     /// MAVLink 2 over a serial / USB COM port.
     MavlinkSerial,
-    /// MAVLink 2 in the CRTP tunnel over Bluetooth LE (a Crazyflie running
-    /// Oxipilot); the address is the device id from the scan.
+    /// MAVLink 2 over Bluetooth LE, framed by a device profile
+    /// (`ble-profiles/`); the address is the scan's `choice` (profile id and
+    /// device id).
     MavlinkBle,
     /// No source: the link is closed (the port or socket is released).
     Idle,
@@ -205,10 +206,14 @@ impl Hub {
                 )
             }
             SourceKind::MavlinkBle => {
-                let id = addr
+                let choice = addr
                     .filter(|a| !a.is_empty())
-                    .ok_or("Bluetooth device needed: scan and pick a Crazyflie")?;
-                Box::new(crate::mavlink_link::MavlinkSource::open_ble(id)?)
+                    .ok_or("Bluetooth device needed: scan and pick a device")?;
+                let (profile, id) = crate::ble_profile::split_choice(choice)
+                    .ok_or("Bluetooth device not understood: scan again and pick a device")?;
+                let profile = crate::ble_profile::find(profile)
+                    .ok_or_else(|| format!("unknown Bluetooth profile {profile}"))?;
+                Box::new(crate::mavlink_link::MavlinkSource::open_ble(profile, id)?)
             }
         };
         // The old source is dropped here: its port, socket or Bluetooth

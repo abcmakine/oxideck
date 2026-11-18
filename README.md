@@ -31,7 +31,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
 | [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
-| [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan (not built): Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with kill and keep-alive, later gamepad flight |
+| [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan: Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with kill and keep-alive, later gamepad flight (the device's numbers are in `ble-profiles/crazyflie-2.toml`) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
 
 ## Screen layout
@@ -135,26 +135,30 @@ installed or changed on the system. With real MinGW binutils (`as`,
   name once a second (`reopen_serial`), so the link returns by itself
   within a few seconds.
 
-### Bluetooth (Crazyflie) and the hop
+### Bluetooth LE and the hop
 
 > **Warning: nothing in this section has been tried on a real vehicle.**
 > The Bluetooth link, the virtual sticks and the take-off / hover / land
 > sequence are built and tested only against a fake carrier and a fake
 > vehicle on the host. Several protocol details are assumptions until a
-> Crazyflie is on the desk ([docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md#implementation-status)).
+> device is on the desk ([docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md#implementation-status)).
 > Do the desk checks below **with the propellers off** before any hop,
 > and fly the first hops tethered or over a net, at 0.3 m, with nobody
 > near the vehicle.
 
-- **Connect:** choose *MAVLink Bluetooth (Crazyflie)*, press *Scan*
-  (listens about 2.5 s; nothing scans in the background), pick the
-  device and press *Connect*. OxiDeck runs MAVLink in Oxipilot's CRTP
-  tunnel (port 10, channel 0, 18-byte pieces) over the Crazyflie's BLE
-  service and keeps polling: the vehicle sends a packet only as an answer
-  to one. The USB cable must be out to fly (the vehicle refuses to arm on
-  USB power or while charging); BLE stops working after any Crazyradio
-  traffic until the Crazyflie is power-cycled. The link is unauthenticated:
-  fly only where nobody else can connect.
+- **Connect:** choose *MAVLink Bluetooth LE* in the Source list; the
+  Device list scans (about 2.5 s) when you choose it and when you open
+  the list, never in the background. Each device shows the display name of
+  the profile it matched. Pick it and press *Connect*. What is specific
+  to a device family (UUIDs, framing, timing) is a profile file in
+  `ble-profiles/` ([adding one](docs/ui.md#adding-a-ble-device-profile)).
+  With the bundled profile OxiDeck runs MAVLink in Oxipilot's CRTP tunnel
+  (port 10, channel 0, 18-byte pieces) over the device's BLE service and
+  keeps polling: the vehicle sends a packet only as an answer to one. The
+  USB cable must be out to fly (the vehicle refuses to arm on USB power or
+  while charging); the stock radio firmware's BLE stops working after
+  some other radio traffic until the device is power-cycled. The link is
+  unauthenticated: fly only where nobody else can connect.
 - **Virtual sticks** (*Sticks* in the HOP group, on by default for this
   source): `MANUAL_CONTROL` at 25 Hz, centred with the throttle down,
   only while the OxiDeck page is open and responsive. They are the
@@ -176,8 +180,8 @@ installed or changed on the system. With real MinGW binutils (`as`,
   press, no dialog: a forced disarm repeated every 100 ms until the
   vehicle reports disarmed (2 s at most). The motors stop at once; a
   flying vehicle falls.
-- **Desk checks first (props off, USB out, battery in):** the scan finds
-  the Crazyflie; telemetry and the status lines arrive; the parameter list
+- **Desk checks first (props off, USB out, battery in):** the Device list
+  shows the vehicle with its profile name; telemetry and the status lines arrive; the parameter list
   loads completely; link quality near 100 % and sticks at 25 Hz in the Hop
   panel; the pre-flight card turns green; Arm and KILL work; Sticks off
   makes the vehicle report RC lost and disarm on the ground; USB in makes
@@ -240,8 +244,9 @@ end stay as they are.
 | `src-tauri/src/telemetry.rs` | Source-independent types the UI sees as JSON (frame, events, flight modes, parameters, command answers) and the `TelemetrySource` contract. |
 | `src-tauri/src/hub.rs` | Holds the active source (none, MAVLink UDP, MAVLink serial, MAVLink Bluetooth), switches it, forwards commands and keeps the event backlog for a reloaded UI. |
 | `src-tauri/src/mavlink_link.rs` | The MAVLink 2 source over UDP or serial: decoding into the frame, parameter download, commands and their `COMMAND_ACK`, serial reconnect after a board restart. Talks to the vehicle. |
-| `src-tauri/src/crazyflie.rs` | The Crazyflie profile, the only place with Crazyflie numbers: BLE GATT UUIDs, the control-byte fragmentation, the CRTP tunnel port and piece size, poll pacing; unverified items marked. |
-| `src-tauri/src/crtp_tunnel.rs` | MAVLink in a CRTP tunnel: pieces, null-packet polling, urgent frames, link quality and silence (pure), the `GattCarrier` trait and `CarrierLink`. |
+| `ble-profiles/*.toml` | Bluetooth LE device profiles as data, one file per device family: display name, advertised name prefixes, GATT UUIDs, value size, framing and its parameters, timings; unverified items are comments. |
+| `src-tauri/src/ble_profile.rs` | The profile type, TOML parsing with validation (errors name the file), the bundled profiles (`include_str!`, checked against the directory by a test) and matching a device to a profile. |
+| `src-tauri/src/crtp_tunnel.rs` | The `crtp` framing and MAVLink in a CRTP tunnel, numbers from the profile: BLE fragmentation, pieces, null-packet polling, urgent frames, link quality and silence (pure), the `GattCarrier` trait and `CarrierLink`. |
 | `src-tauri/src/ble_link.rs` | The Bluetooth LE carrier on `btleplug`: scan, connect, notifications, writes, reconnect. Talks to the vehicle; never run against hardware yet. |
 | `src-tauri/src/sticks.rs` | Virtual sticks timing (`MANUAL_CONTROL` at 25 Hz, the page-alive rule). |
 | `src-tauri/src/hop.rs` | The take-off / hover / land state machine with its limits and abort rules; pure, time as an argument. |
@@ -518,9 +523,9 @@ built (VEHICLE → Logs); they are saved as the vehicle stores them.
 
 - MAVLink tested against Oxipilot's SITL (end-to-end test) and against
   Oxipilot firmware on a GEPRC F405 over USB (attitude, boot status).
-- Bluetooth (Crazyflie), the virtual sticks and the hop are host-tested
+- Bluetooth LE, the virtual sticks and the hop are host-tested
   only: never run against a real adapter or vehicle
-  ([Bluetooth (Crazyflie) and the hop](#bluetooth-crazyflie-and-the-hop)).
+  ([Bluetooth LE and the hop](#bluetooth-le-and-the-hop)).
 - No map (local NED grid); latitude/longitude are not shown.
 - MISSION tab is a local design: plans are not uploaded yet; parameters are
   editable.

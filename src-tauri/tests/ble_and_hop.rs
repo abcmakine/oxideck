@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Tests of the Crazyflie link and the hop: the BLE fragmentation and the
-//! CRTP tunnel (`crazyflie`, `crtp_tunnel`), the virtual sticks timing
+//! Tests of the Bluetooth LE profiles and link and the hop: the profile
+//! files and device matching (`ble_profile`), the BLE fragmentation and the
+//! CRTP tunnel (`crtp_tunnel`), the virtual sticks timing
 //! (`sticks`), every abort path of the hop state machine (`hop`), and an
 //! end-to-end run of the MAVLink source through a fake BLE carrier against
 //! a fake vehicle that answers like the Oxipilot firmware: one radio packet
@@ -8,37 +9,81 @@
 //! (charging), modes, the height message, landing, the RC-loss landing and
 //! a lost link. Nothing here touches Bluetooth.
 
-mod crazyflie {
-    use oxideck::crazyflie::*;
+mod support {
+    //! The bundled profile's framing and timing, as the tests use them.
+    use oxideck::ble_profile::{self, BleProfile, CrtpFraming, Framing, Timing};
+    use oxideck::crtp_tunnel::{CrtpTunnel, Reassembler};
+
+    pub fn profile() -> &'static BleProfile {
+        ble_profile::find("crazyflie-2").expect("bundled profile")
+    }
+    pub fn framing() -> CrtpFraming {
+        let Framing::Crtp(c) = profile().framing;
+        c
+    }
+    pub fn timing() -> Timing {
+        profile().timing
+    }
+    pub fn piece() -> usize {
+        framing().piece
+    }
+    pub fn value_max() -> usize {
+        profile().value_max
+    }
+    pub fn tunnel_header() -> u8 {
+        framing().tunnel_header()
+    }
+    pub fn tunnel() -> CrtpTunnel {
+        CrtpTunnel::new(framing(), timing())
+    }
+    pub fn reasm() -> Reassembler {
+        Reassembler::new(framing())
+    }
+    pub fn fragments(crtp: &[u8], pid: u8) -> Vec<Vec<u8>> {
+        framing().fragments(crtp, pid)
+    }
+    pub fn tunnel_packet(bytes: &[u8]) -> Vec<u8> {
+        framing().tunnel_packet(bytes)
+    }
+    pub fn null_packet() -> Vec<u8> {
+        framing().null_packet()
+    }
+    pub fn tunnel_payload(crtp: &[u8]) -> Option<&[u8]> {
+        framing().tunnel_payload(crtp)
+    }
+}
+
+mod framing {
+    use super::support::*;
 
     #[test]
     fn a_packet_of_up_to_19_bytes_is_one_ble_value() {
-        let p = tunnel_packet(&[7u8; PIECE]);
+        let p = tunnel_packet(&[7u8; 64][..piece()]);
         assert_eq!(p.len(), 19);
         let f = fragments(&p, 1);
         assert_eq!(f.len(), 1);
-        assert_eq!(f[0].len(), BLE_VALUE_MAX);
+        assert_eq!(f[0].len(), value_max());
         // Start bit, packet id 1, length 19 - 1 (the stated rule).
         assert_eq!(f[0][0], 0x80 | (1 << 5) | 18);
-        assert_eq!(f[0][1], MAVLINK_HEADER);
-        assert_eq!(MAVLINK_HEADER, 0xAC, "port 10, channel 0, link bits set");
+        assert_eq!(f[0][1], tunnel_header());
+        assert_eq!(tunnel_header(), 0xAC, "port 10, channel 0, link bits set");
     }
 
     #[test]
     fn the_null_packet_is_a_two_byte_write() {
         let f = fragments(&null_packet(), 0);
-        assert_eq!(f, vec![vec![0x80, NULL_HEADER]]);
+        assert_eq!(f, vec![vec![0x80, framing().null_header]]);
     }
 
     #[test]
     fn a_longer_packet_takes_two_values_and_comes_back_whole() {
-        let mut p = vec![MAVLINK_HEADER];
+        let mut p = vec![tunnel_header()];
         p.extend(0..30u8);
         let f = fragments(&p, 3);
         assert_eq!(f.len(), 2);
         assert_eq!(f[0].len(), 20);
         assert_eq!(f[1][0], 3 << 5, "continuation: start 0, same id, length 0");
-        let mut r = Reassembler::default();
+        let mut r = reasm();
         assert_eq!(r.push(&f[0]), None);
         assert_eq!(r.push(&f[1]), Some(p));
         assert_eq!(r.lost(), 0);
@@ -46,11 +91,11 @@ mod crazyflie {
 
     #[test]
     fn a_lost_fragment_costs_only_its_packet() {
-        let mut long = vec![MAVLINK_HEADER];
+        let mut long = vec![tunnel_header()];
         long.extend([9u8; 25]);
         let a = fragments(&long, 0);
         let b = fragments(&tunnel_packet(b"next"), 1);
-        let mut r = Reassembler::default();
+        let mut r = reasm();
         // The continuation of the long packet is lost.
         assert_eq!(r.push(&a[0]), None);
         assert_eq!(r.push(&b[0]), Some(tunnel_packet(b"next")));
@@ -67,7 +112,7 @@ mod crazyflie {
         let p = tunnel_packet(b"abc");
         let mut v = vec![0x80 | p.len() as u8];
         v.extend_from_slice(&p);
-        let mut r = Reassembler::default();
+        let mut r = reasm();
         assert_eq!(r.push(&v), Some(p.clone()));
         // Padding after the packet is cut by the length field.
         let mut padded = fragments(&p, 0).remove(0);
@@ -83,49 +128,200 @@ mod crazyflie {
         assert_eq!(tunnel_payload(&[0xA1, 1]), None, "port 10 channel 1");
         assert_eq!(tunnel_payload(&[]), None);
     }
+}
+
+mod profiles {
+    use oxideck::ble_profile::*;
+
+    const U_SERVICE: u128 = 0x0000_0201_1C7F_4F9E_947B_43B7_C00A_9A08;
+
+    fn good() -> String {
+        BUNDLED[0].1.to_string()
+    }
 
     #[test]
-    fn crazyflies_are_known_by_service_or_name() {
-        assert!(looks_like_crazyflie(Some("Crazyflie"), false));
-        assert!(looks_like_crazyflie(None, true));
-        assert!(!looks_like_crazyflie(Some("Headphones"), false));
-        assert!(!looks_like_crazyflie(None, false));
+    fn the_bundled_profile_is_exactly_the_numbers_it_replaced() {
+        let all = parse_all(BUNDLED).expect("bundled profiles parse");
+        assert_eq!(all.len(), BUNDLED.len());
+        let p = all.iter().find(|p| p.id == "crazyflie-2").unwrap();
+        assert_eq!(p.display_name, "Crazyflie 2.x");
+        assert_eq!(p.name_prefixes, ["Crazyflie", "Bitcraze"]);
+        assert_eq!(p.service_uuid, U_SERVICE);
+        assert_eq!(p.up_uuid, 0x0000_0203_1C7F_4F9E_947B_43B7_C00A_9A08);
+        assert_eq!(p.down_uuid, 0x0000_0204_1C7F_4F9E_947B_43B7_C00A_9A08);
+        assert_eq!(p.value_max, 20);
+        let Framing::Crtp(f) = p.framing;
+        assert_eq!(f.tunnel_port, 10);
+        assert_eq!(f.tunnel_channel, 0);
+        assert_eq!(f.tunnel_header(), 0xAC);
+        assert_eq!(f.piece, 18);
+        assert_eq!(f.null_header, 0xF3);
+        assert_eq!(f.length_rule, LengthRule::LenMinusOne);
+        assert_eq!(f.value_max, 20);
+        let t = p.timing;
+        assert_eq!(t.poll_period_us, 20_000);
+        assert_eq!(t.uplink_spacing_us, 10_000);
+        assert_eq!(t.uplink_burst, 4);
+        assert_eq!(t.silent_us, 1_000_000);
+        assert_eq!(t.reconnect_silence_us, 2_000_000);
+        assert_eq!(t.reconnect_period_us, 2_000_000);
+        assert_eq!(t.quality_window_us, 1_000_000);
+    }
+
+    #[test]
+    fn every_file_in_the_profile_directory_is_bundled() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ble-profiles");
+        let mut on_disk: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".toml"))
+            .collect();
+        on_disk.sort();
+        let mut listed: Vec<String> = BUNDLED.iter().map(|(n, _)| (*n).to_string()).collect();
+        listed.sort();
+        assert_eq!(on_disk, listed, "a profile file is missing from BUNDLED");
+        for (name, text) in BUNDLED {
+            let disk = std::fs::read_to_string(dir.join(name)).unwrap();
+            assert!(
+                disk.lines().eq(text.lines()),
+                "{name} differs from its bundled copy"
+            );
+        }
+    }
+
+    fn refused(text: &str) -> String {
+        BleProfile::parse("broken.toml", text).expect_err("must be refused")
+    }
+
+    #[test]
+    fn an_invalid_profile_is_refused_with_the_file_named() {
+        let bad_uuid = good().replace("00000203-1C7F-4F9E-947B-43B7C00A9A08", "not-a-uuid");
+        let e = refused(&bad_uuid);
+        assert!(
+            e.starts_with("broken.toml:") && e.contains("up_uuid"),
+            "{e}"
+        );
+        let zero_size = good().replace("piece = 18", "piece = 0");
+        let e = refused(&zero_size);
+        assert!(e.starts_with("broken.toml:") && e.contains("piece"), "{e}");
+        let zero_time = good().replace("uplink_spacing_us = 10000", "uplink_spacing_us = 0");
+        assert!(refused(&zero_time).contains("uplink_spacing_us"));
+        let framing = good().replace("kind = \"crtp\"", "kind = \"morse\"");
+        let e = refused(&framing);
+        assert!(e.starts_with("broken.toml:") && e.contains("morse"), "{e}");
+        let rule = good().replace("len-minus-one", "sideways");
+        assert!(refused(&rule).contains("length_rule"));
+        let small = good().replace("value_max = 20", "value_max = 4");
+        assert!(refused(&small).contains("piece"));
+        let port = good().replace("tunnel_port = 10", "tunnel_port = 16");
+        assert!(refused(&port).contains("tunnel_port"));
+        let extra = format!(
+            "{}
+surprise = 1
+",
+            good()
+        );
+        assert!(refused(&extra).starts_with("broken.toml:"));
+        assert!(refused("display_name = \"x\"").starts_with("broken.toml:"));
+        assert!(refused("this is not toml").starts_with("broken.toml:"));
+    }
+
+    #[test]
+    fn two_profiles_with_one_id_are_refused() {
+        let g = good();
+        let e = parse_all(&[("a.toml", &g), ("a.toml", &g)]).unwrap_err();
+        assert!(e.contains("duplicate"), "{e}");
+    }
+
+    fn two_profiles() -> Vec<BleProfile> {
+        let g = good();
+        let other = g
+            .replace(
+                "display_name = \"Crazyflie 2.x\"",
+                "display_name = \"Other\"",
+            )
+            .replace("[\"Crazyflie\", \"Bitcraze\"]", "[\"Other\"]")
+            .replace("00000201-", "0000AAAA-");
+        parse_all(&[("first.toml", &g), ("second.toml", &other)]).unwrap()
+    }
+
+    #[test]
+    fn a_device_is_matched_by_name_prefix_or_by_advertised_service() {
+        let ps = two_profiles();
+        let by_name = match_device(&ps, Some("Crazyflie-1A2B"), &[]).unwrap();
+        assert_eq!(by_name.id, "first");
+        assert_eq!(
+            match_device(&ps, Some("Bitcraze x"), &[]).unwrap().id,
+            "first"
+        );
+        assert_eq!(
+            match_device(&ps, Some("Other 7"), &[]).unwrap().id,
+            "second"
+        );
+        // No name at all, but the service is advertised.
+        let svc = ps[1].service_uuid;
+        assert_eq!(match_device(&ps, None, &[1, svc]).unwrap().id, "second");
+        // The service wins over a name that points to the other profile.
+        assert_eq!(
+            match_device(&ps, Some("Crazyflie"), &[svc]).unwrap().id,
+            "second"
+        );
+    }
+
+    #[test]
+    fn an_unknown_device_is_not_listed() {
+        let ps = two_profiles();
+        assert!(match_device(&ps, Some("Headphones"), &[]).is_none());
+        assert!(match_device(&ps, None, &[]).is_none());
+        assert!(match_device(&ps, Some(""), &[0x180F]).is_none());
+        assert!(match_device(&[], Some("Crazyflie"), &[U_SERVICE]).is_none());
+    }
+
+    #[test]
+    fn a_choice_carries_the_profile_and_the_device() {
+        let c = choice("crazyflie-2", "hci0/dev_AA_BB");
+        assert_eq!(split_choice(&c), Some(("crazyflie-2", "hci0/dev_AA_BB")));
+        assert_eq!(split_choice("no-separator"), None);
+        assert_eq!(split_choice("|dev"), None);
+        assert_eq!(split_choice("profile|"), None);
+        assert!(find("crazyflie-2").is_some());
+        assert!(find("nothing").is_none());
     }
 }
 
 mod tunnel {
-    use oxideck::crazyflie::{self, NULL_POLL_US, PIECE};
+    use super::support::*;
     use oxideck::crtp_tunnel::*;
 
     #[test]
     fn frames_go_up_in_pieces_of_at_most_18_bytes_in_order() {
-        let mut t = CrtpTunnel::default();
+        let mut t = tunnel();
         let frame: Vec<u8> = (0..45).collect();
         assert!(t.queue(&frame, false));
         let up = t.take_uplink(0);
         assert_eq!(up.len(), 3);
         let mut joined: Vec<u8> = Vec::new();
         for p in &up {
-            assert!(p.len() - 1 <= PIECE);
-            joined.extend(crazyflie::tunnel_payload(p).unwrap());
+            assert!(p.len() - 1 <= piece());
+            joined.extend(tunnel_payload(p).unwrap());
         }
         assert_eq!(joined, frame);
     }
 
     #[test]
     fn with_nothing_to_send_a_null_packet_polls_every_20_ms() {
-        let mut t = CrtpTunnel::default();
+        let mut t = tunnel();
         let mut nulls = 0;
         // A 33 ms caller tick (the telemetry pump) for 10 s.
         let mut now = 0;
         while now < 10_000_000 {
             for p in t.take_uplink(now) {
-                assert_eq!(p, crazyflie::null_packet());
+                assert_eq!(p, null_packet());
                 nulls += 1;
             }
             now += 33_333;
         }
-        let expected = 10_000_000 / NULL_POLL_US;
+        let expected = 10_000_000 / timing().poll_period_us;
         assert!(
             nulls >= expected - 5 && nulls <= expected + 5,
             "{nulls} nulls in 10 s"
@@ -134,40 +330,37 @@ mod tunnel {
 
     #[test]
     fn pieces_replace_null_packets_and_the_burst_is_capped() {
-        let mut t = CrtpTunnel::default();
+        let mut t = tunnel();
         let _ = t.take_uplink(0);
         assert!(t.queue(&[1u8; 200], false));
         // 40 ms later: at most UPLINK_BURST packets, all pieces.
         let up = t.take_uplink(40_000);
-        assert_eq!(up.len() as u64, crazyflie::UPLINK_BURST);
-        assert!(up.iter().all(|p| p[0] == crazyflie::MAVLINK_HEADER));
+        assert_eq!(up.len() as u64, timing().uplink_burst);
+        assert!(up.iter().all(|p| p[0] == tunnel_header()));
     }
 
     #[test]
     fn urgent_frames_overtake_waiting_ones_but_never_cut_a_frame() {
-        let mut t = CrtpTunnel::default();
+        let mut t = tunnel();
         let a: Vec<u8> = vec![0xA0; 30];
         let b: Vec<u8> = vec![0xB0; 30];
         let stick: Vec<u8> = vec![0x5C; 23];
         // Spend the whole burst budget on null packets.
         let _ = t.take_uplink(0);
-        assert_eq!(
-            t.take_uplink(1_000_000).len() as u64,
-            crazyflie::UPLINK_BURST
-        );
+        assert_eq!(t.take_uplink(1_000_000).len() as u64, timing().uplink_burst);
         assert!(t.queue(&a, false));
         assert!(t.queue(&b, false));
         // One packet's budget: the first piece of `a` goes up, then the
         // sticks are queued.
-        let up = t.take_uplink(1_000_000 + crazyflie::UPLINK_SPACING_US);
+        let up = t.take_uplink(1_000_000 + timing().uplink_spacing_us);
         assert_eq!(up.len(), 1);
         assert!(t.queue(&stick, true));
-        let mut stream = crazyflie::tunnel_payload(&up[0]).unwrap().to_vec();
-        let mut now = 1_000_000 + crazyflie::UPLINK_SPACING_US;
+        let mut stream = tunnel_payload(&up[0]).unwrap().to_vec();
+        let mut now = 1_000_000 + timing().uplink_spacing_us;
         while t.queued() > 0 {
             now += 20_000;
             for p in t.take_uplink(now) {
-                stream.extend(crazyflie::tunnel_payload(&p).unwrap_or(&[]));
+                stream.extend(tunnel_payload(&p).unwrap_or(&[]));
             }
         }
         let mut want = a.clone();
@@ -178,7 +371,7 @@ mod tunnel {
 
     #[test]
     fn a_frame_that_does_not_fit_is_refused_whole() {
-        let mut t = CrtpTunnel::default();
+        let mut t = tunnel();
         assert!(t.queue(&vec![0u8; UPLINK_QUEUE_MAX - 10], false));
         assert!(!t.queue(&[0u8; 20], true));
         assert_eq!(t.queued(), UPLINK_QUEUE_MAX - 10);
@@ -187,12 +380,9 @@ mod tunnel {
 
     #[test]
     fn downlink_pieces_are_handed_on_and_nulls_only_count() {
-        let mut t = CrtpTunnel::default();
-        assert_eq!(t.on_downlink(5, &crazyflie::null_packet()), None);
-        assert_eq!(
-            t.on_downlink(6, &crazyflie::tunnel_packet(b"hi")),
-            Some(&b"hi"[..])
-        );
+        let mut t = tunnel();
+        assert_eq!(t.on_downlink(5, &null_packet()), None);
+        assert_eq!(t.on_downlink(6, &tunnel_packet(b"hi")), Some(&b"hi"[..]));
         let s = t.stats(10);
         assert_eq!(s.down_per_s, 2);
         assert_eq!(s.pieces_down, 1);
@@ -201,14 +391,14 @@ mod tunnel {
 
     #[test]
     fn quality_is_answers_per_packet_sent_and_silence_is_measured() {
-        let mut t = CrtpTunnel::default();
+        let mut t = tunnel();
         let mut now = 0;
         for k in 0..50 {
             let n = t.take_uplink(now).len();
             // Half of the answers are lost.
             for _ in 0..n {
                 if k % 2 == 0 {
-                    let _ = t.on_downlink(now, &crazyflie::null_packet());
+                    let _ = t.on_downlink(now, &null_packet());
                 }
             }
             now += 20_000;
@@ -217,20 +407,16 @@ mod tunnel {
         assert!((40..=60).contains(&q), "quality {q} %");
         // Nothing comes down for 1.5 s.
         let s = t.stats(now + 1_500_000);
-        assert!(s.silent_us.unwrap() > crazyflie::LINK_SILENT_US);
+        assert!(s.silent_us.unwrap() > timing().silent_us);
     }
 
     #[test]
     fn reset_drops_what_waited_for_a_lost_link() {
-        let mut t = CrtpTunnel::default();
+        let mut t = tunnel();
         assert!(t.queue(&[1u8; 40], false));
         t.reset();
         assert_eq!(t.queued(), 0);
-        assert!(
-            t.take_uplink(1_000)
-                .iter()
-                .all(|p| p == &crazyflie::null_packet())
-        );
+        assert!(t.take_uplink(1_000).iter().all(|p| p == &null_packet()));
     }
 }
 
@@ -778,10 +964,10 @@ mod hop {
 
 /// The MAVLink source through a fake BLE carrier against a fake vehicle.
 mod end_to_end {
+    use super::support::*;
     use mavlink::dialects::common::*;
     use mavlink::{MavHeader, MavlinkReader};
-    use oxideck::crazyflie::{self, Reassembler};
-    use oxideck::crtp_tunnel::GattCarrier;
+    use oxideck::crtp_tunnel::{GattCarrier, Reassembler};
     use oxideck::hop::{HopPhase, HopSettings};
     use oxideck::mavlink_link::{FrameBuffer, MavlinkSource};
     use oxideck::telemetry::{HopCommand, TelemetrySource};
@@ -1159,7 +1345,7 @@ mod end_to_end {
                 delay_us: 15_000,
                 drop_every: 0,
                 notified: 0,
-                reasm: Reassembler::default(),
+                reasm: reasm(),
                 pid: 0,
                 credits: 0,
                 in_flight: VecDeque::new(),
@@ -1171,16 +1357,16 @@ mod end_to_end {
         fn answer(&mut self) {
             while self.credits > 0 {
                 self.credits -= 1;
-                let n = self.vehicle.tx.len().min(crazyflie::PIECE);
+                let n = self.vehicle.tx.len().min(piece());
                 let packet = if n == 0 {
-                    crazyflie::null_packet()
+                    null_packet()
                 } else {
                     let piece: Vec<u8> = self.vehicle.tx.drain(..n).collect();
-                    crazyflie::tunnel_packet(&piece)
+                    tunnel_packet(&piece)
                 };
                 let pid = self.pid;
                 self.pid = (self.pid + 1) & 3;
-                for v in crazyflie::fragments(&packet, pid) {
+                for v in fragments(&packet, pid) {
                     self.notified += 1;
                     if self.drop_every > 0 && self.notified.is_multiple_of(self.drop_every) {
                         continue;
@@ -1199,14 +1385,11 @@ mod end_to_end {
             if !w.connected {
                 return Err("not connected".into());
             }
-            assert!(
-                value.len() <= crazyflie::BLE_VALUE_MAX,
-                "BLE value too long"
-            );
+            assert!(value.len() <= value_max(), "BLE value too long");
             w.writes += 1;
             if let Some(packet) = w.reasm.push(value) {
                 let now = w.now;
-                if let Some(bytes) = crazyflie::tunnel_payload(&packet) {
+                if let Some(bytes) = tunnel_payload(&packet) {
                     let bytes = bytes.to_vec();
                     w.vehicle.receive(now, &bytes);
                 }
@@ -1247,6 +1430,7 @@ mod end_to_end {
             let world = Arc::new(Mutex::new(World::new()));
             let src = MavlinkSource::open_tunnel(
                 Box::new(FakeCarrier(world.clone())),
+                profile(),
                 "test tunnel".into(),
             );
             Self {

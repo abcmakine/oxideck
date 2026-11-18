@@ -5,10 +5,10 @@
 //! - [`telemetry`]: source-independent types (frame, events, commands,
 //!   command answers) and the `TelemetrySource` contract,
 //! - [`mavlink_link`]: the MAVLink 2 source over UDP, a serial / USB port
-//!   or the Crazyflie's CRTP tunnel,
-//! - [`crazyflie`]: the Crazyflie profile (BLE UUIDs, fragmentation, CRTP
-//!   tunnel port, poll pacing), [`crtp_tunnel`]: MAVLink in CRTP over a
-//!   carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
+//!   or a Bluetooth LE link framed by a device profile,
+//! - [`ble_profile`]: the Bluetooth LE device profiles as data
+//!   (`ble-profiles/*.toml`: UUIDs, sizes, framing, timing),
+//!   [`crtp_tunnel`]: the `crtp` framing, MAVLink in CRTP over a carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
 //! - [`sticks`]: the virtual sticks stream, [`hop`]: the take-off / hover
 //!   / land state machine,
 //! - [`hub`]: the active source and the event backlog,
@@ -32,7 +32,7 @@
 //! depend on the core crates (core-*, oxi-log...) for now: the contract is MAVLink 2.
 
 pub mod ble_link;
-pub mod crazyflie;
+pub mod ble_profile;
 pub mod crtp_tunnel;
 pub mod hop;
 pub mod hub;
@@ -111,7 +111,7 @@ fn serial_ports() -> Vec<String> {
     mavlink_link::serial_ports()
 }
 
-/// Crazyflies advertising nearby (listens about 2.5 s). Runs off the UI
+/// Devices advertising nearby that match a profile (listens about 2.5 s). Runs off the UI
 /// thread; nothing is connected.
 #[tauri::command]
 async fn ble_scan() -> Result<Vec<ble_link::BleDevice>, String> {

@@ -71,7 +71,9 @@ button, input, select { font: inherit; color: inherit; }
 .rbtn.answer-ok { border-color: var(--ok, #50be6e); }
 .rbtn.answer-bad { border-color: var(--bad); background: rgba(224, 80, 80, .18); }
 .rfield { display: flex; flex-direction: column; gap: 2px; font-size: 10px; color: var(--text-dim); margin-right: 6px; }
-.rfield[hidden] { display: none; }
+/* An element with the hidden attribute is hidden whatever display rule its
+   class sets (.rbtn and .rfield are display: flex). */
+[hidden] { display: none !important; }
 .rfield:has(input[type=checkbox]) { flex-direction: row; align-items: center; gap: 5px; font-size: 11px; color: var(--text); }
 .rfield select, .rfield input:not([type=checkbox]) { background: var(--bg-1); border: 1px solid var(--line);
   border-radius: 2px; padding: 3px 5px; min-width: 120px; }

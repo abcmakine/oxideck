@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Bluetooth LE link profile: everything OxiDeck knows about one family of
+# devices that carry MAVLink over Bluetooth LE. The code is generic; a device
+# family is added by adding a file like this one to this directory (see
+# docs/ui.md, "Adding a BLE device profile"). The file name without ".toml" is
+# the profile's id.
+#
+# This profile: the Crazyflie 2.x with the stock nRF51 radio firmware, running
+# Oxipilot, MAVLink tunnelled in CRTP. Written from Bitcraze's published
+# "Crazyflie 2.X BLE Protocol" page only; no code from Bitcraze's clients was
+# read or copied. The design is in docs/plan-ble-crazyflie.md.
+#
+# NOT VERIFIED ON A REAL DEVICE. Items marked UNVERIFIED are the plan's stated
+# assumption; the desk checks are in the plan, section "Implementation status".
+
+# Shown next to each device in the Device list.
+display_name = "Crazyflie 2.x"
+
+# A device whose advertised name starts with one of these is taken for this
+# family when its advertisement lists no service. UNVERIFIED: whether the
+# stock firmware puts the service UUID in its advertisement is not published.
+name_prefixes = ["Crazyflie", "Bitcraze"]
+
+# GATT service of the link (a device advertising it matches at once).
+service_uuid = "00000201-1C7F-4F9E-947B-43B7C00A9A08"
+# Characteristic OxiDeck writes to (write / write without response).
+# UNVERIFIED: the page lists it as 00000203-...; the rest of the UUID is taken
+# to be the service's.
+up_uuid = "00000203-1C7F-4F9E-947B-43B7C00A9A08"
+# Characteristic the device notifies on (read / notify). UNVERIFIED like
+# up_uuid (00000204-...).
+down_uuid = "00000204-1C7F-4F9E-947B-43B7C00A9A08"
+
+# Largest write or notification the device's BLE stack takes, bytes.
+value_max = 20
+
+# How a packet of the device's own protocol is cut into BLE values, and how
+# MAVLink rides in it. "crtp" is implemented in code (src-tauri/src/
+# crtp_tunnel.rs): a control byte (start bit, 2-bit packet id, 5-bit length)
+# in front of the packet, at most two values per packet.
+[framing]
+kind = "crtp"
+# Port and channel of the MAVLink tunnel (Oxipilot crates/crtp/src/tunnel.rs).
+tunnel_port = 10
+tunnel_channel = 0
+# MAVLink bytes per tunnel piece sent up: one header byte and 18 bytes fill
+# one 20-byte value exactly (the vehicle cuts its own stream the same way).
+piece = 18
+# The null packet (port 15, channel 3, reserved bits ignored): sent when
+# nothing else waits, it polls the vehicle for one downlink packet.
+null_header = 0xF3
+# How the 5-bit length field encodes the packet length (header and data):
+# "len-minus-one" (the rule as the page states it) or "len" (what the page's
+# own example shows, 0x95 for a 21-byte packet). UNVERIFIED: the page states
+# one and shows the other (plan section 1). If the device reads "len", it
+# would cut the last byte off every piece; the desk check is to watch the
+# vehicle's parameter download (CRC errors on every frame would mean the
+# other rule). The reader accepts both for packets that fit one value.
+length_rule = "len-minus-one"
+
+[timing]
+# Send a packet (the null packet when nothing waits) at least once per this
+# period, us. The vehicle sends downlink only as an answer to what it
+# receives, so this is the floor of the downlink rate (50 slots/s).
+poll_period_us = 20000
+# Spacing of uplink packets, us: at most 100 packets/s on average.
+# UNVERIFIED: the writes per second the adapter and the device take are
+# unknown until the desk (plan section 5); the plan needs about 52.
+uplink_spacing_us = 10000
+# Packets that may go up back to back after a pause: the vehicle keeps at
+# most four answer credits; more in one burst would earn no downlink slot.
+uplink_burst = 4
+# No downlink packet for this long: the link is reported silent, us (the
+# vehicle's own radio timeout).
+silent_us = 1000000
+# No downlink for this long while connected: drop the BLE connection and
+# connect again, us.
+reconnect_silence_us = 2000000
+# Time between connection attempts, us.
+reconnect_period_us = 2000000
+# Window over which the link quality (answers per packet sent) is measured, us.
+quality_window_us = 1000000
