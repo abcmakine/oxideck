@@ -32,7 +32,7 @@
 //! `PARAM_VALUE` is kept by index; `PARAM_SET` is answered by the vehicle with the value in
 //! effect, which replaces the stored one.
 //!
-//! **Position:** `LOCAL_POSITION_NED` is used as is. Without it,
+//! **Position:** `LOCAL_POSITION_NED` is used as is (NaN x/y: height only). Without it,
 //! `GLOBAL_POSITION_INT` gives north/east from latitude/longitude relative
 //! to the session's first fix (equirectangular, in `f64`) and down from
 //! `relative_alt`; the origin is taken again when the vehicle restarts
@@ -41,14 +41,29 @@
 //!
 //! **STATUSTEXT:** the frame carries the latest one; every one, in order,
 //! is handed out by [`TelemetrySource::drain_status`].
+//!
+//! **Pre-flight checklist:** STATUSTEXT, RC_CHANNELS, ATTITUDE and
+//! SYS_STATUS also feed [`Preflight`], which builds the checklist with the
+//! link, log and parameter state ([`TelemetrySource::preflight`]).
+//!
+//! **Vehicle logs:** LOG_ENTRY and LOG_DATA go to the [`LogClient`]; its
+//! LOG_REQUEST_* messages are sent from `step`, and a finished download is
+//! written to the file the user chose.
 
+use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
+use crate::hop::{Height, Hop, HopInput, HopPanel, HopSend};
+use crate::preflight::{Checklist, Preflight, VehicleView};
+use crate::sticks::{StickClock, Sticks, UI_FRESH_US};
+use crate::telemetry::HopCommand;
 use crate::telemetry::{
     AckOutcome, Command, CommandResult, Event, EventKind, FlightMode, FlightPhase, LinkState,
     ParamEntry, StatusText, TelemetryFrame, TelemetrySource,
 };
+use crate::vehicle_logs::{LogClient, LogCommand, LogPhase, LogStatus};
 use mavlink::dialects::common::{
-    COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavParamType,
-    MavResult, MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
+    COMMAND_LONG_DATA, HEARTBEAT_DATA, MANUAL_CONTROL_DATA, MavAutopilot, MavCmd, MavMessage,
+    MavModeFlag, MavParamType, MavResult, MavState, MavType, PARAM_REQUEST_LIST_DATA,
+    PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
 };
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
@@ -181,6 +196,10 @@ fn gcs_only(msg: &MavMessage) -> bool {
             | MavMessage::PARAM_SET(_)
             | MavMessage::PARAM_REQUEST_LIST(_)
             | MavMessage::PARAM_REQUEST_READ(_)
+            | MavMessage::LOG_REQUEST_LIST(_)
+            | MavMessage::LOG_REQUEST_DATA(_)
+            | MavMessage::LOG_REQUEST_END(_)
+            | MavMessage::LOG_ERASE(_)
     )
 }
 
@@ -218,6 +237,10 @@ pub struct MavlinkState {
     global_boot_ms: Option<u32>,
     /// When LOCAL_POSITION_NED last arrived.
     local_pos_us: Option<u64>,
+    /// What the pre-flight checklist is built from.
+    preflight: Preflight,
+    /// Listing and downloading the vehicle's flight logs.
+    logs: LogClient,
 }
 
 /// Most STATUSTEXT kinds remembered.
@@ -264,12 +287,50 @@ impl MavlinkState {
             origin: None,
             global_boot_ms: None,
             local_pos_us: None,
+            preflight: Preflight::new(),
+            logs: LogClient::default(),
         }
+    }
+
+    /// The pre-flight tracker (STATUSTEXT, RC, attitude, SYS_STATUS seen).
+    pub fn preflight_tracker(&self) -> &Preflight {
+        &self.preflight
+    }
+
+    /// The vehicle log client.
+    pub fn logs(&self) -> &LogClient {
+        &self.logs
+    }
+
+    /// The vehicle log client, to start, cancel or poll it.
+    pub fn logs_mut(&mut self) -> &mut LogClient {
+        &mut self.logs
     }
 
     /// Target vehicle (system, component).
     pub fn target(&self) -> Option<(u8, u8)> {
         self.target
+    }
+
+    /// When the last vehicle message arrived (`None`: none yet).
+    pub fn last_rx_us(&self) -> Option<u64> {
+        self.last_rx_us
+    }
+
+    /// When the last LOCAL_POSITION_NED with a height arrived.
+    pub fn local_position_us(&self) -> Option<u64> {
+        self.local_pos_us
+    }
+
+    /// Command answers not handed out yet (the hop reads them before the
+    /// UI takes them).
+    pub fn pending_results(&self) -> &[CommandResult] {
+        &self.results
+    }
+
+    /// STATUSTEXT lines not handed out yet, oldest first.
+    pub fn queued_status(&self) -> &[StatusText] {
+        &self.status_queue
     }
 
     /// Messages accepted from the vehicle's own system id so far.
@@ -454,6 +515,9 @@ impl MavlinkState {
                     f.armed = armed;
                     let t = if armed { "Armed" } else { "Disarmed" };
                     self.push(now_us, EventKind::Arming, t.into());
+                    if armed {
+                        self.logs.on_armed();
+                    }
                 }
                 let critical = hb.system_status == MavState::MAV_STATE_CRITICAL;
                 if critical != self.frame.vehicle_critical {
@@ -500,12 +564,25 @@ impl MavlinkState {
                 f.pitch_rad = a.pitch;
                 f.yaw_rad = a.yaw;
                 f.rate_rps = [a.rollspeed, a.pitchspeed, a.yawspeed];
+                self.preflight.attitude(now_us, a.roll, a.pitch);
             }
             MavMessage::LOCAL_POSITION_NED(p) => {
-                f.pos_ned_m = [p.x, p.y, p.z];
-                f.vel_ned_mps = [p.vx, p.vy, p.vz];
-                f.reported.position = true;
-                self.local_pos_us = Some(now_us);
+                // Height is `-z`. NaN x/y mean no horizontal fix: they are
+                // never copied (north/east stay 0 and are not reported). A
+                // NaN z is no height at all: the message is ignored.
+                if p.z.is_finite() {
+                    let horizontal = p.x.is_finite() && p.y.is_finite();
+                    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+                    f.pos_ned_m = if horizontal {
+                        [p.x, p.y, p.z]
+                    } else {
+                        [0.0, 0.0, p.z]
+                    };
+                    f.vel_ned_mps = [finite(p.vx), finite(p.vy), finite(p.vz)];
+                    f.reported.position = true;
+                    f.reported.horizontal = horizontal;
+                    self.local_pos_us = Some(now_us);
+                }
             }
             MavMessage::GLOBAL_POSITION_INT(g) => {
                 let local = self
@@ -520,6 +597,7 @@ impl MavlinkState {
                     self.origin = None;
                     if !local {
                         f.reported.position = false;
+                        f.reported.horizontal = false;
                     }
                 }
                 self.global_boot_ms = Some(g.time_boot_ms);
@@ -535,6 +613,7 @@ impl MavlinkState {
                         f32::from(g.vz) * 0.01,
                     ];
                     f.reported.position = true;
+                    f.reported.horizontal = true;
                 }
             }
             MavMessage::SERVO_OUTPUT_RAW(o) => {
@@ -576,6 +655,8 @@ impl MavlinkState {
                 } else {
                     u8::try_from(u16::from(r.rssi) * 100 / 254).unwrap_or(100)
                 };
+                self.preflight
+                    .rc(now_us, f.rc_channels, r.chancount, r.rssi);
             }
             MavMessage::SYS_STATUS(s) => {
                 if s.voltage_battery != u16::MAX {
@@ -589,6 +670,14 @@ impl MavlinkState {
                 } else {
                     0.0
                 };
+                self.preflight.sys_status(
+                    now_us,
+                    s.onboard_control_sensors_present.bits(),
+                    s.onboard_control_sensors_enabled.bits(),
+                    s.onboard_control_sensors_health.bits(),
+                    s.voltage_battery,
+                    s.battery_remaining,
+                );
             }
             MavMessage::STATUSTEXT(st) => {
                 let mut text = [0u8; 50];
@@ -598,6 +687,8 @@ impl MavlinkState {
                 let end = text.iter().position(|&b| b == 0).unwrap_or(50);
                 let msg = String::from_utf8_lossy(&text[..end]).into_owned();
                 let sev = st.severity as u8;
+                self.preflight.status(now_us, &msg);
+                self.logs.on_status_text(&msg);
                 if self.status_queue.len() >= STATUS_QUEUE_MAX {
                     self.status_queue.remove(0);
                 }
@@ -640,6 +731,8 @@ impl MavlinkState {
                     g.satellites_visible
                 };
             }
+            MavMessage::LOG_ENTRY(e) => self.logs.on_entry(now_us, e),
+            MavMessage::LOG_DATA(d) => self.logs.on_data(now_us, d),
             _ => {}
         }
         if self.target.is_some() {
@@ -745,6 +838,23 @@ impl MavlinkState {
     /// Drops the parameters received so far (the link was lost).
     pub fn forget_params(&mut self) {
         self.params.clear();
+    }
+
+    /// The link was lost: the vehicle may come back restarted, so what the
+    /// checklist knew is dropped and a log transfer stops.
+    pub fn link_lost(&mut self) {
+        self.preflight.clear();
+        self.logs.on_link_lost();
+    }
+
+    /// The parameters by name, only once the whole list has arrived.
+    pub fn params_by_name(&self) -> Option<BTreeMap<String, f32>> {
+        self.params_complete().then(|| {
+            self.params
+                .values()
+                .map(|(e, _)| (e.name.clone(), e.value))
+                .collect()
+        })
     }
 
     /// The whole list has arrived.
@@ -1006,6 +1116,19 @@ pub fn gcs_heartbeat() -> MavMessage {
     })
 }
 
+/// `MANUAL_CONTROL`: virtual sticks for `target_system` (AETR: pitch `x`,
+/// roll `y`, throttle `z` 0..1000, yaw `r`; no buttons).
+pub fn manual_control(target_system: u8, s: Sticks) -> MavMessage {
+    MavMessage::MANUAL_CONTROL(MANUAL_CONTROL_DATA {
+        x: s.x,
+        y: s.y,
+        z: s.z,
+        r: s.r,
+        buttons: 0,
+        target: target_system,
+    })
+}
+
 /// Encodes the message into a MAVLink 2 frame.
 pub fn encode(seq: u8, msg: &MavMessage) -> Vec<u8> {
     let mut out = Vec::with_capacity(64);
@@ -1040,6 +1163,16 @@ enum Transport {
         /// Bytes of a frame not complete yet (reads end anywhere).
         rx: FrameBuffer,
     },
+    /// MAVLink in a CRTP tunnel (port 10, channel 0) over a BLE carrier:
+    /// the Crazyflie link (`crtp_tunnel`, `ble_link`). Serviced on every
+    /// step: what arrived is read first, what is due is written last.
+    Tunnel {
+        link: Box<CarrierLink>,
+        /// The tunnelled stream, reassembled into frames.
+        rx: FrameBuffer,
+        /// The tunnel reported silence (no packet for 1 s).
+        silent: bool,
+    },
 }
 
 /// While there is no vehicle data on a serial source, the port is closed
@@ -1071,6 +1204,22 @@ pub struct MavlinkSource {
     ticket: Option<u32>,
     /// Next ticket number.
     next_ticket: u32,
+    /// The take-off / hover / land state machine.
+    hop: Hop,
+    /// Virtual sticks timing.
+    sticks: StickClock,
+    /// The operator's virtual sticks switch (on by default for the tunnel:
+    /// the plan streams from connect on; off for UDP and serial, where a
+    /// receiver may be the RC input).
+    sticks_on: bool,
+    /// Throttle of the last stick frame sent.
+    last_throttle: Option<i16>,
+    /// When the page last pinged (source time).
+    ui_ping_us: Option<u64>,
+    /// The latest "arm refused: ..." / "refused: ..." line and its time.
+    refusal: Option<(u64, String)>,
+    /// The kill's first forced disarm went out (later ones are repeats).
+    kill_repeat: bool,
 }
 
 /// The UDP flavour keeps its old name for callers and tests.
@@ -1106,6 +1255,35 @@ impl MavlinkSource {
         ))
     }
 
+    /// Connects to a Crazyflie over Bluetooth LE (device id from
+    /// [`crate::ble_link::scan`]) and runs MAVLink in its CRTP tunnel.
+    ///
+    /// # Errors
+    /// The Bluetooth thread could not start.
+    pub fn open_ble(id: &str) -> Result<Self, String> {
+        let carrier = crate::ble_link::BleCarrier::start(id)?;
+        Ok(Self::open_tunnel(
+            Box::new(carrier),
+            format!("MAVLink over Bluetooth (Crazyflie {id}): connecting"),
+        ))
+    }
+
+    /// MAVLink in a CRTP tunnel over any carrier (the Bluetooth one, or a
+    /// test's fake vehicle). Virtual sticks start switched on.
+    pub fn open_tunnel(carrier: Box<dyn GattCarrier>, text: String) -> Self {
+        let mut s = Self::with(
+            Transport::Tunnel {
+                link: Box::new(CarrierLink::new(carrier)),
+                rx: FrameBuffer::default(),
+                silent: false,
+            },
+            "mavlink-ble",
+            text,
+        );
+        s.sticks_on = true;
+        s
+    }
+
     fn with(transport: Transport, source: &'static str, text: String) -> Self {
         let mut state = MavlinkState::new();
         state.frame.source = source;
@@ -1135,6 +1313,13 @@ impl MavlinkSource {
             param_sync: None,
             ticket: None,
             next_ticket: 1,
+            hop: Hop::new(),
+            sticks: StickClock::default(),
+            sticks_on: false,
+            last_throttle: None,
+            ui_ping_us: None,
+            refusal: None,
+            kill_repeat: false,
         }
     }
 
@@ -1175,6 +1360,7 @@ impl MavlinkSource {
         match &self.transport {
             Transport::Udp { socket, .. } => socket.local_addr(),
             Transport::Serial { .. } => Err(std::io::Error::other("serial source has no address")),
+            Transport::Tunnel { .. } => Err(std::io::Error::other("tunnel source has no address")),
         }
     }
 
@@ -1182,6 +1368,7 @@ impl MavlinkSource {
         match &self.transport {
             Transport::Udp { peer, .. } => peer.is_some(),
             Transport::Serial { port, .. } => port.is_some(),
+            Transport::Tunnel { link, .. } => link.connected(),
         }
     }
 
@@ -1198,7 +1385,7 @@ impl MavlinkSource {
         }
         let bytes = encode(self.seq, msg);
         self.seq = self.seq.wrapping_add(1);
-        match &self.transport {
+        match &mut self.transport {
             Transport::Udp { socket, peer } => {
                 let peer =
                     peer.ok_or("No data from the vehicle yet; the target address is unknown")?;
@@ -1213,6 +1400,14 @@ impl MavlinkSource {
                     .map_err(|e| format!("serial write failed: {e}")),
                 None => Err(format!("{name} is not there (vehicle restarting?)")),
             },
+            Transport::Tunnel { link, .. } => {
+                // Sticks and commands before parameter traffic.
+                let urgent = matches!(
+                    msg,
+                    MavMessage::MANUAL_CONTROL(_) | MavMessage::COMMAND_LONG(_)
+                );
+                link.send(&bytes, urgent)
+            }
         }
     }
 
@@ -1263,6 +1458,34 @@ impl MavlinkSource {
         }
     }
 
+    /// Sends what the log client asks for, writes a finished download and
+    /// logs the end of every log operation.
+    fn pump_logs(&mut self) {
+        let before = self.state.logs().status().phase;
+        for m in self.state.logs_mut().poll(self.time_us) {
+            let _ = self.send(&m);
+        }
+        if let Some((path, bytes)) = self.state.logs_mut().take_finished() {
+            let r = std::fs::write(&path, &bytes).map_err(|e| e.to_string());
+            self.state.logs_mut().saved(&path, r);
+        }
+        let st = self.state.logs().status();
+        if st.phase == before {
+            return;
+        }
+        let (kind, text) = match st.phase {
+            LogPhase::Idle => (EventKind::Link, format!("Vehicle logs: {}", st.message)),
+            LogPhase::Done => (EventKind::Link, format!("Vehicle log {}", st.message)),
+            LogPhase::Failed => (
+                EventKind::Rejected,
+                format!("Vehicle log transfer failed: {}", st.message),
+            ),
+            LogPhase::Cancelled => (EventKind::Link, "Vehicle log transfer cancelled".into()),
+            LogPhase::Listing | LogPhase::Downloading | LogPhase::Saving => return,
+        };
+        self.state.push(self.time_us, kind, text);
+    }
+
     /// Drains whatever arrived (never blocks for long).
     fn receive(&mut self) {
         let mut buf = [0u8; 2048];
@@ -1309,6 +1532,208 @@ impl MavlinkSource {
                     }
                 }
             }
+            Transport::Tunnel { link, rx, silent } => {
+                let (bytes, notes) = link.receive(self.time_us);
+                for n in notes {
+                    self.state.push(self.time_us, EventKind::Link, n);
+                }
+                if !link.connected() {
+                    rx.clear();
+                }
+                if !bytes.is_empty() {
+                    let rec = &mut self.rec;
+                    self.state
+                        .apply_stream_with(self.time_us, rx, &bytes, |h, m| {
+                            if let Some(r) = rec.as_mut() {
+                                r.message(*h, m);
+                            }
+                        });
+                }
+                let quiet = link.connected()
+                    && link
+                        .stats(self.time_us)
+                        .silent_us
+                        .is_some_and(|s| s > crate::crazyflie::LINK_SILENT_US);
+                if quiet != *silent {
+                    *silent = quiet;
+                    let t = if quiet {
+                        "Tunnel silent: no packet from the vehicle for 1 s"
+                    } else {
+                        "Tunnel: packets from the vehicle again"
+                    };
+                    self.state.push(self.time_us, EventKind::Link, t.into());
+                }
+            }
+        }
+    }
+
+    /// Tunnel only: writes what is due (pieces, null packets) at the end
+    /// of a step, so this step's commands and sticks go out now.
+    fn flush(&mut self) {
+        if let Transport::Tunnel { link, .. } = &mut self.transport {
+            link.flush(self.time_us);
+        }
+    }
+
+    /// The tunnel's measurements (`None` for UDP and serial).
+    pub fn link_stats(&self) -> Option<LinkStats> {
+        match &self.transport {
+            Transport::Tunnel { link, .. } => Some(link.stats(self.time_us)),
+            _ => None,
+        }
+    }
+
+    fn ui_alive(&self) -> bool {
+        self.ui_ping_us
+            .is_some_and(|t| self.time_us.saturating_sub(t) <= UI_FRESH_US)
+    }
+
+    /// The reported height, from LOCAL_POSITION_NED only.
+    fn height(&self) -> Option<Height> {
+        let t = self.state.local_position_us()?;
+        let f = self.state.frame();
+        Some(Height {
+            height_m: f.altitude_m(),
+            climb_mps: f.climb_rate_mps(),
+            age_us: self.time_us.saturating_sub(t),
+        })
+    }
+
+    /// Why Take off cannot start now (`Ok`: it can).
+    fn hop_gate(&self) -> Result<(), String> {
+        let now = self.time_us;
+        if self.state.link_state(now) != LinkState::Connected {
+            return Err("no link to the vehicle".into());
+        }
+        if !self.connected() {
+            return Err("the transport is not connected".into());
+        }
+        if self.state.frame().armed {
+            return Err("the vehicle is armed: a hop starts on the ground, disarmed".into());
+        }
+        if !self.ui_alive() {
+            return Err("the OxiDeck page is not pinging the back end".into());
+        }
+        if !self.sticks.running(now) {
+            return Err("virtual sticks are not streaming: switch Sticks on".into());
+        }
+        let c = self.preflight();
+        if let Some(p) = &c.prearm {
+            return Err(format!("the vehicle would refuse to arm: {p}"));
+        }
+        if !c.ready {
+            let open: Vec<String> = c
+                .items
+                .iter()
+                .filter(|i| i.state != crate::preflight::CheckState::Ready)
+                .map(|i| format!("{} ({})", i.label, i.reason))
+                .collect();
+            return Err(format!("pre-flight card not green: {}", open.join("; ")));
+        }
+        Ok(())
+    }
+
+    /// Runs the hop for this step and sends what it asks for.
+    fn run_hop(&mut self) -> crate::hop::HopOutput {
+        // The latest refusal line, before the UI drains the queue.
+        if let Some(s) = self
+            .state
+            .queued_status()
+            .iter()
+            .rev()
+            .find(|s| s.text.starts_with("arm refused:") || s.text.starts_with("refused:"))
+        {
+            self.refusal = Some((s.time_us, s.text.clone()));
+        }
+        let f = *self.state.frame();
+        let height = self.height();
+        let results = self.state.pending_results().to_vec();
+        let input = HopInput {
+            now_us: self.time_us,
+            telemetry_age_us: self
+                .state
+                .last_rx_us()
+                .map(|t| self.time_us.saturating_sub(t)),
+            armed: f.armed,
+            mode: f.reported.mode.then_some(f.mode),
+            height,
+            tilt_rad: crate::hop::tilt_rad(f.roll_rad, f.pitch_rad),
+            results: &results,
+            refusal: self.refusal.as_ref().map(|(t, s)| (*t, s.as_str())),
+            link_up: self.connected(),
+            ui_alive: self.ui_alive(),
+        };
+        let before = self.hop.phase();
+        let out = self.hop.update(&input);
+        if let Some(send) = out.send {
+            let r = match send {
+                HopSend::Arm => self.hop_command(Command::Arm),
+                HopSend::AltHold => self.hop_command(Command::SetMode(FlightMode::AltHold)),
+                HopSend::Land => self.hop_command(Command::SetMode(FlightMode::Land)),
+                // The first forced disarm is logged and ticketed; the
+                // repeats every 100 ms go out quietly.
+                HopSend::Kill
+                    if self.hop.phase() == crate::hop::HopPhase::Kill && self.kill_repeat =>
+                {
+                    self.state
+                        .target()
+                        .ok_or_else(|| "no vehicle HEARTBEAT yet".to_string())
+                        .and_then(|t| self.send(&force_disarm_command(t)))
+                        .map(|()| None)
+                }
+                HopSend::Kill => {
+                    self.kill_repeat = true;
+                    self.hop_command(Command::ForceDisarm)
+                }
+            };
+            self.hop.sent(self.time_us, f.armed, r);
+        }
+        let after = self.hop.phase();
+        if after != before {
+            if after != crate::hop::HopPhase::Kill {
+                self.kill_repeat = false;
+            }
+            let st = self.hop.status(self.time_us);
+            let kind = match after {
+                crate::hop::HopPhase::Aborted | crate::hop::HopPhase::Killed => EventKind::Failsafe,
+                _ => EventKind::ModeChange,
+            };
+            let why = st.reason.map(|r| format!(" ({r})")).unwrap_or_default();
+            self.state
+                .push(self.time_us, kind, format!("Hop: {}{why}", st.step));
+        }
+        out
+    }
+
+    /// Sends a command for the hop; its ticket, or why it was not sent.
+    fn hop_command(&mut self, cmd: Command) -> Result<Option<u32>, String> {
+        self.command(cmd)?;
+        Ok(self.ticket.take())
+    }
+
+    /// Sends a stick frame when one is due; stops the stream when the hop
+    /// or the rules say so.
+    fn run_sticks(&mut self, out: crate::hop::HopOutput) {
+        let want = if out.stop_sticks {
+            None
+        } else if let Some(z) = out.throttle {
+            Some(Sticks::throttle(z))
+        } else if self.sticks_on {
+            Some(Sticks::NEUTRAL)
+        } else {
+            None
+        };
+        let allowed = self.connected() && self.ui_alive();
+        match (want, allowed, self.state.target()) {
+            (Some(s), true, Some((sys, _))) => {
+                if self.sticks.due(self.time_us) && self.send(&manual_control(sys, s)).is_ok() {
+                    self.last_throttle = Some(s.z);
+                }
+            }
+            _ => {
+                self.sticks.stop();
+                self.last_throttle = None;
+            }
         }
     }
 }
@@ -1352,6 +1777,7 @@ impl TelemetrySource for MavlinkSource {
                 // watchdog reset, new firmware): what it has is read again
                 // rather than trusted from before the silence.
                 self.state.forget_params();
+                self.state.link_lost();
                 self.param_sync = None;
             }
             self.last_link = link;
@@ -1366,6 +1792,10 @@ impl TelemetrySource for MavlinkSource {
         if link == LinkState::Connected {
             self.sync_params();
         }
+        self.pump_logs();
+        let hop = self.run_hop();
+        self.run_sticks(hop);
+        self.flush();
         let mut f = *self.state.frame();
         f.time_us = self.time_us;
         f.link = link;
@@ -1409,6 +1839,137 @@ impl TelemetrySource for MavlinkSource {
         if let Some(r) = self.rec.as_mut() {
             r.events(events);
         }
+    }
+
+    fn preflight(&self) -> Checklist {
+        let params = self.state.params_by_name();
+        self.state.preflight_tracker().evaluate(&VehicleView {
+            now_us: self.time_us,
+            linked: self.state.link_state(self.time_us) == LinkState::Connected,
+            gcs_log: self.rec.is_some(),
+            critical: self.state.frame().vehicle_critical,
+            params: params.as_ref(),
+            params_progress: self.state.param_progress(),
+        })
+    }
+
+    fn log_command(&mut self, cmd: LogCommand) -> Result<(), String> {
+        let now = self.time_us;
+        let armed = self.state.frame().armed;
+        let target = self.state.target();
+        let r = match cmd {
+            LogCommand::Cancel => {
+                self.state.logs_mut().cancel();
+                Ok(())
+            }
+            _ if self.state.link_state(now) != LinkState::Connected => {
+                Err("no link to the vehicle".to_string())
+            }
+            LogCommand::List => match target {
+                None => Err("no vehicle HEARTBEAT yet".into()),
+                Some(t) => self.state.logs_mut().start_list(now, t, armed),
+            },
+            LogCommand::Download { entry, path } => match target {
+                None => Err("no vehicle HEARTBEAT yet".into()),
+                Some(t) => {
+                    let label = format!(
+                        "Vehicle log {} download started ({} bytes) to {}",
+                        entry.id,
+                        entry.size,
+                        path.display()
+                    );
+                    let r = self
+                        .state
+                        .logs_mut()
+                        .start_download(now, t, armed, entry, path);
+                    if r.is_ok() {
+                        self.state.push(now, EventKind::Link, label);
+                    }
+                    r
+                }
+            },
+        };
+        // The first request goes out now rather than on the next tick.
+        self.pump_logs();
+        r
+    }
+
+    fn log_status(&self) -> Option<LogStatus> {
+        Some(self.state.logs().status())
+    }
+
+    fn hop(&mut self, cmd: HopCommand) -> Result<(), String> {
+        let now = self.time_us;
+        let r = match cmd {
+            HopCommand::Start(settings) => {
+                let gate = self.hop_gate();
+                self.hop.start(now, settings, gate).map(|()| {
+                    format!(
+                        "Hop: Take off pressed: {:.2} m, hover {:.0} s, climb at most {:.1} s",
+                        settings.height_m, settings.hover_s, settings.climb_s
+                    )
+                })
+            }
+            HopCommand::Land => self.hop.land(now).map(|()| "Hop: Land pressed".to_string()),
+            HopCommand::Kill => {
+                self.hop.kill(now);
+                Ok("Hop: KILL pressed: forced disarm repeating".to_string())
+            }
+            HopCommand::Sticks(on) => {
+                self.sticks_on = on;
+                Ok(format!(
+                    "Virtual sticks {}",
+                    if on {
+                        "on (neutral, throttle down)"
+                    } else {
+                        "off"
+                    }
+                ))
+            }
+        };
+        match &r {
+            Ok(t) => self.state.push(now, EventKind::Link, t.clone()),
+            Err(e) => self
+                .state
+                .push(now, EventKind::Rejected, format!("Hop refused: {e}")),
+        }
+        // A kill goes out now, not on the next tick.
+        if cmd == HopCommand::Kill {
+            let out = self.run_hop();
+            self.run_sticks(out);
+            self.flush();
+        }
+        r.map(|_| ())
+    }
+
+    fn hop_panel(&self) -> Option<HopPanel> {
+        let f = self.state.frame();
+        let now = self.time_us;
+        let h = self.height();
+        #[allow(clippy::cast_precision_loss, reason = "seconds")]
+        let age = h.map(|h| h.age_us as f32 * 1e-6);
+        Some(HopPanel {
+            hop: self.hop.status(now),
+            start_blocked: if self.hop.phase().startable() {
+                self.hop_gate().err()
+            } else {
+                Some("a hop is running".into())
+            },
+            sticks_on: self.sticks_on,
+            sticks_streaming: self.sticks.running(now),
+            sticks_hz: self.sticks.rate_hz(now),
+            throttle: self.last_throttle,
+            height_m: h.map(|h| h.height_m),
+            height_age_s: age,
+            battery_v: f.reported.battery.then_some(f.battery_v),
+            battery_pct: f.reported.battery_pct.then_some(f.battery_pct),
+            armed: f.armed,
+            link: self.link_stats(),
+        })
+    }
+
+    fn ui_ping(&mut self) {
+        self.ui_ping_us = Some(self.time_us);
     }
 
     fn command(&mut self, cmd: Command) -> Result<(), String> {

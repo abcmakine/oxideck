@@ -138,7 +138,76 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("set_param", { name, value }); return null; } catch (e) { return String(e); }
     },
 
-    // Source: "mavlink" (UDP) | "serial" (USB / serial). Needs the app.
+    // Pre-flight checklist ({state, ready, items: [{id, label, state,
+    // reason, source}]}); null in the browser page (no data source).
+    async preflight() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("preflight"); } catch (e) { return null; }
+    },
+
+    // Vehicle flight logs (MAVLink LOG_*). Each resolves with null when
+    // started, else the reason; progress comes from logStatus().
+    async logList() {
+      if (!hasTauri) return "Vehicle logs need the OxiDeck app and MAVLink";
+      try { await tauri.core.invoke("log_list"); return null; } catch (e) { return String(e); }
+    },
+    // Opens the "Save as" dialog, then downloads; resolves with "" when the
+    // user closed the dialog.
+    async logDownload(entry) {
+      if (!hasTauri) return "Vehicle logs need the OxiDeck app and MAVLink";
+      try {
+        const started = await tauri.core.invoke("log_download", { id: entry.id, size: entry.size, timeUtc: entry.time_utc });
+        return started ? null : "";
+      } catch (e) { return String(e); }
+    },
+    async logCancel() {
+      if (!hasTauri) return null;
+      try { await tauri.core.invoke("log_cancel"); return null; } catch (e) { return String(e); }
+    },
+    async logStatus() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("log_status"); } catch (e) { return null; }
+    },
+    async logReveal() {
+      if (!hasTauri) return "Needs the OxiDeck app";
+      try { await tauri.core.invoke("log_reveal"); return null; } catch (e) { return String(e); }
+    },
+
+    // Bluetooth LE: Crazyflies advertising nearby ([{id, name, rssi}]);
+    // listens about 2.5 s, connects nothing.
+    async bleScan() {
+      if (!hasTauri) return { error: "Bluetooth needs the OxiDeck app", devices: [] };
+      try { return { error: null, devices: await tauri.core.invoke("ble_scan") }; }
+      catch (e) { return { error: String(e), devices: [] }; }
+    },
+
+    // Hop panel. hopPing() tells the back end the page is alive (virtual
+    // sticks stop 300 ms after the last ping) and returns what the panel
+    // shows (null without a MAVLink source). The others resolve with null
+    // when done, else the reason.
+    async hopPing() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("hop_ping"); } catch (e) { return null; }
+    },
+    async hopStart(heightM, hoverS, climbS) {
+      if (!hasTauri) return "The hop needs the OxiDeck app";
+      try { await tauri.core.invoke("hop_start", { heightM, hoverS, climbS }); return null; } catch (e) { return String(e); }
+    },
+    async hopLand() {
+      if (!hasTauri) return "The hop needs the OxiDeck app";
+      try { await tauri.core.invoke("hop_land"); return null; } catch (e) { return String(e); }
+    },
+    async hopKill() {
+      if (!hasTauri) return "KILL needs the OxiDeck app";
+      try { await tauri.core.invoke("hop_kill"); return null; } catch (e) { return String(e); }
+    },
+    async sticks(on) {
+      if (!hasTauri) return "Virtual sticks need the OxiDeck app";
+      try { await tauri.core.invoke("sticks_enable", { on }); return null; } catch (e) { return String(e); }
+    },
+
+    // Source: "mavlink" (UDP) | "serial" (USB / serial) | "ble" (Bluetooth,
+    // addr = device id from bleScan). Needs the app.
     async selectSource(kind, addr) {
       if (!hasTauri) return "The browser page cannot open MAVLink connections; run the OxiDeck app";
       try { await tauri.core.invoke("select_source", { kind, addr }); return null; }

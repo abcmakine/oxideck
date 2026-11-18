@@ -4,9 +4,19 @@
 //! Modules:
 //! - [`telemetry`]: source-independent types (frame, events, commands,
 //!   command answers) and the `TelemetrySource` contract,
-//! - [`mavlink_link`]: the MAVLink 2 source over UDP or a serial / USB port,
+//! - [`mavlink_link`]: the MAVLink 2 source over UDP, a serial / USB port
+//!   or the Crazyflie's CRTP tunnel,
+//! - [`crazyflie`]: the Crazyflie profile (BLE UUIDs, fragmentation, CRTP
+//!   tunnel port, poll pacing), [`crtp_tunnel`]: MAVLink in CRTP over a
+//!   carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
+//! - [`sticks`]: the virtual sticks stream, [`hop`]: the take-off / hover
+//!   / land state machine,
 //! - [`hub`]: the active source and the event backlog,
 //! - [`recorder`]: the GCS log (`.tlog`) of every connection,
+//! - [`preflight`]: the pre-flight checklist built from what the vehicle
+//!   reports,
+//! - [`vehicle_logs`]: listing and downloading the vehicle's flight logs
+//!   (MAVLink LOG_* protocol),
 //! - [`mcp`]: the read-only AI interface (MCP over HTTP on localhost),
 //! - [`webview_dir`]: picks a writable WebView2 data folder.
 //!
@@ -19,18 +29,25 @@
 //! License: GPL-3.0-or-later + commercial (README "License"). It does not
 //! depend on the core crates (core-*, oxi-log...) for now: the contract is MAVLink 2.
 
+pub mod ble_link;
+pub mod crazyflie;
+pub mod crtp_tunnel;
+pub mod hop;
 pub mod hub;
 pub mod mavlink_link;
 pub mod mcp;
+pub mod preflight;
 pub mod recorder;
+pub mod sticks;
 pub mod telemetry;
+pub mod vehicle_logs;
 pub mod webview_dir;
 
 use hub::{Hub, SourceKind};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
-use telemetry::{Command, Event, FlightMode};
+use telemetry::{Command, Event, FlightMode, HopCommand};
 
 /// Telemetry send period (~30 Hz).
 pub const TICK: Duration = Duration::from_micros(33_333);
@@ -91,6 +108,57 @@ fn serial_ports() -> Vec<String> {
     mavlink_link::serial_ports()
 }
 
+/// Crazyflies advertising nearby (listens about 2.5 s). Runs off the UI
+/// thread; nothing is connected.
+#[tauri::command]
+async fn ble_scan() -> Result<Vec<ble_link::BleDevice>, String> {
+    tauri::async_runtime::spawn_blocking(ble_link::scan)
+        .await
+        .map_err(|e| format!("Bluetooth scan: {e}"))?
+}
+
+/// Take off: the operator's press with the confirmed settings.
+#[tauri::command]
+fn hop_start(
+    state: tauri::State<'_, AppState>,
+    height_m: f32,
+    hover_s: f32,
+    climb_s: f32,
+) -> Result<(), String> {
+    state.hub().hop(HopCommand::Start(hop::HopSettings {
+        height_m,
+        hover_s,
+        climb_s,
+    }))
+}
+
+/// Land the running hop.
+#[tauri::command]
+fn hop_land(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().hop(HopCommand::Land)
+}
+
+/// KILL: forced disarm repeated until disarmed (no confirmation).
+#[tauri::command]
+fn hop_kill(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().hop(HopCommand::Kill)
+}
+
+/// The virtual sticks switch.
+#[tauri::command]
+fn sticks_enable(state: tauri::State<'_, AppState>, on: bool) -> Result<(), String> {
+    state.hub().hop(HopCommand::Sticks(on))
+}
+
+/// The page pings every 100 ms; sticks stop when it does not (300 ms).
+/// Returns what the Hop panel shows.
+#[tauri::command]
+fn hop_ping(state: tauri::State<'_, AppState>) -> Option<hop::HopPanel> {
+    let mut hub = state.hub();
+    hub.ui_ping();
+    hub.hop_panel()
+}
+
 #[tauri::command]
 fn save_params(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::SaveParams)
@@ -144,6 +212,144 @@ fn params(state: tauri::State<'_, AppState>) -> Vec<telemetry::ParamEntry> {
 #[tauri::command]
 fn event_backlog(state: tauri::State<'_, AppState>) -> Vec<Event> {
     state.hub().backlog()
+}
+
+/// The pre-flight checklist now (polled by the VEHICLE Summary card).
+#[tauri::command]
+fn preflight(state: tauri::State<'_, AppState>) -> preflight::Checklist {
+    state.hub().preflight()
+}
+
+/// Lists the logs on the vehicle; the answer comes through `log_status`.
+#[tauri::command]
+fn log_list(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().log_command(vehicle_logs::LogCommand::List)
+}
+
+/// Asks where to save log `id` (a native "Save as" dialog, `.oxl`), then
+/// downloads it there. `Ok(false)`: the user closed the dialog.
+#[tauri::command]
+async fn log_download(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    id: u16,
+    size: u32,
+    time_utc: u32,
+) -> Result<bool, String> {
+    let Some(path) = choose_log_file(&window, id) else {
+        return Ok(false);
+    };
+    let entry = vehicle_logs::LogEntry { id, size, time_utc };
+    state
+        .hub()
+        .log_command(vehicle_logs::LogCommand::Download { entry, path })?;
+    Ok(true)
+}
+
+/// Stops a log list or download (the vehicle's session is ended).
+#[tauri::command]
+fn log_cancel(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().log_command(vehicle_logs::LogCommand::Cancel)
+}
+
+/// The vehicle log client's state (`null` without a MAVLink source).
+#[tauri::command]
+fn log_status(state: tauri::State<'_, AppState>) -> Option<vehicle_logs::LogStatus> {
+    state.hub().log_status()
+}
+
+/// Shows the last saved vehicle log in the file manager. Only that file:
+/// the path comes from the back end, never from the page.
+#[tauri::command]
+fn log_reveal(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    let path = state
+        .hub()
+        .log_status()
+        .and_then(|s| s.path)
+        .ok_or("no log saved in this connection")?;
+    reveal(std::path::Path::new(&path))
+}
+
+/// The file name offered for log `id`.
+pub fn default_log_name(id: u16) -> String {
+    format!("oxipilot-log-{id}.oxl")
+}
+
+/// `path` with the `.oxl` extension (added when the user typed none or
+/// another one).
+pub fn with_oxl(path: std::path::PathBuf) -> std::path::PathBuf {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("oxl"))
+    {
+        path
+    } else {
+        let mut s = path.into_os_string();
+        s.push(".oxl");
+        s.into()
+    }
+}
+
+#[cfg(windows)]
+fn choose_log_file(window: &tauri::WebviewWindow, id: u16) -> Option<std::path::PathBuf> {
+    let start = dirs_documents().join("OxiDeck").join("vehicle-logs");
+    let _ = std::fs::create_dir_all(&start);
+    rfd::FileDialog::new()
+        .set_title("Save the vehicle log")
+        .set_directory(&start)
+        .set_file_name(default_log_name(id))
+        .add_filter("Oxipilot log", &["oxl"])
+        .set_parent(window)
+        .save_file()
+        .map(with_oxl)
+}
+
+/// Without a native dialog backend: the documents folder, fixed name.
+#[cfg(not(windows))]
+fn choose_log_file(_window: &tauri::WebviewWindow, id: u16) -> Option<std::path::PathBuf> {
+    let dir = dirs_documents().join("OxiDeck").join("vehicle-logs");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join(default_log_name(id)))
+}
+
+/// The user's documents folder (where the GCS log goes too).
+fn dirs_documents() -> std::path::PathBuf {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map_or_else(
+            || std::path::PathBuf::from("."),
+            |h| std::path::PathBuf::from(h).join("Documents"),
+        )
+}
+
+#[cfg(windows)]
+fn reveal(path: &std::path::Path) -> Result<(), String> {
+    // Explorer selects the file in its folder.
+    std::process::Command::new("explorer")
+        .arg(format!("/select,{}", path.display()))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open Explorer: {e}"))
+}
+
+#[cfg(target_os = "macos")]
+fn reveal(path: &std::path::Path) -> Result<(), String> {
+    std::process::Command::new("open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open Finder: {e}"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn reveal(path: &std::path::Path) -> Result<(), String> {
+    let dir = path.parent().ok_or("the file has no folder")?;
+    std::process::Command::new("xdg-open")
+        .arg(dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open the folder: {e}"))
 }
 
 /// Thread that advances the source at a fixed rate and emits events to the front end.
@@ -200,6 +406,10 @@ impl mcp::Context for AppState {
 
     fn params(&self) -> serde_json::Value {
         serde_json::to_value(self.hub().params()).unwrap_or_default()
+    }
+
+    fn preflight(&self) -> serde_json::Value {
+        serde_json::to_value(self.hub().preflight()).unwrap_or_default()
     }
 
     fn logs(&self) -> serde_json::Value {
@@ -368,7 +578,19 @@ pub fn run() {
             motor_test,
             set_param,
             params,
-            event_backlog
+            event_backlog,
+            preflight,
+            log_list,
+            log_download,
+            log_cancel,
+            log_status,
+            log_reveal,
+            ble_scan,
+            hop_start,
+            hop_land,
+            hop_kill,
+            sticks_enable,
+            hop_ping
         ])
         .run(tauri::generate_context!())
         .expect("could not start the Tauri application");

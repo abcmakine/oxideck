@@ -344,6 +344,38 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .card.wide { grid-row: span 2; }
 .card-body { padding-bottom: 6px; }
 .card .pnote { padding: 6px 12px; }
+/* Pre-flight checklist */
+#card-preflight.pf-green { border-color: var(--ok); }
+.pf-sum { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 10px; padding: 6px 8px;
+  border-left: 3px solid var(--warn); background: rgba(224, 176, 48, .08); }
+.pf-sum b { letter-spacing: .08em; color: var(--warn); }
+.pf-sum span { color: var(--text-dim); }
+.pf-sum.pf-Ready { border-left-color: var(--ok); background: rgba(76, 175, 80, .12); }
+.pf-sum.pf-Ready b { color: var(--ok); }
+.pf-sum.pf-NotReady { border-left-color: var(--bad); background: rgba(224, 80, 80, .1); }
+.pf-sum.pf-NotReady b { color: var(--bad); }
+.pf-prearm { margin: 0 10px 6px; padding: 4px 8px; border-left: 3px solid var(--bad); color: var(--text-dim); }
+.pf-prearm b { color: var(--bad); font-weight: 600; }
+.pf-item { display: grid; grid-template-columns: 14px 1fr auto; column-gap: 4px; padding: 2px 10px 2px 14px; align-items: start; }
+.pf-item i { width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; background: var(--warn); }
+.pf-item.pf-Ready i { background: var(--ok); }
+.pf-item.pf-NotReady i { background: var(--bad); }
+.pf-item span { color: var(--text-dim); }
+.pf-item b { font-family: var(--mono); font-weight: 400; }
+.pf-item b.good { color: var(--ok); } .pf-item b.warn { color: var(--warn); } .pf-item b.bad { color: var(--bad); }
+.pf-item small { grid-column: 2 / 4; color: var(--text-faint); font-size: 11px; }
+/* Vehicle flight logs */
+.lgtools { display: flex; gap: 6px; align-items: center; padding: 6px 10px; color: var(--text-dim); font-size: 11px; }
+.lgtools .btn, .lgrow .btn { background: var(--bg-1); color: var(--text); border: 1px solid var(--line);
+  border-radius: 3px; height: 22px; padding: 0 10px; cursor: pointer; font-size: 11px; }
+.lgtools .btn:hover:not(:disabled), .lgrow .btn:hover:not(:disabled) { border-color: var(--accent); }
+.lgtools .btn:disabled, .lgrow .btn:disabled { color: var(--text-faint); cursor: default; }
+.lgrow { display: grid; grid-template-columns: 1fr 90px 150px 90px; gap: 6px; align-items: center; padding: 2px 10px 2px 16px; min-height: 24px; }
+.lgrow b { font-family: var(--mono); font-weight: 400; }
+.lgrow span { color: var(--text-dim); font-family: var(--mono); }
+.lgrow.lghead span { font-family: var(--font); font-size: 10px; letter-spacing: .06em; color: var(--text-faint); }
+.lgrow.sel { background: var(--accent-soft); }
+.lgbar { height: 8px; }
 .prow b.na { color: var(--text-faint); font-family: var(--font); font-style: italic; }
 .src { font-size: 10px; color: var(--text-faint); padding: 0 10px 2px 16px; }
 .chain { display: flex; flex-direction: column; gap: 0; padding: 6px 12px; }
@@ -455,3 +487,29 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .side.done svg .body { stroke: #4caf50; }
 .side.done svg .nose { fill: #4caf50; }
 .side.done span { color: #4caf50; }
+
+/* ---------- hop panel and kill (FLIGHT viewport, status bar) ---------- */
+#hop-panel { position: absolute; right: 10px; top: 140px; width: 220px; font-family: var(--mono); color: var(--text-dim);
+  background: rgba(27, 28, 31, .8); border: 1px solid var(--line-soft); padding: 6px 10px 8px; border-radius: 3px; z-index: 2; }
+#hop-panel[hidden] { display: none; }
+#hop-panel .hud-row { grid-template-columns: 40px 1fr 30px; }
+.hop-head { font-size: 10px; letter-spacing: .08em; color: var(--text-faint); display: flex; justify-content: space-between; }
+.hop-head b { color: var(--text); font-weight: 500; letter-spacing: 0; }
+#hop-panel.active .hop-head b { color: var(--accent); }
+.hop-step { font-family: var(--font); font-size: 11px; color: var(--text); margin: 3px 0 5px; min-height: 28px; }
+.hop-settings { display: grid; gap: 2px; margin: 6px 0; font-family: var(--font); font-size: 11px; }
+.hop-settings label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.hop-settings input { width: 56px; background: var(--bg-0); color: var(--text); border: 1px solid var(--line); border-radius: 2px;
+  font-family: var(--mono); padding: 1px 4px; }
+.hop-why, .hop-blocked { font-family: var(--font); font-size: 11px; margin: 4px 0; padding: 3px 6px; border-left: 3px solid var(--warn);
+  background: rgba(224, 176, 48, .08); color: var(--text); max-height: 90px; overflow: auto; }
+.hop-why.bad { border-left-color: var(--bad); background: rgba(224, 80, 80, .1); }
+.hop-why[hidden], .hop-blocked[hidden] { display: none; }
+.hop-kill, .sb-kill { background: #a8262a; color: #fff; border: 1px solid var(--bad); border-radius: 3px; cursor: pointer;
+  font-weight: 700; letter-spacing: .1em; }
+.hop-kill { width: 100%; height: 34px; margin-top: 4px; font-size: 14px; }
+.sb-kill { height: 18px; padding: 0 14px; font-size: 11px; margin-right: 8px; }
+.sb-kill[hidden] { display: none; }
+.hop-kill:hover, .sb-kill:hover { background: #c8282d; }
+.rbtn.kill { color: #fff; background: rgba(168, 38, 42, .85); border-color: var(--bad); }
+.rbtn.kill:hover:not(:disabled) { background: #c8282d; border-color: var(--bad); }

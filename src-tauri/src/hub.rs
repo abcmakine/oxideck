@@ -18,6 +18,9 @@ pub enum SourceKind {
     MavlinkUdp,
     /// MAVLink 2 over a serial / USB COM port.
     MavlinkSerial,
+    /// MAVLink 2 in the CRTP tunnel over Bluetooth LE (a Crazyflie running
+    /// Oxipilot); the address is the device id from the scan.
+    MavlinkBle,
     /// No source: the link is closed (the port or socket is released).
     Idle,
 }
@@ -28,6 +31,7 @@ impl SourceKind {
         match s {
             "mavlink" => Some(SourceKind::MavlinkUdp),
             "serial" => Some(SourceKind::MavlinkSerial),
+            "ble" => Some(SourceKind::MavlinkBle),
             "none" => Some(SourceKind::Idle),
             _ => None,
         }
@@ -129,6 +133,24 @@ impl Hub {
         self.source.params()
     }
 
+    /// The pre-flight checklist of the active source.
+    pub fn preflight(&self) -> crate::preflight::Checklist {
+        self.source.preflight()
+    }
+
+    /// Lists, downloads or cancels the vehicle's flight logs.
+    ///
+    /// # Errors
+    /// See [`TelemetrySource::log_command`].
+    pub fn log_command(&mut self, cmd: crate::vehicle_logs::LogCommand) -> Result<(), String> {
+        self.source.log_command(cmd)
+    }
+
+    /// The vehicle log client's state (`None` without a MAVLink source).
+    pub fn log_status(&self) -> Option<crate::vehicle_logs::LogStatus> {
+        self.source.log_status()
+    }
+
     /// Switches the source. If it fails, the old source stays.
     pub fn select(&mut self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
         let new: Box<dyn TelemetrySource> = match kind {
@@ -149,9 +171,35 @@ impl Hub {
                         .map_err(|e| format!("{port}: {e}"))?,
                 )
             }
+            SourceKind::MavlinkBle => {
+                let id = addr
+                    .filter(|a| !a.is_empty())
+                    .ok_or("Bluetooth device needed: scan and pick a Crazyflie")?;
+                Box::new(crate::mavlink_link::MavlinkSource::open_ble(id)?)
+            }
         };
+        // The old source is dropped here: its port, socket or Bluetooth
+        // connection closes and its virtual sticks stop at once.
         self.source = new;
         Ok(())
+    }
+
+    /// An operator control of the Hop panel.
+    ///
+    /// # Errors
+    /// See [`TelemetrySource::hop`].
+    pub fn hop(&mut self, cmd: crate::telemetry::HopCommand) -> Result<(), String> {
+        self.source.hop(cmd)
+    }
+
+    /// What the Hop panel shows (`None` without a MAVLink source).
+    pub fn hop_panel(&self) -> Option<crate::hop::HopPanel> {
+        self.source.hop_panel()
+    }
+
+    /// The page is alive (virtual sticks need it).
+    pub fn ui_ping(&mut self) {
+        self.source.ui_ping();
     }
 
     /// Copy of the event backlog.

@@ -56,7 +56,15 @@ mod telemetry {
         ] {
             assert!(v.get(alan).is_some(), "eksik alan: {alan}");
         }
-        for flag in ["mode", "battery", "battery_pct", "position", "gnss", "rc"] {
+        for flag in [
+            "mode",
+            "battery",
+            "battery_pct",
+            "position",
+            "horizontal",
+            "gnss",
+            "rc",
+        ] {
             assert!(v["reported"].get(flag).is_some(), "missing flag: {flag}");
         }
         assert_eq!(v["mode"], "Stabilize");
@@ -634,6 +642,97 @@ mod mavlink_link {
             &global(1_200, 410_000_000, 290_000_000, 9_000),
         );
         assert_eq!(s.frame().pos_ned_m, [0.0, 0.0, -9.0]);
+    }
+
+    fn local(x: f32, y: f32, z: f32) -> Vec<u8> {
+        use mavlink::dialects::common::LOCAL_POSITION_NED_DATA;
+        vehicle_frame(&MavMessage::LOCAL_POSITION_NED(LOCAL_POSITION_NED_DATA {
+            x,
+            y,
+            z,
+            vx: f32::NAN,
+            vy: f32::NAN,
+            vz: -0.5,
+            ..LOCAL_POSITION_NED_DATA::DEFAULT
+        }))
+    }
+
+    #[test]
+    fn nan_horizontal_position_keeps_the_height_and_is_not_copied() {
+        let mut s = MavlinkState::new();
+        // Height valid, no horizontal fix (the board sends NaN x and y).
+        s.apply_datagram(0, &local(f32::NAN, f32::NAN, -1.2));
+        let f = *s.frame();
+        assert!(f.reported.position, "height is known");
+        assert!(!f.reported.horizontal, "north/east are not");
+        assert_eq!(f.pos_ned_m, [0.0, 0.0, -1.2]);
+        assert!((f.altitude_m() - 1.2).abs() < 1e-6);
+        assert!(f.vel_ned_mps.iter().all(|v| v.is_finite()));
+        assert_eq!(f.vel_ned_mps[2], -0.5);
+        // A horizontal fix arrives, then goes away again.
+        s.apply_datagram(10, &local(2.0, 3.0, -1.5));
+        assert!(s.frame().reported.horizontal);
+        assert_eq!(s.frame().pos_ned_m, [2.0, 3.0, -1.5]);
+        s.apply_datagram(20, &local(f32::NAN, f32::NAN, -1.6));
+        assert!(!s.frame().reported.horizontal);
+        assert_eq!(s.frame().pos_ned_m, [0.0, 0.0, -1.6]);
+        // No height at all: the message is ignored, nothing becomes NaN.
+        s.apply_datagram(30, &local(f32::NAN, f32::NAN, f32::NAN));
+        assert_eq!(s.frame().pos_ned_m, [0.0, 0.0, -1.6]);
+        assert!(s.frame().pos_ned_m.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn fake_board_local_position_at_5_hz_follows_its_height_validity() {
+        let mut s = MavlinkState::new();
+        s.apply_datagram(0, &vehicle_frame(&armed_heartbeat(2)));
+        // The board is silent while its height is invalid.
+        assert!(!s.frame().reported.position);
+        // Height valid and climbing, still no horizontal fix, 5 Hz.
+        for k in 0..10u32 {
+            let z = -0.1 * (k as f32 + 1.0);
+            s.apply_datagram(
+                1_000_000 + u64::from(k) * 200_000,
+                &local(f32::NAN, f32::NAN, z),
+            );
+        }
+        let f = *s.frame();
+        assert!(f.reported.position && !f.reported.horizontal);
+        assert!((f.altitude_m() - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_set_mode_ack_for_command_176_is_matched_and_a_repeat_is_quiet() {
+        use mavlink::dialects::common::MavResult;
+        let mut s = MavlinkState::new();
+        s.apply_datagram(0, &vehicle_frame(&armed_heartbeat(2)));
+        // The mode change goes out as DO_SET_MODE (command 176).
+        let MavMessage::COMMAND_LONG(c) = mode_command((1, 1), FlightMode::Land) else {
+            panic!("not a COMMAND_LONG");
+        };
+        assert_eq!(c.command as u32, 176);
+        s.expect_ack(0, 4, MavCmd::MAV_CMD_DO_SET_MODE, "mode Land".into());
+        s.apply_datagram(
+            10,
+            &ack(MavCmd::MAV_CMD_DO_SET_MODE, MavResult::MAV_RESULT_ACCEPTED),
+        );
+        let r = s.drain_results();
+        assert_eq!(
+            (r.len(), r[0].id, r[0].outcome),
+            (1, 4, AckOutcome::Accepted)
+        );
+        // A repeated or SET_MODE-triggered ack with nothing waiting is
+        // neither a result nor an alert.
+        s.apply_datagram(
+            20,
+            &ack(MavCmd::MAV_CMD_DO_SET_MODE, MavResult::MAV_RESULT_ACCEPTED),
+        );
+        assert!(s.drain_results().is_empty());
+        assert!(
+            !s.drain_events_for_test()
+                .iter()
+                .any(|e| e.kind == EventKind::Rejected)
+        );
     }
 
     #[test]

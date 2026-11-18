@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// VEHICLE tab: board and firmware, arming checks, failsafe chain, estimator,
-// core events, compliance.
+// VEHICLE tab: board and firmware, pre-flight checklist, failsafe chain,
+// estimator, core events, compliance, the setup sections, and the
+// vehicle's flight logs.
 //
 // Only three things here are live: the STATUSTEXT lines Oxipilot firmware
 // rotates at 1 Hz (boot, reset cause, firmware CRC, parameter storage, baro,
@@ -68,7 +69,7 @@ window.OxiVehicle = (function () {
       const f = frame;
       const linked = f && f.source !== "none" && f.link === "Connected";
       let h = head("BOOT (F15b)");
-      h += row("Status", lines.boot ? lines.boot.replace(/, reset: .*/, "") : "", "").replace("<b></b>", naHtml(linked ? "waiting for the line" : "no link"));
+      h += row("Status", lines.boot ? lines.boot.replace(/[,;] reset: .*/, "") : "", "").replace("<b></b>", naHtml(linked ? "waiting for the line" : "no link"));
       const rc = resetCause();
       h += rc ? row("Reset cause (F15d)", rc, /WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : row("Reset cause (F15d)", NA());
       if (rc && /WATCHDOG|BROWNOUT/.test(rc)) h += src("Arming is refused (UnexpectedReset) until a deliberate restart.");
@@ -98,24 +99,31 @@ window.OxiVehicle = (function () {
       return h;
     }
 
-    function armChecks() {
-      const f = frame;
-      const linked = f && f.source !== "none" && f.link === "Connected";
-      const rc = resetCause();
-      const item = (name, state, cls, note) => row(name, state, cls) + (note ? src(note) : "");
-      let h = head("OXIDECK");
-      h += item("Link to the vehicle", linked ? "up" : "down", linked ? "good" : "bad");
-      h += item("GCS log recording", f && f.logging ? "recording" : "not recording", f && f.logging ? "good" : "bad",
-        f && f.logging ? "" : "OxiDeck refuses to send Arm without its log.");
-      h += head("CONTROLLER (core order)");
-      h += item("1 · No unexpected reset", rc ? (/WATCHDOG|BROWNOUT/.test(rc) ? "blocking" : "clear") : "", rc ? (/WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : "",
-        rc ? "Read from the boot STATUSTEXT (reset cause)." : "").replace("<b></b>", naHtml());
-      h += item("2 · Estimator ready (attitude)", NA());
-      h += item("3 · Compliance (Remote ID, fence)", NA(), "", "Arming needs Remote ID broadcasting. The bench profile (BENCH_PROFILE = 1, from the next boot) skips Remote ID, caps the motors and limits the armed time; the vehicle says so in a STATUSTEXT.");
-      h += item("4 · RC present", NA(), "", "RC over CRSF / ExpressLRS works; the arm switch is RC_ARM_CH (Switches section, ADR-0017).");
-      h += item("5 · Throttle low", NA());
-      h += lines.refusal ? item("Last refusal", lines.refusal, "bad") : "";
-      h += '<div class="pnote">The core checks in this order and refuses an arm with the first check that fails; the firmware sends it at once as STATUSTEXT "arm refused: reason" (shown above and in the event log). A per-check pre-arm status is not sent over MAVLink yet.</div>';
+    // Pre-flight checklist (Oxipilot roadmap B7). The back end builds it
+    // (src-tauri/src/preflight.rs, unit-tested) from what the vehicle
+    // reports; this only draws it. Green only when every item is ready;
+    // an item the vehicle does not report is "unknown", never ready.
+    let checklist = null;
+    const PF_STATE = { Ready: ["ready", "good"], NotReady: ["not ready", "bad"], Unknown: ["unknown", "warn"] };
+    function preflightCard() {
+      const c = checklist;
+      const card = $("card-preflight");
+      if (card) card.classList.toggle("pf-green", !!(c && c.ready));
+      if (!c) return row("Checklist", NA(window.OxiBridge.kind === "tauri" ? "waiting for the back end" : "needs the OxiDeck app"));
+      const n = { Ready: 0, NotReady: 0, Unknown: 0 };
+      for (const i of c.items) n[i.state] = (n[i.state] || 0) + 1;
+      const title = c.ready ? "READY" : c.state === "NotReady" ? "NOT READY" : "NOT CONFIRMED";
+      let h = '<div class="pf-sum pf-' + esc(c.state) + '"><b>' + title + "</b><span>" + n.Ready + " ready · " +
+        n.NotReady + " not ready · " + n.Unknown + " unknown</span></div>";
+      // The vehicle's own answer ("prearm: <reason>", every 2 s while it would refuse).
+      if (c.prearm) h += '<div class="pf-prearm">Vehicle would refuse to arm: <b>' + esc(c.prearm) + "</b></div>";
+      for (const i of c.items) {
+        const [txt, cls] = PF_STATE[i.state] || PF_STATE.Unknown;
+        h += '<div class="pf-item pf-' + esc(i.state) + '" title="from ' + esc(i.source) + '"><i></i><span>' + esc(i.label) +
+          '</span><b class="' + cls + '">' + txt + "</b>" + (i.reason ? "<small>" + esc(i.reason) + "</small>" : "") + "</div>";
+      }
+      h += '<div class="pnote">Green only when every item is ready. <i>Unknown</i> means the vehicle does not report it (yet), or the report is older than its rotation; it never counts as ready. ' +
+        "An arming refusal from the vehicle (\"arm refused: ...\") marks its item for 10 s; its pre-arm reason (\"prearm: ...\", every 2 s while it would refuse) marks it until the lines stop. The vehicle's own checks decide when you arm.</div>";
       return h;
     }
 
@@ -1086,7 +1094,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -1106,12 +1114,93 @@ window.OxiVehicle = (function () {
       put("vh-accel", accel());
       put("vh-motors", motors());
       put("vh-vtx", vtx());
-      put("vh-arm", armChecks());
+      put("vh-preflight", preflightCard());
+      put("vh-logs", logsCard());
       put("vh-failsafe", failsafe());
       put("vh-est", estimator());
       put("vh-events", coreEvents());
       put("vh-compliance", compliance());
     }
+
+    // ---------- flight logs on the vehicle (MAVLink LOG_*) ----------
+    // The back end runs the transfer (src-tauri/src/vehicle_logs.rs); this
+    // shows its state, polled while the Logs section is open.
+    let logState = null;
+    let logMsg = "";
+    const kb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(2) + " MB" : (b / 1024).toFixed(1) + " KB");
+    const LOG_BUSY = ["Listing", "Downloading", "Saving"];
+    function logsCard() {
+      const s = logState;
+      const busy = !!(s && LOG_BUSY.includes(s.phase));
+      const armed = !!(frame && frame.armed && linked());
+      const can = linked() && !busy && !armed;
+      let h = "";
+      if (armed || (s && s.armed_refusal && !busy)) {
+        h += '<div class="alert bad"><b>The vehicle is armed.</b> Logs can be listed and downloaded only while it is disarmed: the vehicle refuses the request, and arming ends a transfer. Disarm, then try again.</div>';
+      }
+      h += '<div class="lgtools"><button class="btn" id="lg-list"' + (can ? "" : " disabled") + ">List logs</button>" +
+        (busy ? '<button class="btn" id="lg-cancel">Cancel</button>' : "") +
+        "<span>" + esc(logMsg || (s ? s.message : "")) + "</span></div>";
+      if (!linked()) h += row("Logs on the vehicle", NA("no link"));
+      else if (!s || s.entries == null) h += row("Logs on the vehicle", NA("not listed yet: press List logs"));
+      else if (!s.entries.length) h += row("Logs on the vehicle", "none");
+      else {
+        const last = Math.max(...s.entries.map((e) => e.id));
+        h += '<div class="lgrow lghead"><span>Log</span><span>Size</span><span>Recorded</span><span></span></div>';
+        for (const e of s.entries) {
+          const when = e.time_utc ? new Date(e.time_utc * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC" : "-";
+          h += '<div class="lgrow' + (s.id === e.id && s.phase !== "Idle" ? " sel" : "") + '"><b>' + e.id + (e.id === last ? " · this boot" : "") + "</b><span>" + kb(e.size) +
+            "</span><span>" + esc(when) + '</span><button class="btn lg-get" data-id="' + e.id + '"' + (can ? "" : " disabled") + ">Download</button></div>";
+        }
+      }
+      if (s && s.id != null && s.size > 0 && ["Downloading", "Saving", "Done", "Failed", "Cancelled"].includes(s.phase)) {
+        const pct = Math.min(100, (100 * s.received) / s.size);
+        const left = s.bytes_per_s > 0 ? Math.max(0, (s.size - s.received) / s.bytes_per_s) : null;
+        h += head("LOG " + s.id);
+        h += '<div class="bar lgbar"><i style="width:' + pct.toFixed(1) + "%;background:" + (s.phase === "Failed" || s.phase === "Cancelled" ? "var(--bad)" : "var(--ok)") + '"></i></div>';
+        h += row("Received", kb(s.received) + " of " + kb(s.size) + " (" + pct.toFixed(0) + " %)");
+        h += row("Speed", s.bytes_per_s > 0 ? kb(s.bytes_per_s) + "/s" + (busy && left != null ? ", about " + Math.ceil(left) + " s left" : "") : "", "").replace("<b></b>", naHtml("-"));
+        h += row("Requests", s.requests + (s.re_requests ? " (" + s.re_requests + " asked again for missing pieces)" : "") + (s.ignored ? ", " + s.ignored + " repeated pieces ignored" : ""));
+      }
+      if (s && s.phase === "Done" && s.path) {
+        h += row("Saved to", s.path, "good");
+        h += '<div class="lgtools"><button class="btn" id="lg-reveal">Show in folder</button></div>';
+      }
+      h += '<div class="pnote">One log per boot, oldest first; the last one is this boot. While a list or a download runs the vehicle logs nothing (this boot\'s log is frozen, so its size stays true), and every transfer ends the session so logging resumes. ' +
+        "Missing pieces are asked for again until the log is complete. The file is the vehicle's <i>.oxl</i> as stored; decode or replay it with Oxipilot's <i>logdec</i> / <i>replay</i>.</div>";
+      return h;
+    }
+    async function pollLogs() {
+      const s = await window.OxiBridge.logStatus();
+      if (JSON.stringify(s) !== JSON.stringify(logState)) { logState = s; key = ""; render(); }
+    }
+    document.addEventListener("click", async (e) => {
+      const t = e.target;
+      if (!(t instanceof HTMLElement)) return;
+      if (t.id === "lg-list") {
+        logMsg = (await window.OxiBridge.logList()) || "";
+      } else if (t.id === "lg-cancel") {
+        logMsg = (await window.OxiBridge.logCancel()) || "";
+      } else if (t.id === "lg-reveal") {
+        logMsg = (await window.OxiBridge.logReveal()) || "";
+      } else if (t.classList.contains("lg-get")) {
+        const ent = logState && logState.entries && logState.entries.find((x) => x.id === Number(t.dataset.id));
+        if (!ent) return;
+        t.disabled = true;
+        logMsg = (await window.OxiBridge.logDownload(ent)) || "";
+      } else return;
+      await pollLogs();
+      key = ""; render();
+    });
+    setInterval(() => {
+      if (document.getElementById("vehicle-view").hidden) return;
+      if (section === "logs") pollLogs();
+    }, 250);
+    setInterval(async () => {
+      if (document.getElementById("vehicle-view").hidden || section !== "summary") return;
+      const c = await window.OxiBridge.preflight();
+      if (JSON.stringify(c) !== JSON.stringify(checklist)) { checklist = c; key = ""; render(); }
+    }, 500);
 
     // ---------- sections ----------
     let section = "summary";
@@ -1264,6 +1353,8 @@ window.OxiVehicle = (function () {
         renderParams();
       },
       shown() { key = ""; render(); },
+      // Opens a section by name (deep link #vehicle/<section>).
+      show(name) { showSection(name); },
     };
   }
 

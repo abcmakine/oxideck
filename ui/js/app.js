@@ -90,14 +90,15 @@
     const alt = -f.pos_ned_m[2], vs = -f.vel_ned_mps[2];
     const gs = Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]);
     const pos = rep(f, "position");
+    const hpos = pos && rep(f, "horizontal"); // north/east known (NaN x/y: height only)
     let html = isLive(f) ? "" : '<div class="alert">No live link: the values below are the last ones received.</div>';
     const s = selection;
     if (s === "vehicle") {
       html += group("ATTITUDE", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw (heading)", hdg(f.yaw_rad).toFixed(1) + "°"]]);
       html += group("POSITION (NED, from home)", [
-        ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null],
+        ["North", hpos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", hpos ? num(f.pos_ned_m[1], 2, "m") : null],
         ["Height", pos ? num(alt, 2, "m") : null]]);
-      html += group("VELOCITY", [["Ground speed", pos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
+      html += group("VELOCITY", [["Ground speed", hpos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
       if (rep(f, "battery") && rep(f, "battery_pct")) {
         const battColor = f.battery_pct < 30 ? "var(--bad)" : f.battery_pct < 50 ? "var(--warn)" : "var(--ok)";
         html += group("BATTERY", [["Voltage", num(f.battery_v, 2, "V")], ["Remaining", f.battery_pct.toFixed(0) + " %"], { bar: f.battery_pct, color: battColor }]);
@@ -113,11 +114,11 @@
       html += '<div class="pnote">Boot and error status of the baro: VEHICLE tab.</div>';
     } else if (s === "gnss") {
       html += group("GNSS", [["Satellites", rep(f, "gnss") ? String(f.gnss_sats) : null, f.gnss_sats >= 8 ? "good" : "warn"],
-        ["North", pos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", pos ? num(f.pos_ned_m[1], 2, "m") : null]]);
+        ["North", hpos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", hpos ? num(f.pos_ned_m[1], 2, "m") : null]]);
     } else if (s === "mag") {
       html += group("MAG", [["Heading", hdg(f.yaw_rad).toFixed(1) + "°"], ["Health", null]]);
     } else if (s === "wp:home") {
-      html += group("HOME", [["Position", "origin (0, 0, 0)"], ["Distance to vehicle", pos ? num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m") : null]]);
+      html += group("HOME", [["Position", "origin (0, 0, 0)"], ["Distance to vehicle", hpos ? num(Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1], alt), 1, "m") : null]]);
       html += '<div class="pnote">The mission plan is edited in the MISSION tab.</div>';
     }
     body.innerHTML = html;
@@ -193,15 +194,16 @@
     // A frame without a live link: instruments greyed, numbers blanked.
     const on = isLive(f);
     const pos = on && rep(f, "position");
+    const hpos = pos && rep(f, "horizontal");
     for (const id of ["hud", "compass", "horizon"]) $(id).classList.toggle("stale", !on);
     $("hud-alt").textContent = pos ? alt.toFixed(1) : "--";
     $("hud-vs").textContent = pos ? (-f.vel_ned_mps[2]).toFixed(1) : "--";
     $("hud-hdg").textContent = on ? String(Math.round(hdg(f.yaw_rad))).padStart(3, "0") : "---";
-    $("hud-gs").textContent = pos ? Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]).toFixed(1) : "--";
+    $("hud-gs").textContent = hpos ? Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]).toFixed(1) : "--";
     // Home is the origin of the local frame: distance, and the bearing to fly back.
     const homeD = Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1]);
-    $("hud-home").textContent = pos ? homeD.toFixed(homeD < 100 ? 1 : 0) : "--";
-    $("hud-homedir").textContent = pos && homeD > 1
+    $("hud-home").textContent = hpos ? homeD.toFixed(homeD < 100 ? 1 : 0) : "--";
+    $("hud-homedir").textContent = hpos && homeD > 1
       ? "m " + String(Math.round(hdg(Math.atan2(-f.pos_ned_m[1], -f.pos_ned_m[0])))).padStart(3, "0") + "°" : "m";
     $("compass-tape").style.transform = "translateX(" + (140 - (hdg(f.yaw_rad) + 180) * COMPASS_PX).toFixed(1) + "px)";
     $("hz-roll").setAttribute("transform", "rotate(" + (-f.roll_rad * RAD2DEG).toFixed(1) + ")");
@@ -322,12 +324,18 @@
     // Connected or waiting: the button closes the link (releases the port).
     const open = lastFrame && lastFrame.source !== "none";
     const kind = open ? "none" : $("source-select").value;
-    const addr = kind === "serial" ? $("source-port").value : $("source-addr").value.trim();
+    const addr = kind === "serial" ? $("source-port").value
+      : kind === "ble" ? $("source-ble").value : $("source-addr").value.trim();
     if (kind === "serial" && !addr && !open) {
       addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No serial port found; plug in the flight controller" }]);
       return;
     }
+    if (kind === "ble" && !addr && !open) {
+      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "No Crazyflie chosen: press Scan (vehicle on, USB cable out)" }]);
+      return;
+    }
     if (kind === "serial" && addr) { try { localStorage.setItem("oxideck.port", addr); } catch (e) { /* optional */ } }
+    if (kind === "ble" && addr) { try { localStorage.setItem("oxideck.ble", addr); } catch (e) { /* optional */ } }
     const err = await window.OxiBridge.selectSource(kind, addr);
     // In the app the back end logs the failure itself ("Could not switch source").
     if (err && window.OxiBridge.kind !== "tauri") addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: err }]);
@@ -355,10 +363,98 @@
   $("source-port").addEventListener("mousedown", refreshPorts);
 
   $("source-select").addEventListener("change", (e) => {
-    const serial = e.target.value === "serial";
+    const serial = e.target.value === "serial", ble = e.target.value === "ble";
     $("field-port").hidden = !serial;
-    $("field-addr").hidden = serial;
+    $("field-addr").hidden = serial || ble;
+    $("field-ble").hidden = !ble;
+    $("btn-ble-scan").hidden = !ble;
     if (serial) refreshPorts();
+  });
+  // Bluetooth device picker: filled by Scan only (no background scanning);
+  // the last device used is chosen again when it shows up.
+  $("btn-ble-scan").addEventListener("click", async () => {
+    const b = $("btn-ble-scan");
+    b.disabled = true; b.querySelector("span").textContent = "Scanning";
+    const r = await window.OxiBridge.bleScan();
+    b.disabled = false; b.querySelector("span").textContent = "Scan";
+    const t = lastFrame ? lastFrame.time_us : 0;
+    if (r.error) addEvents([{ time_us: t, kind: "Rejected", text: "Bluetooth scan: " + r.error }]);
+    let saved = null;
+    try { saved = localStorage.getItem("oxideck.ble"); } catch (e) { /* optional */ }
+    const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const sel = $("source-ble");
+    sel.innerHTML = r.devices.length
+      ? r.devices.map((d) => '<option value="' + esc(d.id) + '">' + esc(d.name || d.id) + (d.rssi != null ? " (" + d.rssi + " dBm)" : "") + "</option>").join("")
+      : '<option value="">no Crazyflie found</option>';
+    if (r.devices.some((d) => d.id === saved)) sel.value = saved;
+    if (!r.error) addEvents([{ time_us: t, kind: "Link", text: "Bluetooth scan: " + r.devices.length + " Crazyflie(s) found" }]);
+  });
+
+  // ---------- hop panel ----------
+  // The page pings the back end every 100 ms: virtual sticks go out only
+  // while it does (300 ms), so a frozen or closed page stops them and the
+  // vehicle runs its RC-loss landing. The answer is what the panel shows.
+  const HOP_PHASE = { Idle: "Idle", Arming: "Arming", AltHold: "AltHold", Climb: "Climb", Hover: "Hover",
+    Land: "Landing", Done: "Done", Aborted: "Aborted", Kill: "KILL", Killed: "Killed" };
+  let hop = null;
+  function showHop(p) {
+    hop = p;
+    const open = !!p;
+    $("hop-panel").hidden = !open;
+    $("sb-kill").hidden = !open;
+    $("btn-sticks").disabled = !open;
+    $("btn-hop-kill").disabled = !open;
+    $("btn-hop-start").disabled = !open || !!p.start_blocked;
+    $("btn-hop-land").disabled = !open || !p.hop.active || p.hop.phase === "Land" || p.hop.phase === "Kill";
+    if (!open) return;
+    $("btn-sticks").classList.toggle("active", p.sticks_on);
+    $("hop-panel").classList.toggle("active", p.hop.active);
+    $("hop-phase").textContent = HOP_PHASE[p.hop.phase] || p.hop.phase;
+    $("hop-step").textContent = p.hop.step;
+    $("hop-height").textContent = p.height_m == null ? "-" : p.height_m.toFixed(2) + (p.height_age_s > 0.6 ? "?" : "");
+    $("hop-batt").textContent = p.battery_v == null ? "-" : p.battery_v.toFixed(2);
+    $("hop-link").textContent = p.link ? (p.link.connected ? (p.link.quality_pct == null ? "-" : String(p.link.quality_pct)) : "off") : "n/a";
+    $("hop-sticks").textContent = p.sticks_streaming ? String(p.sticks_hz) : "off";
+    const why = [p.hop.reason, p.hop.warning].filter(Boolean).join(" · ");
+    $("hop-why").hidden = !why;
+    $("hop-why").textContent = why;
+    $("hop-why").classList.toggle("bad", ["Aborted", "Kill", "Killed"].includes(p.hop.phase) || !!p.hop.warning);
+    const blocked = !p.hop.active && p.start_blocked;
+    $("hop-blocked").hidden = !blocked;
+    $("hop-blocked").textContent = blocked ? "Take off not available: " + p.start_blocked : "";
+  }
+  async function hopTick() {
+    showHop(await window.OxiBridge.hopPing());
+  }
+  setInterval(hopTick, 100);
+  async function kill() {
+    // An emergency: one press, no dialog.
+    const err = await window.OxiBridge.hopKill();
+    if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "KILL: " + err }]);
+    hopTick();
+  }
+  $("btn-hop-kill").addEventListener("click", kill);
+  $("hop-kill").addEventListener("click", kill);
+  $("sb-kill").addEventListener("click", kill);
+  $("btn-sticks").addEventListener("click", async () => {
+    if (!hop) return;
+    await window.OxiBridge.sticks(!hop.sticks_on);
+    hopTick();
+  });
+  $("btn-hop-land").addEventListener("click", async () => {
+    const err = await window.OxiBridge.hopLand();
+    if (err) console.warn(err);
+    hopTick();
+  });
+  $("btn-hop-start").addEventListener("click", async () => {
+    const h = Number($("hop-h").value), t = Number($("hop-t").value), c = Number($("hop-c").value);
+    if (!confirm("Take off, hover, land?\n\n" +
+      "Climb to " + h.toFixed(2) + " m on the reported height (at most " + c.toFixed(1) + " s of climb; timed when no height arrives), " +
+      "hover " + t.toFixed(0) + " s, then Land.\n\n" +
+      "Nothing in OxiDeck's hop has been tried on a real vehicle. Net or tether, nobody near the propellers, USB cable out. KILL stops the motors at once.")) return;
+    const err = await window.OxiBridge.hopStart(h, t, c);
+    if (err) console.warn(err);
+    hopTick();
   });
 
   $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });
@@ -449,10 +545,12 @@
   // ---------- start ----------
   if (window.OxiBridge.kind === "browser") $("source-badge").hidden = false;
   renderProps(null);
-  // Deep link for previews and screenshots: #mission, #vehicle, #mission/example.
+  // Deep link for previews and screenshots: #mission, #vehicle,
+  // #vehicle/<section> (e.g. #vehicle/logs), #mission/example.
   const hash = location.hash.slice(1).split("/");
   if (["flight", "mission", "vehicle", "settings"].includes(hash[0])) selectTab(hash[0]);
-  if (hash[1] === "example") mission.example();
+  if (hash[0] === "mission" && hash[1] === "example") mission.example();
+  if (hash[0] === "vehicle" && hash[1]) vehicle.show(hash[1]);
   window.OxiBridge.init(onFrame, addEvents, (list) => vehicle.status(list)).catch((e) => {
     addEvents([{ time_us: 0, kind: "Rejected", text: "Bridge failed to start: " + e }]);
   });

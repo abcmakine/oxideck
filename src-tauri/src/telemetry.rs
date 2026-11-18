@@ -105,6 +105,10 @@ pub struct Reported {
     /// LOCAL_POSITION_NED arrived, or GLOBAL_POSITION_INT with a fix
     /// (latitude/longitude not 0/0), so north, east and down are known.
     pub position: bool,
+    /// North and east are known too. LOCAL_POSITION_NED from the Oxipilot
+    /// board carries NaN x/y while there is no horizontal fix; then only
+    /// the height (`position`) is known.
+    pub horizontal: bool,
     /// GPS_RAW_INT arrived.
     pub gnss: bool,
     /// RC_CHANNELS arrived (the vehicle reports its receiver).
@@ -384,6 +388,21 @@ pub enum Command {
     },
 }
 
+/// Operator controls of the Hop panel (`crate::hop`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HopCommand {
+    /// Take off with these settings (a fresh press; never repeated by
+    /// OxiDeck itself).
+    Start(crate::hop::HopSettings),
+    /// Land now.
+    Land,
+    /// Forced disarm, repeated until the heartbeat shows disarmed (any
+    /// phase, idle included).
+    Kill,
+    /// The virtual sticks switch: stream neutral sticks while no hop runs.
+    Sticks(bool),
+}
+
 /// Telemetry source contract.
 ///
 /// Time is an argument (same discipline as the core): the source does not
@@ -417,4 +436,34 @@ pub trait TelemetrySource: Send {
     /// Writes events that did not come from this source (GCS-side notes)
     /// to its log, as [`drain_events`](Self::drain_events) does for its own.
     fn record_events(&mut self, _events: &[Event]) {}
+    /// The pre-flight checklist now (without a vehicle: everything but the
+    /// link and the GCS log is unknown).
+    fn preflight(&self) -> crate::preflight::Checklist {
+        crate::preflight::Checklist::disconnected()
+    }
+    /// Lists, downloads or cancels the vehicle's flight logs.
+    ///
+    /// # Errors
+    /// No vehicle, armed, or an operation already running.
+    fn log_command(&mut self, _cmd: crate::vehicle_logs::LogCommand) -> Result<(), String> {
+        Err("not connected: choose a MAVLink source and press Connect".into())
+    }
+    /// The log client's state (`None`: this source has no vehicle logs).
+    fn log_status(&self) -> Option<crate::vehicle_logs::LogStatus> {
+        None
+    }
+    /// An operator control of the Hop panel (take off, land, kill, the
+    /// virtual sticks switch).
+    ///
+    /// # Errors
+    /// Why it was not done (no vehicle, a gate, a hop already running).
+    fn hop(&mut self, _cmd: HopCommand) -> Result<(), String> {
+        Err("not connected: choose a MAVLink source and press Connect".into())
+    }
+    /// What the Hop panel shows (`None`: this source has no hop).
+    fn hop_panel(&self) -> Option<crate::hop::HopPanel> {
+        None
+    }
+    /// The page is alive: virtual sticks are sent only while it pings.
+    fn ui_ping(&mut self) {}
 }

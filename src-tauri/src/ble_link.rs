@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The Bluetooth LE carrier of the Crazyflie link, on `btleplug`
+//! (MIT / Apache-2.0 / BSD-3-Clause; WinRT on Windows).
+//!
+//! It only moves BLE values: writes to CRTPUP, notifications from
+//! CRTPDOWN (UUIDs in [`crate::crazyflie`]). The tunnel, the fragmentation
+//! and the poll pacing are above it ([`crate::crtp_tunnel::CarrierLink`]),
+//! the same code the tests drive with a fake carrier.
+//!
+//! A thread with its own small tokio runtime holds the connection. While
+//! connected it writes what the link queued and forwards every
+//! notification; when the connection drops, or nothing comes down for
+//! [`crazyflie::RECONNECT_SILENCE_US`], it disconnects and tries again
+//! every [`crazyflie::RECONNECT_PERIOD_US`]. Writes queued while not
+//! connected are dropped, never sent later. Dropping the carrier stops the
+//! thread (the connection is closed).
+//!
+//! **Not tried with a real Crazyflie or adapter.** It builds and is
+//! reviewed against the `btleplug` API only; the plan's Stage 1 desk
+//! checks come first.
+
+use crate::crazyflie;
+use crate::crtp_tunnel::GattCarrier;
+use btleplug::api::{
+    Central, CharPropFlags, Characteristic, Manager as _, Peripheral as _, ScanFilter, WriteType,
+};
+use btleplug::platform::{Adapter, Manager, Peripheral};
+use futures_util::{FutureExt, StreamExt};
+use serde::Serialize;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::{Duration, Instant};
+use uuid::Uuid;
+
+/// How long a scan listens for advertisements.
+pub const SCAN_TIME: Duration = Duration::from_millis(2500);
+/// How long a connection attempt looks for the chosen device.
+pub const FIND_TIMEOUT: Duration = Duration::from_secs(6);
+/// The carrier thread's loop period.
+const LOOP_PERIOD: Duration = Duration::from_millis(2);
+/// How often the thread asks the stack whether the connection is still up.
+const CONNECTED_CHECK: Duration = Duration::from_millis(500);
+
+/// A device found by [`scan`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BleDevice {
+    /// The platform's id of the device (the BLE address on Windows).
+    pub id: String,
+    /// Advertised name (empty when none).
+    pub name: String,
+    /// Signal strength, dBm, if the stack reported it.
+    pub rssi: Option<i16>,
+}
+
+fn uuid(v: u128) -> Uuid {
+    Uuid::from_u128(v)
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .map_err(|e| format!("Bluetooth runtime: {e}"))
+}
+
+async fn adapter() -> Result<Adapter, String> {
+    let m = Manager::new()
+        .await
+        .map_err(|e| format!("Bluetooth not available: {e}"))?;
+    m.adapters()
+        .await
+        .map_err(|e| format!("Bluetooth adapters: {e}"))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "no Bluetooth adapter found".to_string())
+}
+
+/// The Crazyflies among the peripherals the adapter has seen.
+async fn crazyflies(a: &Adapter) -> Vec<(Peripheral, BleDevice)> {
+    let mut out = Vec::new();
+    for p in a.peripherals().await.unwrap_or_default() {
+        let props = p.properties().await.ok().flatten().unwrap_or_default();
+        let name = props.local_name.or(props.advertisement_name);
+        let advertises = props.services.contains(&uuid(crazyflie::SERVICE_UUID));
+        if crazyflie::looks_like_crazyflie(name.as_deref(), advertises) {
+            out.push((
+                p.clone(),
+                BleDevice {
+                    id: p.id().to_string(),
+                    name: name.unwrap_or_default(),
+                    rssi: props.rssi,
+                },
+            ));
+        }
+    }
+    out
+}
+
+/// Listens for [`SCAN_TIME`] and lists the Crazyflies seen (blocking;
+/// call it off the UI thread).
+///
+/// # Errors
+/// No Bluetooth adapter, or the scan could not start.
+pub fn scan() -> Result<Vec<BleDevice>, String> {
+    runtime()?.block_on(async {
+        let a = adapter().await?;
+        a.start_scan(ScanFilter::default())
+            .await
+            .map_err(|e| format!("Bluetooth scan: {e}"))?;
+        tokio::time::sleep(SCAN_TIME).await;
+        let list = crazyflies(&a).await;
+        let _ = a.stop_scan().await;
+        Ok(list.into_iter().map(|(_, d)| d).collect())
+    })
+}
+
+/// What the carrier thread hands to the link.
+enum Down {
+    Value(Vec<u8>),
+    Note(String),
+}
+
+/// The Bluetooth carrier: a [`GattCarrier`] over a background thread.
+pub struct BleCarrier {
+    up: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    down: mpsc::Receiver<Down>,
+    connected: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+    values: Vec<Vec<u8>>,
+    notes: Vec<String>,
+}
+
+impl BleCarrier {
+    /// Starts the thread that connects to device `id` (from [`scan`]) and
+    /// keeps the connection.
+    ///
+    /// # Errors
+    /// The thread could not start.
+    pub fn start(id: &str) -> Result<Self, String> {
+        let (up_tx, up_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (down_tx, down_rx) = mpsc::channel();
+        let connected = Arc::new(AtomicBool::new(false));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (c, s, id) = (connected.clone(), stop.clone(), id.to_string());
+        std::thread::Builder::new()
+            .name("ble".into())
+            .spawn(move || match runtime() {
+                Ok(rt) => rt.block_on(run(id, up_rx, down_tx, c, s)),
+                Err(e) => {
+                    let _ = down_tx.send(Down::Note(e));
+                }
+            })
+            .map_err(|e| format!("could not start the Bluetooth thread: {e}"))?;
+        Ok(Self {
+            up: up_tx,
+            down: down_rx,
+            connected,
+            stop,
+            values: Vec::new(),
+            notes: Vec::new(),
+        })
+    }
+
+    fn drain(&mut self) {
+        while let Ok(d) = self.down.try_recv() {
+            match d {
+                Down::Value(v) => self.values.push(v),
+                Down::Note(n) => self.notes.push(n),
+            }
+        }
+    }
+}
+
+impl Drop for BleCarrier {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+impl GattCarrier for BleCarrier {
+    fn write(&mut self, value: &[u8]) -> Result<(), String> {
+        if !self.connected() {
+            return Err("Bluetooth not connected".into());
+        }
+        self.up
+            .send(value.to_vec())
+            .map_err(|_| "Bluetooth thread stopped".to_string())
+    }
+
+    fn notifications(&mut self) -> Vec<Vec<u8>> {
+        self.drain();
+        core::mem::take(&mut self.values)
+    }
+
+    fn connected(&self) -> bool {
+        self.connected.load(Ordering::Relaxed)
+    }
+
+    fn take_notes(&mut self) -> Vec<String> {
+        self.drain();
+        core::mem::take(&mut self.notes)
+    }
+}
+
+/// A connected device: the peripheral, its CRTPUP and CRTPDOWN
+/// characteristics and its name.
+struct Open {
+    p: Peripheral,
+    up: Characteristic,
+    down: Characteristic,
+    name: String,
+}
+
+async fn open(a: &Adapter, id: &str) -> Result<Open, String> {
+    a.start_scan(ScanFilter::default())
+        .await
+        .map_err(|e| format!("Bluetooth scan: {e}"))?;
+    let t0 = Instant::now();
+    let found = loop {
+        if let Some(f) = crazyflies(a).await.into_iter().find(|(_, d)| d.id == id) {
+            break Some(f);
+        }
+        if t0.elapsed() > FIND_TIMEOUT {
+            break None;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    };
+    let _ = a.stop_scan().await;
+    let (p, dev) = found.ok_or_else(|| {
+        format!(
+            "Crazyflie {id} not found: powered off, out of range, or a Crazyradio disabled its Bluetooth (power-cycle it)"
+        )
+    })?;
+    p.connect()
+        .await
+        .map_err(|e| format!("Bluetooth connect to {id}: {e}"))?;
+    p.discover_services()
+        .await
+        .map_err(|e| format!("Bluetooth services of {id}: {e}"))?;
+    let chars = p.characteristics();
+    let find = |u: u128| chars.iter().find(|c| c.uuid == uuid(u)).cloned();
+    let (Some(up), Some(down)) = (
+        find(crazyflie::CRTP_UP_UUID),
+        find(crazyflie::CRTP_DOWN_UUID),
+    ) else {
+        let _ = p.disconnect().await;
+        return Err(format!(
+            "{id} has no Crazyflie CRTPUP/CRTPDOWN characteristics (not a Crazyflie, or other UUIDs)"
+        ));
+    };
+    p.subscribe(&down)
+        .await
+        .map_err(|e| format!("Bluetooth notifications of {id}: {e}"))?;
+    let name = if dev.name.is_empty() {
+        id.to_string()
+    } else {
+        dev.name
+    };
+    Ok(Open { p, up, down, name })
+}
+
+/// One connection: forwards values both ways until it ends; returns why.
+async fn session(
+    o: &Open,
+    up_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+    down_tx: &mpsc::Sender<Down>,
+    stop: &AtomicBool,
+) -> String {
+    let mut stream = match o.p.notifications().await {
+        Ok(s) => s,
+        Err(e) => return format!("Bluetooth notifications: {e}"),
+    };
+    let write = if o
+        .up
+        .properties
+        .contains(CharPropFlags::WRITE_WITHOUT_RESPONSE)
+    {
+        WriteType::WithoutResponse
+    } else {
+        WriteType::WithResponse
+    };
+    let silence = Duration::from_micros(crazyflie::RECONNECT_SILENCE_US);
+    let mut last_rx = Instant::now();
+    let mut checked = Instant::now();
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return "Bluetooth link closed".into();
+        }
+        loop {
+            match stream.next().now_or_never() {
+                Some(Some(n)) => {
+                    if n.uuid == o.down.uuid {
+                        last_rx = Instant::now();
+                        if down_tx.send(Down::Value(n.value)).is_err() {
+                            return "Bluetooth link closed".into();
+                        }
+                    }
+                }
+                Some(None) => return "Bluetooth notifications ended: connection lost".into(),
+                None => break,
+            }
+        }
+        loop {
+            match up_rx.try_recv() {
+                Ok(v) => {
+                    if let Err(e) = o.p.write(&o.up, &v, write).await {
+                        return format!("Bluetooth write failed: {e}");
+                    }
+                }
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    return "Bluetooth link closed".into();
+                }
+            }
+        }
+        if last_rx.elapsed() > silence {
+            return "no data from the vehicle for 2 s: reconnecting".into();
+        }
+        if checked.elapsed() > CONNECTED_CHECK {
+            checked = Instant::now();
+            if !o.p.is_connected().await.unwrap_or(false) {
+                return "Bluetooth connection lost".into();
+            }
+        }
+        tokio::time::sleep(LOOP_PERIOD).await;
+    }
+}
+
+/// The carrier thread: connect, forward, reconnect, until stopped.
+async fn run(
+    id: String,
+    mut up_rx: tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
+    down_tx: mpsc::Sender<Down>,
+    connected: Arc<AtomicBool>,
+    stop: Arc<AtomicBool>,
+) {
+    let note = |t: String| down_tx.send(Down::Note(t)).is_ok();
+    let a = match adapter().await {
+        Ok(a) => a,
+        Err(e) => {
+            note(e);
+            return;
+        }
+    };
+    let mut last_note = String::new();
+    while !stop.load(Ordering::Relaxed) {
+        match open(&a, &id).await {
+            Ok(o) => {
+                connected.store(true, Ordering::Relaxed);
+                note(format!("Bluetooth connected: {}", o.name));
+                let why = session(&o, &mut up_rx, &down_tx, &stop).await;
+                connected.store(false, Ordering::Relaxed);
+                let _ = o.p.disconnect().await;
+                last_note.clear();
+                if !note(why) {
+                    return;
+                }
+            }
+            // Repeated failures are logged once, not every attempt.
+            Err(e) if e != last_note => {
+                last_note.clone_from(&e);
+                if !note(e) {
+                    return;
+                }
+            }
+            Err(_) => {}
+        }
+        // Writes queued for the lost connection are never sent later.
+        while up_rx.try_recv().is_ok() {}
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_micros(crazyflie::RECONNECT_PERIOD_US) {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}

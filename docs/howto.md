@@ -250,6 +250,7 @@ Common-Controls v6 manifest (`build.rs` passes it with
 |---|---|---|
 | `tests/birim.rs` | Unit tests of `telemetry`, `mavlink_link` (decode, encode, `FrameBuffer`, ACKs, parameter gating, position, STATUSTEXT queue), `hub` and `webview_dir`, in the matching `mod` | Nothing external; UDP tests bind `127.0.0.1:0` |
 | `tests/log_and_mcp.rs` | `recorder` and `mcp` | Nothing external. Tests that set `OXIDECK_LOG_DIR` take `ENV_LOCK` (the environment is process-wide) |
+| `tests/preflight_and_logs.rs` | The checklist (`preflight`) and the vehicle log client (`vehicle_logs`, its `FakeVehicle`) | Nothing external |
 | `tests/sitl.rs` | Parameter, STATUSTEXT and `reported` behaviour; end-to-end tests | Offline tests need nothing. The `#[ignore]` ones need Oxipilot's `sim-runner --mavlink 127.0.0.1:14560` or a board on `OXIDECK_TEST_PORT` |
 
 Patterns:
@@ -378,6 +379,12 @@ window.__TAURI__ = (function () {
   return { core: { invoke }, event: { listen: async (name, cb) => { (listeners[name] = listeners[name] || []).push(cb); return () => {}; } }, emit, status, vehicle, outcomes };
 })();
 ```
+
+The checklist card and the Logs section poll `preflight` and `log_status`:
+add `case "preflight": return { state, ready, items: [...] };` and
+`case "log_status": return { phase, entries, id, size, received, ... };`
+(the shapes of `preflight::Checklist` and `vehicle_logs::LogStatus`) to
+show them; `#vehicle/logs` opens the Logs section directly.
 
 Change the frame (`armed`, `rc_channels`, `reported`...) or the parameter
 list to put a card into the state you want; set `outcomes` (or never

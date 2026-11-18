@@ -31,6 +31,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
 | [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
+| [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan (not built): Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with kill and keep-alive, later gamepad flight |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
 
 ## Screen layout
@@ -44,7 +45,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
 | Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
-| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, arming checks, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Parameters**. `docs/screenshots/vehicle.png` |
+| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Parameters**, **Logs** (the vehicle's flight logs: list, download to `.oxl`). `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png`, `docs/screenshots/vehicle-logs.png` |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -134,6 +135,54 @@ installed or changed on the system. With real MinGW binutils (`as`,
   name once a second (`reopen_serial`), so the link returns by itself
   within a few seconds.
 
+### Bluetooth (Crazyflie) and the hop
+
+> **Warning: nothing in this section has been tried on a real vehicle.**
+> The Bluetooth link, the virtual sticks and the take-off / hover / land
+> sequence are built and tested only against a fake carrier and a fake
+> vehicle on the host. Several protocol details are assumptions until a
+> Crazyflie is on the desk ([docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md#implementation-status)).
+> Do the desk checks below **with the propellers off** before any hop,
+> and fly the first hops tethered or over a net, at 0.3 m, with nobody
+> near the vehicle.
+
+- **Connect:** choose *MAVLink Bluetooth (Crazyflie)*, press *Scan*
+  (listens about 2.5 s; nothing scans in the background), pick the
+  device and press *Connect*. OxiDeck runs MAVLink in Oxipilot's CRTP
+  tunnel (port 10, channel 0, 18-byte pieces) over the Crazyflie's BLE
+  service and keeps polling: the vehicle sends a packet only as an answer
+  to one. The USB cable must be out to fly (the vehicle refuses to arm on
+  USB power or while charging); BLE stops working after any Crazyradio
+  traffic until the Crazyflie is power-cycled. The link is unauthenticated:
+  fly only where nobody else can connect.
+- **Virtual sticks** (*Sticks* in the HOP group, on by default for this
+  source): `MANUAL_CONTROL` at 25 Hz, centred with the throttle down,
+  only while the OxiDeck page is open and responsive. They are the
+  vehicle's RC: when they stop (Sticks off, window closed or frozen,
+  Bluetooth lost) the vehicle declares RC lost after 0.5 s and lands by
+  itself (set `FS_HOLD_T` 0 and `VEH_PROP_IN` 1.77 on the vehicle).
+- **Take off** (HOP group) asks for a confirmation with the height
+  (default 0.3 m), the hover time (3 s) and the climb cap (0.3 s), then
+  arms, switches to AltHold, climbs on the reported height (the timed
+  climb when none arrives), hovers, lands and waits for the vehicle to
+  disarm. It is enabled only with a green pre-flight card, no `prearm:`
+  reason, streaming sticks and the vehicle disarmed; it never repeats
+  itself. Any refusal, lost telemetry, stale height, tilt over 20 deg,
+  lost link or timeout lands the vehicle (or ends before arming). The Hop
+  panel in the 3D view shows the phase, height, battery, link quality,
+  stick rate and the reason of any abort.
+- **KILL** (HOP group, Hop panel and status bar, in every tab): one
+  press, no dialog: a forced disarm repeated every 100 ms until the
+  vehicle reports disarmed (2 s at most). The motors stop at once; a
+  flying vehicle falls.
+- **Desk checks first (props off, USB out, battery in):** the scan finds
+  the Crazyflie; telemetry and the status lines arrive; the parameter list
+  loads completely; link quality near 100 % and sticks at 25 Hz in the Hop
+  panel; the pre-flight card turns green; Arm and KILL work; Sticks off
+  makes the vehicle report RC lost and disarm on the ground; USB in makes
+  arming refuse with `charging or on USB power: unplug`; a power cycle
+  reconnects by itself.
+
 ## Architecture in brief
 
 The pump thread (30 Hz, `lib.rs`) calls `Hub::tick(dt)` →
@@ -142,7 +191,9 @@ The pump thread (30 Hz, `lib.rs`) calls `Hub::tick(dt)` →
 `command-result` (the vehicle's answers to commands)
 → `bridge.js` → `app.js`, `vehicle.js`, `mission.js`. Commands go the other
 way as Tauri `invoke` calls (`arm`, `disarm`, `set_mode`, `motor_test`,
-`save_params`, `set_param`, `select_source`, ...). Full picture:
+`save_params`, `set_param`, `select_source`, ...); the pre-flight
+checklist (`preflight`) and the vehicle log transfer (`log_status`) are
+polled the same way. Full picture:
 [docs/architecture.md](docs/architecture.md).
 
 Time is an argument (the same discipline as the Oxipilot core): sources
@@ -186,8 +237,15 @@ end stay as they are.
 | `src-tauri/src/main.rs` | Entry point of the desktop app; calls `oxideck::run()` (no console window in release builds). |
 | `src-tauri/src/lib.rs` | Tauri commands the UI invokes, the 30 Hz pump thread that emits `telemetry` / `gcs-events` / `command-result`, the MCP server start-up and the main window. |
 | `src-tauri/src/telemetry.rs` | Source-independent types the UI sees as JSON (frame, events, flight modes, parameters, command answers) and the `TelemetrySource` contract. |
-| `src-tauri/src/hub.rs` | Holds the active source (none, MAVLink UDP, MAVLink serial), switches it, forwards commands and keeps the event backlog for a reloaded UI. |
+| `src-tauri/src/hub.rs` | Holds the active source (none, MAVLink UDP, MAVLink serial, MAVLink Bluetooth), switches it, forwards commands and keeps the event backlog for a reloaded UI. |
 | `src-tauri/src/mavlink_link.rs` | The MAVLink 2 source over UDP or serial: decoding into the frame, parameter download, commands and their `COMMAND_ACK`, serial reconnect after a board restart. Talks to the vehicle. |
+| `src-tauri/src/crazyflie.rs` | The Crazyflie profile, the only place with Crazyflie numbers: BLE GATT UUIDs, the control-byte fragmentation, the CRTP tunnel port and piece size, poll pacing; unverified items marked. |
+| `src-tauri/src/crtp_tunnel.rs` | MAVLink in a CRTP tunnel: pieces, null-packet polling, urgent frames, link quality and silence (pure), the `GattCarrier` trait and `CarrierLink`. |
+| `src-tauri/src/ble_link.rs` | The Bluetooth LE carrier on `btleplug`: scan, connect, notifications, writes, reconnect. Talks to the vehicle; never run against hardware yet. |
+| `src-tauri/src/sticks.rs` | Virtual sticks timing (`MANUAL_CONTROL` at 25 Hz, the page-alive rule). |
+| `src-tauri/src/hop.rs` | The take-off / hover / land state machine with its limits and abort rules; pure, time as an argument. |
+| `src-tauri/src/preflight.rs` | The pre-flight checklist: each readiness item (ready / not ready / unknown, with the reason) from HEARTBEAT, STATUSTEXT lines and arming refusals, RC_CHANNELS, ATTITUDE, SYS_STATUS and the parameters. Pure logic, time as an argument. |
+| `src-tauri/src/vehicle_logs.rs` | Listing and downloading the vehicle's flight logs with the MAVLink LOG_* protocol: retries of missing chunks, cancel, armed refusal. A state machine without I/O; the MAVLink source feeds it and writes the file. |
 | `src-tauri/src/recorder.rs` | The GCS log of each connection: `.tlog` (every MAVLink message received or sent) and `.events.txt`, under `Documents/OxiDeck/logs`. Arming is refused without it. |
 | `src-tauri/src/mcp.rs` | Read-only AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, logs. It cannot command the vehicle. |
 | `src-tauri/src/webview_dir.rs` | Chooses a writable WebView2 data folder (probing candidates) so a locked default folder does not stop the window from opening. |
@@ -196,6 +254,8 @@ end stay as they are.
 | `src-tauri/patches/option-ext` | Our replacement for the MPL-2.0 `option-ext` crate ([Licence](#licence)). |
 | `src-tauri/tests/birim.rs` | Unit tests: telemetry types, MAVLink decoding, frames split across reads, COMMAND_ACK matching and timeouts, STATUSTEXT repeats, other GCS ignored, hub. |
 | `src-tauri/tests/log_and_mcp.rs` | The GCS log files, the arming interlock without a log, and the MCP server over a real socket. |
+| `src-tauri/tests/preflight_and_logs.rs` | The checklist logic (missing, stale and refused data never "ready") and the log download against a fake vehicle that drops and reorders chunks, also end to end over UDP. |
+| `src-tauri/tests/ble_and_hop.rs` | BLE fragmentation, the tunnel, sticks timing, every abort path of the hop, and end-to-end runs through a fake carrier against a fake vehicle (pre-arm report, charging refusal, height, landing, link loss, kill). |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
 | `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, VEHICLE sections, status bar. |
 | `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
@@ -298,6 +358,29 @@ end stay as they are.
   nearly every transmitter). A band of the standard table is sent as band
   and channel number, any other as a frequency (`VTX_FREQ`).
 - **Ports** lists every UART the board has, used or free.
+- **Pre-flight checklist** (Oxipilot roadmap B7), VEHICLE → *Summary*:
+  one card, green only when every item is ready: link, GCS log,
+  parameters, boot and reset cause, firmware integrity, parameter
+  storage, control loop load, accelerometer calibration, RC receiver,
+  switches (assignment, kill, arm and return switch positions), throttle
+  low, level, motor outputs, estimator, compliance, battery and the
+  vehicle's own pre-arm summary. Each item says why it is not ready. An
+  item the vehicle does not report (today: estimator, compliance, battery,
+  the pre-arm summary) is **unknown**, never ready, so with today's
+  firmware the card cannot turn green; [docs/contract.md](docs/contract.md#pre-flight-checklist)
+  lists what each item reads and what the vehicle would have to send. The
+  logic is in `src-tauri/src/preflight.rs` (unit-tested); the MCP tool
+  `get_preflight_checklist` returns the same list.
+- **Flight logs on the vehicle**, VEHICLE → *Logs*: *List logs* asks the
+  vehicle for its logs (MAVLink `LOG_REQUEST_LIST`; one log per boot, the
+  last is this boot), *Download* asks where to save it (a native "Save as"
+  dialog, `.oxl`), fetches it in 90-byte pieces (`LOG_REQUEST_DATA` /
+  `LOG_DATA`) with progress, speed and the pieces asked for again, and
+  *Show in folder* reveals the file. *Cancel* stops it; every transfer
+  ends the vehicle's session (`LOG_REQUEST_END`) so it logs again. The
+  vehicle refuses while armed, and arming ends a transfer: the card says
+  so in red. OxiDeck does not decode the `.oxl` (Oxipilot's `logdec` /
+  `replay` do).
 - **Arm, Disarm and the mode buttons** work with the board firmware as
   well as SITL. Arm asks for a confirmation first. The vehicle's
   `COMMAND_ACK` says whether the command was taken; whether the core then
@@ -316,8 +399,9 @@ end stay as they are.
   alert shows it.
 - **AI interface (MCP, read-only):** `http://127.0.0.1:7845/mcp`
   (Streamable HTTP, JSON responses; `OXIDECK_MCP_PORT` overrides). Tools:
-  `get_vehicle_status`, `get_events`, `get_parameters`, `list_logs`,
-  `summarize_log`. No tool commands the vehicle; only loopback origins are
+  `get_vehicle_status`, `get_events`, `get_parameters`,
+  `get_preflight_checklist`, `list_logs`, `summarize_log`. No tool
+  commands the vehicle; only loopback origins are
   accepted. Example client config: `{"type": "http", "url":
   "http://127.0.0.1:7845/mcp"}`.
 - **Bench commands over MCP (opt-in):** started with
@@ -374,6 +458,11 @@ Components:
   start; it was chosen on purpose because the ES module build cannot be
   opened over `file://`.
 - `mavlink` 0.19 (+ mavlink-core, mavlink-bindgen) — MIT/Apache-2.0.
+- `rfd` 0.18 — MIT (Windows only, no default features): the native
+  "Save as" dialog for a downloaded vehicle log. On Windows it calls the
+  system's file dialog through `windows-sys`, which Tauri already brings;
+  the alternative, `tauri-plugin-dialog`, would add `tauri-plugin-fs` and
+  a JS plugin API for one dialog.
 - Tauri 2.x and its dependency tree — MIT/Apache-2.0/BSD/ISC/Zlib, icu_* —
   Unicode-3.0.
 - **Our own crate instead of `option-ext`:** the Tauri → dirs → dirs-sys
@@ -404,17 +493,21 @@ third-party library is three.js, under `vendor/`). Cost: no type checking,
 no component system; if the UI grows (mission planner, parameter editor)
 moving to TypeScript + a bundler makes sense.
 
-### Input-complete `.oxl` log viewing: NOT built
+### Input-complete `.oxl` log viewing: NOT built (downloading is)
 
 `oxi-log`, which decodes the `.oxl` format, is GPL-3.0. Since OxiDeck is
 also GPL-3.0-or-later and under the same owner's dual licence, the licence
 is no longer an obstacle; what remains is build and CI access to the
-private `oxipilot` repository.
+private `oxipilot` repository. Downloading the vehicle's `.oxl` files is
+built (VEHICLE → Logs); they are saved as the vehicle stores them.
 
 ## Known limits
 
 - MAVLink tested against Oxipilot's SITL (end-to-end test) and against
   Oxipilot firmware on a GEPRC F405 over USB (attitude, boot status).
+- Bluetooth (Crazyflie), the virtual sticks and the hop are host-tested
+  only: never run against a real adapter or vehicle
+  ([Bluetooth (Crazyflie) and the hop](#bluetooth-crazyflie-and-the-hop)).
 - No map (local NED grid); latitude/longitude are not shown.
 - MISSION tab is a local design: plans are not uploaded yet; parameters are
   editable.
@@ -427,8 +520,10 @@ private `oxipilot` repository.
 1. **MAVLink:** move to the project's `oxi-mavlink` crate; wire the
    MISSION_* protocol for mission upload (PARAM_* and commands with
    COMMAND_ACK are done).
-2. **Pre-arm status:** show each arming check once the firmware sends a
-   per-check status (today only the first refusal, as STATUSTEXT).
+2. **Pre-flight checklist:** built; it reads the firmware's pre-arm report
+   (SYS_STATUS sensor bits, `prearm:` lines, the reset cause in every boot
+   line: [docs/contract.md](docs/contract.md#pre-flight-checklist)) and can
+   turn green; to be checked against a real board.
 3. **Map:** a 2D map tab with an offline tile cache (a tile source with a
    suitable licence must be chosen), latitude/longitude ↔ NED conversion in
    the 3D scene.

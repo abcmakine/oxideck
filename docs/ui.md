@@ -56,18 +56,36 @@ SETTINGS has its own ribbon but keeps the FLIGHT workspace (its controls
 change the 3D view). Entering FLIGHT passes `mission.route()` to the 3D
 view; entering MISSION or VEHICLE calls that module's `shown()`.
 
-Deep links: `index.html#mission`, `#vehicle`, `#settings`, and
-`#mission/example` (loads the example plan). Used for previews and
+Deep links: `index.html#mission`, `#vehicle`, `#settings`,
+`#vehicle/<section>` (for example `#vehicle/logs`; `vehicle.show(name)`)
+and `#mission/example` (loads the example plan). Used for previews and
 screenshots.
 
 ### FLIGHT
 
-- **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial`,
-  `#source-port` or `#source-addr`, `#btn-connect`), MOTORS (`#btn-arm`
+- **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial` / `ble`,
+  `#source-port`, `#source-addr` or `#source-ble` with `#btn-ble-scan`,
+  `#btn-connect`), MOTORS (`#btn-arm`
   with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
-  `PositionHold`, `ReturnToLaunch`, `Land`), VIEW (`#btn-follow`,
+  `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-sticks`,
+  `#btn-hop-start` with a `confirm()` naming height, hover and climb cap,
+  `#btn-hop-land`, `#btn-hop-kill`), VIEW (`#btn-follow`,
   `#btn-clear-trail`).
+- **Hop panel** (`#hop-panel`, right of the 3D view, under the view
+  cube): `hopTick()` calls `OxiBridge.hopPing()` every 100 ms, which keeps
+  the virtual sticks alive in the back end (they stop 300 ms after the
+  last ping) and returns the `HopPanel`; `showHop(p)` writes the phase,
+  step, height (`?` when older than 0.6 s), battery, link quality, stick
+  rate, the abort reason or warning (`#hop-why`) and why Take off is not
+  available (`#hop-blocked`), and enables the HOP buttons. The settings
+  inputs (`#hop-h`, `#hop-t`, `#hop-c`) are range-checked again in the
+  back end. KILL (`#hop-kill`, `#btn-hop-kill`, and `#sb-kill` in the
+  status bar so it is reachable from every tab) is one press without a
+  dialog. Nothing here has been tried on a real vehicle.
+- **Bluetooth scan** (`#btn-ble-scan`): only on a press (about 2.5 s);
+  fills `#source-ble` and chooses the last device used again
+  (`localStorage` `oxideck.ble`).
 - **Answers on the buttons:** Arm, Disarm and the mode buttons show the
   vehicle's answer for 5 s (`send(cmd, btn, label)`, `showAnswers()`):
   class `answer-ok` / `answer-bad` and the tooltip "Land: denied by the
@@ -155,7 +173,7 @@ are the two write flows described in
 | Card (body id, function) | Shows | Uses |
 |---|---|---|
 | BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, version and board identity ("awaiting"), baro, serial ports result, parameter storage result, control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
-| ARMING CHECKS (`vh-arm`, `armChecks()`) | OxiDeck checks: link, GCS log recording. Controller checks in the core's order: no unexpected reset (from the boot line), estimator, compliance, RC, throttle ("not reported" except the first); the last refusal | `frame.logging`, link, line `boot` (reset cause), line `refusal` |
+| PRE-FLIGHT CHECKLIST (`vh-preflight`, `preflightCard()`) | A summary bar (READY green / NOT READY red / NOT CONFIRMED amber, with counts), under it the vehicle's own refusal reason while its `prearm:` lines arrive ("Vehicle would refuse to arm: ...", `Checklist::prearm`), and one row per item: dot, label, state (ready / not ready / unknown), the reason under it; the card border turns green only when the list is ready. The items and how each is derived: [contract.md](contract.md#pre-flight-checklist) | Tauri `preflight` (the back end's `preflight::Checklist`), polled every 500 ms while the Summary section is shown; `checklist` is in the render key |
 | FAILSAFE CHAIN (`vh-failsafe`, `failsafe()`) | RC loss → Hold → Return → Land → Descend → Disarm with the vehicle's values, other triggers (static text) | Parameters `RC_TIMEOUT_T`, `FS_HOLD_T`, `RTL_CLIMB_VEL`, `RTL_RETURN_ALT`, `RTL_LOITER_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T` through `pv(name, unit)` (a missing one shows `NAME ?`) |
 | ESTIMATOR AND SENSORS (`vh-est`, `estimator()`) | StateFlags rows (all "not reported"), IMU ("answered at boot" if the boot line starts with `Oxipilot `), baro line, GNSS satellites, mag | Lines `boot`, `baro`; `frame.reported.gnss`, `frame.gnss_sats` |
 | CORE EVENTS (`vh-events`, `coreEvents()`) | Static: the core's event categories | nothing |
@@ -231,6 +249,17 @@ Betaflight VTX table JSON (`vtx_table.bands_list`,
 factory band (`stdBand`) is written as `VTX_FREQ` 0 + `VTX_BAND` +
 `VTX_CHANNEL`; any other as `VTX_BAND` 0 + `VTX_FREQ`.
 
+### Logs
+
+| Card | Shows | Uses |
+|---|---|---|
+| FLIGHT LOGS ON THE VEHICLE (`vh-logs`, `logsCard()`) | A red note when the vehicle is armed (or refused because it was), *List logs* (`#lg-list`), *Cancel* (`#lg-cancel`) while a transfer runs, the client's message, one row per log (id, "this boot" for the last, size, recording time or "-", *Download* `.lg-get[data-id]`), for the log being or last downloaded a progress bar, received / size, speed with the time left, requests (and how many asked again for missing pieces, repeated pieces ignored), and after a save the path with *Show in folder* (`#lg-reveal`) | Tauri `log_status` (`vehicle_logs::LogStatus`), polled every 250 ms while the Logs section is shown; `log_list`, `log_download` (opens the "Save as" dialog first; `false` when the user closed it), `log_cancel`, `log_reveal` (reveals only the path the back end saved to) |
+
+Buttons are disabled without a link, while a transfer runs and while the
+vehicle is armed. The transfer itself runs in the back end
+(`src-tauri/src/vehicle_logs.rs`), so leaving the section or the tab does
+not stop it.
+
 ### Parameters
 
 | Card | Shows | Uses |
@@ -252,7 +281,7 @@ changes. Order matters: `vtxlv` before `vtx`, `accside` before `acccal`.
 
 | Kind | Pattern (start of the text) | Read by | Further parsing |
 |---|---|---|---|
-| `boot` | `^(Oxipilot \|no board image\|board image \|imu )` | board, arm checks, estimator | `reset: ([A-Za-z-]+)` = reset cause; `WATCHDOG\|BROWNOUT` = bad; `, reset: .*` stripped for the status row; `^Oxipilot ` = IMU answered |
+| `boot` | `^(Oxipilot \|no board image\|board image \|imu )` | board, arm checks, estimator | `reset: ([A-Za-z-]+)` = reset cause; `WATCHDOG\|BROWNOUT` = bad; `, reset: .*` or `; reset: .*` (a boot problem line, B7a) stripped for the status row; `^Oxipilot ` = IMU answered |
 | `firmware` | `^(firmware \|FIRMWARE )` | board | `MISMATCH` bad, `not stamped` warn, else good |
 | `params` | `^params: ` | board | `FAILED\|corrupt` bad |
 | `baro` | `^baro` | board, estimator | `^baro:? ?` stripped |
@@ -262,7 +291,7 @@ changes. Order matters: `vtxlv` before `vtx`, `accside` before `acccal`.
 | `ports` | `^(ports\|port \d)` | board | `^port \d` = a problem (bad) |
 | `vtxlv` | `^vtx levels` | VTX | `^vtx levels ((?:\d+ )+)mW` = level list |
 | `vtx` | `^vtx` | VTX | `^vtx (sa[\d.]+\|tramp) (?:([A-Z]\d) )?(\d+)MHz (\S+)mW L(\S+)\/(\d+)( pit)?`; `no answer\|no SmartAudio answer` |
-| `refusal` | `^(arm refused\|refused): ` | arm checks | shown as is |
+| `refusal` | `^(arm refused\|refused): ` | nothing since the checklist (the back end reads arm refusals) | |
 | `gyrocal` | `^gyro calibration` | gyro | any line ends the wait |
 | `accside` | `^accel cal \d\/6` | accel | `\[([x-]{6})\]` = side flags in `ACC_SIDES` order |
 | `acccal` | `^accel calibration` | accel | `done` = finished well |
@@ -417,7 +446,8 @@ Neither waits for the `PARAM_VALUE` echoes before sending
   `.livesel`, `.livenum`, `.livebox`, `.portsel`, `.ports-save`, `.vsave`,
   `.accelcal`, `.gyrocal`, `.detect`, `.spinbtn`, `.mselect`, `.revbox`,
   `.mpos.pick`, `#m-props`, `#m-frame`, `#m-thr`, `#vtx-band`, `#vtx-chan`,
-  `#vtx-import`, `#vtx-file`, `#vtx-std`. A control's parameter name is in
+  `#vtx-import`, `#vtx-file`, `#vtx-std`, `#lg-list`, `#lg-cancel`,
+  `#lg-reveal`, `.lg-get`. A control's parameter name is in
   `data-name`. The Parameters page uses listeners on its stable container
   `#vh-params`. Elements that are part of `index.html` (ribbon, tree,
   tabs) get direct listeners in `app.js` and `vehicle.js`.

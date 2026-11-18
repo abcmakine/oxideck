@@ -81,7 +81,7 @@ app never simulates a vehicle.
 | `drain_results()` | pump | `source.drain_results()`: COMMAND_ACK answers and timeouts since the last call. |
 | `command(cmd)` | Tauri commands without a ticket (`request_params`, `set_param`) | `source.command(cmd)`. |
 | `command_tracked(cmd)` | Tauri commands that send a `COMMAND_LONG` | `source.command(cmd)?` then `source.take_ticket()`; returns `Option<u32>`. |
-| `select(kind, addr)` | `select_source` | Builds the new source first; on error the old one stays. `SourceKind::parse`: `"mavlink"` → UDP, `"serial"` → serial, `"none"` → idle. Dropping the old source closes its socket/port and its log files. |
+| `select(kind, addr)` | `select_source` | Builds the new source first; on error the old one stays. `SourceKind::parse`: `"mavlink"` → UDP, `"serial"` → serial, `"ble"` → Bluetooth (CRTP tunnel), `"none"` → idle. Dropping the old source closes its socket/port and its log files. |
 | `params()`, `backlog()`, `last_frame()` | Tauri commands, MCP | Copies. |
 | `note(kind, text)`, `note_rejected(text)` | `run()`, `select_source` | Add a GCS-side event (time = the last frame's) to the backlog at once and queue it for the next `tick`. |
 
@@ -127,9 +127,13 @@ Implementations today: `IdleSource` (hub.rs) and `MavlinkSource`
   bootloader reboots already ACCEPTED (`settled`, for a second answer),
   their answers (`results`), the position origin (`origin`, the first
   GLOBAL_POSITION_INT fix; `global_boot_ms`, `local_pos_us`), queued
-  events.
+  events, the pre-flight tracker (`preflight`: the checklist's STATUSTEXT
+  lines, last arm refusal, RC, attitude and SYS_STATUS with their times)
+  and the vehicle log client (`logs`, `vehicle_logs::LogClient`).
 - `MavlinkSource`: the `TelemetrySource`. Owns a `Transport`
-  (`Udp { socket, peer }` or `Serial { port, name, tried_us, rx }`), the
+  (`Udp { socket, peer }`, `Serial { port, name, tried_us, rx }` or
+  `Tunnel { link, rx, silent }`: MAVLink in the Crazyflie's CRTP tunnel
+  over a `GattCarrier`, see below), the
   `MavlinkState`, the `Recorder` (GCS log), the GCS sequence number, the
   parameter-download state (`param_sync`) and the ticket counter.
 
@@ -145,6 +149,24 @@ written in: some Windows setups refuse an unsigned program every write
 under Documents, AppData and Temp, and without the fallback the interlock
 blocked Arm for good. The error text names the step and the path.
 
+### The CRTP tunnel transport (Crazyflie over Bluetooth LE)
+
+`MavlinkSource::open_ble(id)` starts a `ble_link::BleCarrier` (a thread
+with a small tokio runtime that holds the `btleplug` connection,
+reconnects and forwards BLE values over channels) and wraps it with
+`open_tunnel(carrier, text)`, which tests call with a fake carrier.
+`crtp_tunnel::CarrierLink` sits between: received notifications are put
+back together into CRTP packets (`crazyflie::Reassembler`), the tunnel
+port's bytes go into the same `FrameBuffer` / `apply_stream_with` as a
+serial port; encoded frames are queued (`MANUAL_CONTROL` and
+`COMMAND_LONG` as urgent) and cut into 18-byte pieces, and when nothing
+waits a CRTP null packet polls the vehicle at least every 20 ms, because
+the vehicle sends one packet only per packet received. A change of the
+carrier's connection state empties the queue, so nothing queued for a
+lost link is sent later. Every Crazyflie-specific number is in
+`crazyflie.rs`. The design and what is still unverified:
+[plan-ble-crazyflie.md](plan-ble-crazyflie.md#implementation-status).
+
 ### `MavlinkSource::step` (once per pump tick)
 
 ```
@@ -154,9 +176,19 @@ state.expire_acks(now)     commands older than ACK_TIMEOUT_US -> NoAnswer
 link = state.link_state()  Connected if a vehicle message came in the last 2 s
 reopen_serial(link)        serial only: while not Connected, close + reopen the
                            port by name every SERIAL_REOPEN_US (1 s)
-on link change             event; if not Connected: forget_params(), param_sync = None
+on link change             event; if not Connected: forget_params(), link_lost()
+                           (checklist tracker cleared, log transfer failed), param_sync = None
 GCS HEARTBEAT              every HEARTBEAT_PERIOD_US (1 s) once there is a peer/port
 sync_params()              while Connected, until the list is complete
+pump_logs()                send what the log client asks for (LOG_REQUEST_*), write a
+                           finished download to its file, log the end of an operation
+run_hop()                  the hop state machine (hop.rs) reads the frame, the height
+                           age, unhanded command answers and refusal lines; sends
+                           Arm / AltHold / Land / forced disarm through command()
+run_sticks()               MANUAL_CONTROL when due (25 Hz) if the hop or the Sticks
+                           switch wants one, the transport is up and the page pinged
+                           within 300 ms; otherwise the stream stops
+flush()                    tunnel only: write the pieces and null packets now due
 build the frame            copy of state.frame + time_us, link, phase Unknown,
                            rc_ok, logging (rec.is_some()), params_received/total
 ```
@@ -401,10 +433,22 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 | `motor_test` | `output: u8, percent: f32, timeout_s: f32` | ticket | `Command::MotorTest`; percent must be 0..100, timeout clamped to 0.1..3 s |
 | `request_params` | - | `Result<(), String>` | `Command::RequestParams` |
 | `set_param` | `name: String, value: f32` | `Result<(), String>` | `Command::SetParam`; value must be finite |
-| `select_source` | `kind: "mavlink" \| "serial" \| "none"`, `addr: Option<String>` | `Result<(), String>` | `Hub::select` |
+| `select_source` | `kind: "mavlink" \| "serial" \| "ble" \| "none"`, `addr: Option<String>` (`ble`: device id from `ble_scan`) | `Result<(), String>` | `Hub::select` |
+| `ble_scan` | - | `Result<Vec<BleDevice>, String>` | async: `ble_link::scan` off the UI thread (about 2.5 s; connects nothing) |
+| `hop_ping` | - | `Option<hop::HopPanel>` | marks the page alive (virtual sticks need a ping within 300 ms) and returns the Hop panel (`null` without a MAVLink source) |
+| `hop_start` | `height_m: f32, hover_s: f32, climb_s: f32` | `Result<(), String>` | `HopCommand::Start`: the operator's press; settings range-checked, refused unless the gate passes |
+| `hop_land` | - | `Result<(), String>` | `HopCommand::Land` |
+| `hop_kill` | - | `Result<(), String>` | `HopCommand::Kill`: forced disarm every 100 ms until disarmed (2 s at most), any phase |
+| `sticks_enable` | `on: bool` | `Result<(), String>` | `HopCommand::Sticks` |
 | `serial_ports` | - | `Vec<String>` | `mavlink_link::serial_ports` (natural order) |
 | `params` | - | `Vec<ParamEntry>` | `Hub::params` |
 | `event_backlog` | - | `Vec<Event>` | `Hub::backlog` |
+| `preflight` | - | `preflight::Checklist` | `Hub::preflight` → `TelemetrySource::preflight` (idle source: everything but link and log unknown) |
+| `log_list` | - | `Result<(), String>` | `LogCommand::List`; refused without a link, while armed or busy |
+| `log_download` | `id: u16, size: u32, time_utc: u32` | `Result<bool, String>` | async: the "Save as" dialog (`rfd`, `.oxl` added when missing), then `LogCommand::Download`; `false` when the dialog was closed |
+| `log_cancel` | - | `Result<(), String>` | `LogCommand::Cancel` (sends `LOG_REQUEST_END`) |
+| `log_status` | - | `Option<vehicle_logs::LogStatus>` | `Hub::log_status` (`null` without a MAVLink source) |
+| `log_reveal` | - | `Result<(), String>` | Explorer `/select,` on the path of the last saved log (never a path from the page) |
 
 ## Events to the webview
 
@@ -436,6 +480,7 @@ UI must show "not reported", never the value.
 |---|---|---|
 | `src-tauri/tests/birim.rs` | nothing (loopback UDP sockets) | telemetry types, decoding, `FrameBuffer`, ACK matching and timeout, STATUSTEXT repeat window, other GCS ignored, parameter gating and retries, battery percentage, position from latitude/longitude, forced disarm, STATUSTEXT queue, second ACK, mode 0 refusal, hub notes, `webview_dir` |
 | `src-tauri/tests/log_and_mcp.rs` | nothing; one `#[ignore]` test needs a board (`OXIDECK_TEST_PORT`) | recorder files, arming interlock without a log, MCP over a real socket |
+| `src-tauri/tests/preflight_and_logs.rs` | nothing (one loopback UDP test) | every checklist item from present, missing, stale and refused data; the log client against a fake vehicle that drops and reorders entries and chunks: list, download, frozen size of the running boot, changed list, armed refusal, arming mid-download, cancel, silence, foreign chunks; the whole path through `MavlinkUdpSource` to a file |
 | `src-tauri/tests/sitl.rs` | nothing, except two `#[ignore]` tests: Oxipilot `sim-runner --mavlink 127.0.0.1:14560`, or a board on `OXIDECK_TEST_PORT` | parameters, STATUSTEXT, `reported` flags, end to end |
 
 The library has `test = false` (`src-tauri/Cargo.toml`): a `#[cfg(test)]`
