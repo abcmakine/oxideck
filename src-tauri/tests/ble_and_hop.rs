@@ -1,0 +1,1529 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Tests of the Crazyflie link and the hop: the BLE fragmentation and the
+//! CRTP tunnel (`crazyflie`, `crtp_tunnel`), the virtual sticks timing
+//! (`sticks`), every abort path of the hop state machine (`hop`), and an
+//! end-to-end run of the MAVLink source through a fake BLE carrier against
+//! a fake vehicle that answers like the Oxipilot firmware: one radio packet
+//! down per packet up, the pre-arm report, arming and its refusals
+//! (charging), modes, the height message, landing, the RC-loss landing and
+//! a lost link. Nothing here touches Bluetooth.
+
+mod crazyflie {
+    use oxideck::crazyflie::*;
+
+    #[test]
+    fn a_packet_of_up_to_19_bytes_is_one_ble_value() {
+        let p = tunnel_packet(&[7u8; PIECE]);
+        assert_eq!(p.len(), 19);
+        let f = fragments(&p, 1);
+        assert_eq!(f.len(), 1);
+        assert_eq!(f[0].len(), BLE_VALUE_MAX);
+        // Start bit, packet id 1, length 19 - 1 (the stated rule).
+        assert_eq!(f[0][0], 0x80 | (1 << 5) | 18);
+        assert_eq!(f[0][1], MAVLINK_HEADER);
+        assert_eq!(MAVLINK_HEADER, 0xAC, "port 10, channel 0, link bits set");
+    }
+
+    #[test]
+    fn the_null_packet_is_a_two_byte_write() {
+        let f = fragments(&null_packet(), 0);
+        assert_eq!(f, vec![vec![0x80, NULL_HEADER]]);
+    }
+
+    #[test]
+    fn a_longer_packet_takes_two_values_and_comes_back_whole() {
+        let mut p = vec![MAVLINK_HEADER];
+        p.extend(0..30u8);
+        let f = fragments(&p, 3);
+        assert_eq!(f.len(), 2);
+        assert_eq!(f[0].len(), 20);
+        assert_eq!(f[1][0], 3 << 5, "continuation: start 0, same id, length 0");
+        let mut r = Reassembler::default();
+        assert_eq!(r.push(&f[0]), None);
+        assert_eq!(r.push(&f[1]), Some(p));
+        assert_eq!(r.lost(), 0);
+    }
+
+    #[test]
+    fn a_lost_fragment_costs_only_its_packet() {
+        let mut long = vec![MAVLINK_HEADER];
+        long.extend([9u8; 25]);
+        let a = fragments(&long, 0);
+        let b = fragments(&tunnel_packet(b"next"), 1);
+        let mut r = Reassembler::default();
+        // The continuation of the long packet is lost.
+        assert_eq!(r.push(&a[0]), None);
+        assert_eq!(r.push(&b[0]), Some(tunnel_packet(b"next")));
+        assert_eq!(r.lost(), 1);
+        // A continuation without its start is dropped too.
+        assert_eq!(r.push(&a[1]), None);
+        assert_eq!(r.lost(), 2);
+    }
+
+    #[test]
+    fn a_short_packet_is_read_under_either_length_rule() {
+        // The page's own example uses length = packet length: a short
+        // packet must still come out whole.
+        let p = tunnel_packet(b"abc");
+        let mut v = vec![0x80 | p.len() as u8];
+        v.extend_from_slice(&p);
+        let mut r = Reassembler::default();
+        assert_eq!(r.push(&v), Some(p.clone()));
+        // Padding after the packet is cut by the length field.
+        let mut padded = fragments(&p, 0).remove(0);
+        padded.resize(20, 0);
+        assert_eq!(r.push(&padded), Some(p));
+    }
+
+    #[test]
+    fn only_the_tunnel_port_carries_mavlink() {
+        assert_eq!(tunnel_payload(&tunnel_packet(b"xy")), Some(&b"xy"[..]));
+        assert_eq!(tunnel_payload(&null_packet()), None);
+        assert_eq!(tunnel_payload(&[0x0C, 1, 2]), None, "console port");
+        assert_eq!(tunnel_payload(&[0xA1, 1]), None, "port 10 channel 1");
+        assert_eq!(tunnel_payload(&[]), None);
+    }
+
+    #[test]
+    fn crazyflies_are_known_by_service_or_name() {
+        assert!(looks_like_crazyflie(Some("Crazyflie"), false));
+        assert!(looks_like_crazyflie(None, true));
+        assert!(!looks_like_crazyflie(Some("Headphones"), false));
+        assert!(!looks_like_crazyflie(None, false));
+    }
+}
+
+mod tunnel {
+    use oxideck::crazyflie::{self, NULL_POLL_US, PIECE};
+    use oxideck::crtp_tunnel::*;
+
+    #[test]
+    fn frames_go_up_in_pieces_of_at_most_18_bytes_in_order() {
+        let mut t = CrtpTunnel::default();
+        let frame: Vec<u8> = (0..45).collect();
+        assert!(t.queue(&frame, false));
+        let up = t.take_uplink(0);
+        assert_eq!(up.len(), 3);
+        let mut joined: Vec<u8> = Vec::new();
+        for p in &up {
+            assert!(p.len() - 1 <= PIECE);
+            joined.extend(crazyflie::tunnel_payload(p).unwrap());
+        }
+        assert_eq!(joined, frame);
+    }
+
+    #[test]
+    fn with_nothing_to_send_a_null_packet_polls_every_20_ms() {
+        let mut t = CrtpTunnel::default();
+        let mut nulls = 0;
+        // A 33 ms caller tick (the telemetry pump) for 10 s.
+        let mut now = 0;
+        while now < 10_000_000 {
+            for p in t.take_uplink(now) {
+                assert_eq!(p, crazyflie::null_packet());
+                nulls += 1;
+            }
+            now += 33_333;
+        }
+        let expected = 10_000_000 / NULL_POLL_US;
+        assert!(
+            nulls >= expected - 5 && nulls <= expected + 5,
+            "{nulls} nulls in 10 s"
+        );
+    }
+
+    #[test]
+    fn pieces_replace_null_packets_and_the_burst_is_capped() {
+        let mut t = CrtpTunnel::default();
+        let _ = t.take_uplink(0);
+        assert!(t.queue(&[1u8; 200], false));
+        // 40 ms later: at most UPLINK_BURST packets, all pieces.
+        let up = t.take_uplink(40_000);
+        assert_eq!(up.len() as u64, crazyflie::UPLINK_BURST);
+        assert!(up.iter().all(|p| p[0] == crazyflie::MAVLINK_HEADER));
+    }
+
+    #[test]
+    fn urgent_frames_overtake_waiting_ones_but_never_cut_a_frame() {
+        let mut t = CrtpTunnel::default();
+        let a: Vec<u8> = vec![0xA0; 30];
+        let b: Vec<u8> = vec![0xB0; 30];
+        let stick: Vec<u8> = vec![0x5C; 23];
+        // Spend the whole burst budget on null packets.
+        let _ = t.take_uplink(0);
+        assert_eq!(
+            t.take_uplink(1_000_000).len() as u64,
+            crazyflie::UPLINK_BURST
+        );
+        assert!(t.queue(&a, false));
+        assert!(t.queue(&b, false));
+        // One packet's budget: the first piece of `a` goes up, then the
+        // sticks are queued.
+        let up = t.take_uplink(1_000_000 + crazyflie::UPLINK_SPACING_US);
+        assert_eq!(up.len(), 1);
+        assert!(t.queue(&stick, true));
+        let mut stream = crazyflie::tunnel_payload(&up[0]).unwrap().to_vec();
+        let mut now = 1_000_000 + crazyflie::UPLINK_SPACING_US;
+        while t.queued() > 0 {
+            now += 20_000;
+            for p in t.take_uplink(now) {
+                stream.extend(crazyflie::tunnel_payload(&p).unwrap_or(&[]));
+            }
+        }
+        let mut want = a.clone();
+        want.extend(&stick);
+        want.extend(&b);
+        assert_eq!(stream, want, "a finished, then the sticks, then b");
+    }
+
+    #[test]
+    fn a_frame_that_does_not_fit_is_refused_whole() {
+        let mut t = CrtpTunnel::default();
+        assert!(t.queue(&vec![0u8; UPLINK_QUEUE_MAX - 10], false));
+        assert!(!t.queue(&[0u8; 20], true));
+        assert_eq!(t.queued(), UPLINK_QUEUE_MAX - 10);
+        assert_eq!(t.stats(0).refused_frames, 1);
+    }
+
+    #[test]
+    fn downlink_pieces_are_handed_on_and_nulls_only_count() {
+        let mut t = CrtpTunnel::default();
+        assert_eq!(t.on_downlink(5, &crazyflie::null_packet()), None);
+        assert_eq!(
+            t.on_downlink(6, &crazyflie::tunnel_packet(b"hi")),
+            Some(&b"hi"[..])
+        );
+        let s = t.stats(10);
+        assert_eq!(s.down_per_s, 2);
+        assert_eq!(s.pieces_down, 1);
+        assert_eq!(s.silent_us, Some(4));
+    }
+
+    #[test]
+    fn quality_is_answers_per_packet_sent_and_silence_is_measured() {
+        let mut t = CrtpTunnel::default();
+        let mut now = 0;
+        for k in 0..50 {
+            let n = t.take_uplink(now).len();
+            // Half of the answers are lost.
+            for _ in 0..n {
+                if k % 2 == 0 {
+                    let _ = t.on_downlink(now, &crazyflie::null_packet());
+                }
+            }
+            now += 20_000;
+        }
+        let q = t.stats(now).quality_pct.unwrap();
+        assert!((40..=60).contains(&q), "quality {q} %");
+        // Nothing comes down for 1.5 s.
+        let s = t.stats(now + 1_500_000);
+        assert!(s.silent_us.unwrap() > crazyflie::LINK_SILENT_US);
+    }
+
+    #[test]
+    fn reset_drops_what_waited_for_a_lost_link() {
+        let mut t = CrtpTunnel::default();
+        assert!(t.queue(&[1u8; 40], false));
+        t.reset();
+        assert_eq!(t.queued(), 0);
+        assert!(
+            t.take_uplink(1_000)
+                .iter()
+                .all(|p| p == &crazyflie::null_packet())
+        );
+    }
+}
+
+mod sticks {
+    use oxideck::sticks::*;
+
+    fn run(tick_us: u64, seconds: u64) -> (u32, u64) {
+        let mut c = StickClock::default();
+        let (mut n, mut last, mut gap) = (0u32, None::<u64>, 0u64);
+        let mut now = 0;
+        while now < seconds * 1_000_000 {
+            if c.due(now) {
+                n += 1;
+                if let Some(l) = last {
+                    gap = gap.max(now - l);
+                }
+                last = Some(now);
+            }
+            now += tick_us;
+        }
+        (n, gap)
+    }
+
+    #[test]
+    fn sticks_go_out_at_25_hz_on_a_fine_tick() {
+        let (n, gap) = run(10_000, 10);
+        assert_eq!(n, 250);
+        assert_eq!(gap, STICK_PERIOD_US);
+    }
+
+    #[test]
+    fn on_the_30_hz_pump_they_average_25_hz_and_never_gap_near_the_rc_timeout() {
+        let (n, gap) = run(33_333, 10);
+        assert!((248..=252).contains(&n), "{n} frames in 10 s");
+        // Far under the vehicle's 0.5 s RC timeout.
+        assert!(gap <= 2 * 33_334, "worst gap {gap} us");
+    }
+
+    #[test]
+    fn a_stopped_stream_starts_again_at_once_and_reports_its_rate() {
+        let mut c = StickClock::default();
+        for k in 0..25u64 {
+            assert!(c.due(k * STICK_PERIOD_US));
+        }
+        assert!(c.running(24 * STICK_PERIOD_US));
+        assert_eq!(c.rate_hz(24 * STICK_PERIOD_US + 1), 25);
+        c.stop();
+        assert!(!c.running(24 * STICK_PERIOD_US + 1));
+        assert!(c.due(24 * STICK_PERIOD_US + 2));
+    }
+
+    #[test]
+    fn a_caller_that_fell_behind_does_not_burst() {
+        let mut c = StickClock::default();
+        assert!(c.due(0));
+        assert!(c.due(1_000_000));
+        assert!(!c.due(1_000_001));
+        assert!(c.due(1_000_000 + STICK_PERIOD_US));
+    }
+}
+
+mod hop {
+    use oxideck::hop::*;
+    use oxideck::sticks::{THROTTLE_CLIMB, THROTTLE_DOWN, THROTTLE_HOLD};
+    use oxideck::telemetry::{AckOutcome, CommandResult, FlightMode};
+
+    const MS: u64 = 1_000;
+
+    /// A vehicle as the hop sees it.
+    struct Sim {
+        now: u64,
+        armed: bool,
+        mode: FlightMode,
+        height: Option<f32>,
+        height_at: u64,
+        tilt: f32,
+        last_rx: u64,
+        results: Vec<CommandResult>,
+        refusal: Option<(u64, String)>,
+        link_up: bool,
+        ui_alive: bool,
+        ticket: u32,
+    }
+
+    impl Sim {
+        fn new() -> Self {
+            Self {
+                now: 0,
+                armed: false,
+                mode: FlightMode::Disarmed,
+                height: None,
+                height_at: 0,
+                tilt: 0.0,
+                last_rx: 0,
+                results: Vec::new(),
+                refusal: None,
+                link_up: true,
+                ui_alive: true,
+                ticket: 0,
+            }
+        }
+
+        fn input(&self) -> HopInput<'_> {
+            HopInput {
+                now_us: self.now,
+                telemetry_age_us: Some(self.now - self.last_rx),
+                armed: self.armed,
+                mode: Some(self.mode),
+                height: self.height.map(|h| Height {
+                    height_m: h,
+                    climb_mps: 0.0,
+                    age_us: self.now - self.height_at,
+                }),
+                tilt_rad: Some(self.tilt),
+                results: &self.results,
+                refusal: self.refusal.as_ref().map(|(t, s)| (*t, s.as_str())),
+                link_up: self.link_up,
+                ui_alive: self.ui_alive,
+            }
+        }
+
+        /// One 20 ms tick: the hop runs, its command gets a ticket.
+        fn tick(&mut self, hop: &mut Hop) -> HopOutput {
+            self.now += 20 * MS;
+            let out = hop.update(&self.input());
+            self.results.clear();
+            if out.send.is_some() {
+                self.ticket += 1;
+                hop.sent(self.now, self.armed, Ok(Some(self.ticket)));
+            }
+            out
+        }
+
+        fn answer(&mut self, outcome: AckOutcome) {
+            self.results.push(CommandResult {
+                id: self.ticket,
+                command: "x".into(),
+                outcome,
+            });
+        }
+
+        /// Fresh telemetry this tick.
+        fn alive(&mut self) {
+            self.last_rx = self.now;
+        }
+    }
+
+    /// Runs the hop to the climb: arm and AltHold accepted and confirmed.
+    fn to_climb(s: &mut Sim, hop: &mut Hop) {
+        hop.start(s.now, HopSettings::default(), Ok(())).unwrap();
+        let out = s.tick(hop);
+        assert_eq!(out.send, Some(HopSend::Arm));
+        assert_eq!(out.throttle, Some(THROTTLE_DOWN));
+        s.answer(AckOutcome::Accepted);
+        s.armed = true;
+        s.mode = FlightMode::Stabilize;
+        s.alive();
+        let out = s.tick(hop);
+        assert_eq!(out.send, Some(HopSend::AltHold));
+        assert_eq!(hop.phase(), HopPhase::AltHold);
+        s.answer(AckOutcome::Accepted);
+        s.mode = FlightMode::AltHold;
+        s.alive();
+        let _ = s.tick(hop);
+        assert_eq!(hop.phase(), HopPhase::Climb);
+    }
+
+    #[test]
+    fn a_full_hop_climbs_on_the_height_hovers_lands_and_ends_done() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        s.height = Some(0.0);
+        s.height_at = 0;
+        to_climb(&mut s, &mut hop);
+        let mut out = s.tick(&mut hop);
+        assert_eq!(out.throttle, Some(THROTTLE_CLIMB));
+        // Height reports arrive; 0.3 m reached.
+        for h in [0.1, 0.2, 0.31] {
+            s.height = Some(h);
+            s.height_at = s.now;
+            s.alive();
+            out = s.tick(&mut hop);
+        }
+        assert_eq!(hop.phase(), HopPhase::Hover);
+        assert_eq!(out.throttle, Some(THROTTLE_HOLD));
+        // 3 s of hover.
+        let t0 = s.now;
+        while hop.phase() == HopPhase::Hover {
+            s.height_at = s.now;
+            s.alive();
+            out = s.tick(&mut hop);
+        }
+        let hover = s.now - t0;
+        assert!(
+            (3_000 * MS..3_100 * MS).contains(&hover),
+            "hover {hover} us"
+        );
+        assert_eq!(hop.phase(), HopPhase::Land);
+        assert_eq!(out.send, Some(HopSend::Land));
+        assert_eq!(out.throttle, Some(THROTTLE_HOLD));
+        s.answer(AckOutcome::Accepted);
+        s.mode = FlightMode::Land;
+        s.alive();
+        let _ = s.tick(&mut hop);
+        s.armed = false;
+        s.alive();
+        let out = s.tick(&mut hop);
+        assert_eq!(hop.phase(), HopPhase::Done);
+        assert_eq!(hop.reason(), None);
+        assert_eq!(out.throttle, None, "the operator's neutral sticks again");
+        assert_eq!(out.send, None);
+    }
+
+    #[test]
+    fn without_a_height_the_climb_is_timed() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        to_climb(&mut s, &mut hop);
+        let t0 = s.now;
+        while hop.phase() == HopPhase::Climb {
+            s.alive();
+            let _ = s.tick(&mut hop);
+            assert!(s.now - t0 < 2_000 * MS);
+        }
+        let took = s.now - t0;
+        let want = (CLIMB_DEFAULT_S * 1e6) as u64;
+        assert!(took >= want && took <= want + 40 * MS, "climb {took} us");
+        assert_eq!(hop.phase(), HopPhase::Hover);
+        assert!(!hop.status(s.now).height_closed);
+    }
+
+    #[test]
+    fn the_hop_starts_only_on_a_fresh_press_and_never_twice() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        for _ in 0..50 {
+            assert_eq!(s.tick(&mut hop).send, None, "idle sends nothing");
+        }
+        assert!(
+            hop.start(s.now, HopSettings::default(), Err("card not green".into()))
+                .is_err()
+        );
+        assert_eq!(hop.phase(), HopPhase::Idle);
+        let bad = HopSettings {
+            height_m: 2.0,
+            ..HopSettings::default()
+        };
+        assert!(
+            hop.start(s.now, bad, Ok(()))
+                .unwrap_err()
+                .contains("target height")
+        );
+        hop.start(s.now, HopSettings::default(), Ok(())).unwrap();
+        assert!(hop.start(s.now, HopSettings::default(), Ok(())).is_err());
+    }
+
+    #[test]
+    fn an_arm_refusal_aborts_with_the_vehicles_reason_and_is_not_retried() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        hop.start(s.now, HopSettings::default(), Ok(())).unwrap();
+        let _ = s.tick(&mut hop);
+        s.answer(AckOutcome::Denied);
+        s.refusal = Some((
+            s.now,
+            "arm refused: charging or on USB power: unplug".into(),
+        ));
+        s.alive();
+        let _ = s.tick(&mut hop);
+        assert_eq!(hop.phase(), HopPhase::Aborted);
+        assert!(hop.reason().unwrap().contains("charging"));
+        for _ in 0..200 {
+            s.alive();
+            assert_eq!(s.tick(&mut hop).send, None, "no retry");
+        }
+    }
+
+    #[test]
+    fn a_refusal_reason_that_follows_the_ack_is_the_one_shown() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        hop.start(s.now, HopSettings::default(), Ok(())).unwrap();
+        let _ = s.tick(&mut hop);
+        s.answer(AckOutcome::Denied);
+        s.alive();
+        let _ = s.tick(&mut hop);
+        assert_eq!(hop.phase(), HopPhase::Arming, "waits for the reason");
+        s.refusal = Some((s.now, "arm refused: no RC".into()));
+        s.alive();
+        let _ = s.tick(&mut hop);
+        assert_eq!(hop.phase(), HopPhase::Aborted);
+        assert_eq!(hop.reason(), Some("arm refused: no RC"));
+    }
+
+    #[test]
+    fn no_arm_answer_aborts() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        hop.start(s.now, HopSettings::default(), Ok(())).unwrap();
+        let _ = s.tick(&mut hop);
+        s.answer(AckOutcome::NoAnswer);
+        while hop.phase() == HopPhase::Arming {
+            s.alive();
+            let _ = s.tick(&mut hop);
+            assert!(s.now < 2_000 * MS);
+        }
+        assert_eq!(hop.phase(), HopPhase::Aborted);
+        assert!(hop.reason().unwrap().contains("no answer"));
+    }
+
+    #[test]
+    fn an_arm_the_heartbeat_never_confirms_times_out() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        hop.start(s.now, HopSettings::default(), Ok(())).unwrap();
+        let _ = s.tick(&mut hop);
+        s.answer(AckOutcome::Accepted);
+        for _ in 0..100 {
+            s.alive();
+            let _ = s.tick(&mut hop);
+        }
+        assert_eq!(hop.phase(), HopPhase::Aborted);
+        assert!(hop.reason().unwrap().contains("heartbeat did not confirm"));
+    }
+
+    #[test]
+    fn an_althold_refusal_lands_the_armed_vehicle() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        hop.start(s.now, HopSettings::default(), Ok(())).unwrap();
+        let _ = s.tick(&mut hop);
+        s.answer(AckOutcome::Accepted);
+        s.armed = true;
+        s.alive();
+        let _ = s.tick(&mut hop);
+        s.answer(AckOutcome::Denied);
+        let mut out = s.tick(&mut hop);
+        while hop.phase() == HopPhase::AltHold {
+            s.alive();
+            out = s.tick(&mut hop);
+            assert!(s.now < 2_000 * MS);
+        }
+        assert_eq!(hop.phase(), HopPhase::Land);
+        assert_eq!(out.send, Some(HopSend::Land));
+        assert!(hop.reason().unwrap().contains("AltHold denied"));
+    }
+
+    #[test]
+    fn tilt_over_the_limit_in_the_climb_lands() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        to_climb(&mut s, &mut hop);
+        s.tilt = TILT_LIMIT_RAD + 0.05;
+        s.alive();
+        let out = s.tick(&mut hop);
+        assert_eq!(hop.phase(), HopPhase::Land);
+        assert_eq!(out.send, Some(HopSend::Land));
+        assert!(hop.reason().unwrap().contains("tilt"));
+    }
+
+    #[test]
+    fn a_stale_height_once_used_lands() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        s.height = Some(0.0);
+        to_climb(&mut s, &mut hop);
+        s.height_at = s.now;
+        s.alive();
+        let _ = s.tick(&mut hop);
+        assert!(hop.status(s.now).height_closed);
+        // Reports stop; everything else stays fresh.
+        while hop.phase() == HopPhase::Climb {
+            s.alive();
+            let _ = s.tick(&mut hop);
+        }
+        // The climb cap (0.3 s) comes before 0.6 s of staleness: hover,
+        // then the stale height lands it.
+        while hop.phase() == HopPhase::Hover {
+            s.alive();
+            let _ = s.tick(&mut hop);
+            assert!(s.now < 5_000 * MS);
+        }
+        assert_eq!(hop.phase(), HopPhase::Land);
+        assert!(hop.reason().unwrap().contains("height report stale"));
+    }
+
+    #[test]
+    fn lost_telemetry_in_the_hover_lands_and_stops_the_sticks() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        to_climb(&mut s, &mut hop);
+        while hop.phase() == HopPhase::Climb {
+            s.alive();
+            let _ = s.tick(&mut hop);
+        }
+        // Nothing more from the vehicle.
+        let mut out = s.tick(&mut hop);
+        while hop.phase() == HopPhase::Hover {
+            out = s.tick(&mut hop);
+        }
+        assert_eq!(hop.phase(), HopPhase::Land);
+        assert!(hop.reason().unwrap().contains("telemetry lost"));
+        assert!(out.stop_sticks, "the vehicle's RC-loss landing takes over");
+        assert_eq!(out.throttle, None);
+    }
+
+    #[test]
+    fn a_dropped_link_or_a_silent_page_lands() {
+        for what in ["link", "page"] {
+            let (mut s, mut hop) = (Sim::new(), Hop::new());
+            to_climb(&mut s, &mut hop);
+            if what == "link" {
+                s.link_up = false;
+            } else {
+                s.ui_alive = false;
+            }
+            s.alive();
+            let out = s.tick(&mut hop);
+            assert_eq!(hop.phase(), HopPhase::Land, "{what}");
+            if what == "link" {
+                assert!(hop.reason().unwrap().contains("link lost"));
+                assert!(out.stop_sticks);
+            } else {
+                assert!(hop.reason().unwrap().contains("page"));
+            }
+        }
+    }
+
+    #[test]
+    fn the_vehicle_leaving_althold_lands() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        to_climb(&mut s, &mut hop);
+        s.mode = FlightMode::Land;
+        s.alive();
+        let _ = s.tick(&mut hop);
+        assert_eq!(hop.phase(), HopPhase::Land);
+        assert!(hop.reason().unwrap().contains("left AltHold"));
+    }
+
+    #[test]
+    fn a_land_the_vehicle_does_not_confirm_stops_the_sticks_and_warns_after_20_s() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        to_climb(&mut s, &mut hop);
+        hop.land(s.now).unwrap();
+        let _ = s.tick(&mut hop);
+        s.answer(AckOutcome::NoAnswer);
+        s.alive();
+        let out = s.tick(&mut hop);
+        assert!(out.stop_sticks);
+        assert!(
+            hop.status(s.now)
+                .warning
+                .unwrap()
+                .contains("RC-loss landing")
+        );
+        for _ in 0..1100 {
+            s.alive();
+            let _ = s.tick(&mut hop);
+        }
+        assert_eq!(hop.phase(), HopPhase::Land, "no automatic kill");
+        assert!(hop.status(s.now).warning.unwrap().contains("press KILL"));
+    }
+
+    #[test]
+    fn kill_is_honoured_in_every_phase_and_repeats_until_disarmed() {
+        for at in [
+            HopPhase::Idle,
+            HopPhase::Arming,
+            HopPhase::Climb,
+            HopPhase::Hover,
+            HopPhase::Land,
+        ] {
+            let (mut s, mut hop) = (Sim::new(), Hop::new());
+            match at {
+                HopPhase::Idle => {}
+                HopPhase::Arming => {
+                    hop.start(s.now, HopSettings::default(), Ok(())).unwrap();
+                    let _ = s.tick(&mut hop);
+                    // The vehicle armed; the heartbeat has not said so yet.
+                    s.armed = true;
+                }
+                _ => {
+                    to_climb(&mut s, &mut hop);
+                    if at == HopPhase::Land {
+                        hop.land(s.now).unwrap();
+                    }
+                    while hop.phase() != at {
+                        s.alive();
+                        let _ = s.tick(&mut hop);
+                        assert!(s.now < 10_000 * MS, "{at:?} not reached");
+                    }
+                }
+            }
+            assert_eq!(hop.phase(), at);
+            hop.kill(s.now);
+            let mut kills = 0;
+            for _ in 0..10 {
+                s.alive();
+                let out = s.tick(&mut hop);
+                if out.send == Some(HopSend::Kill) {
+                    kills += 1;
+                }
+                if hop.phase() == HopPhase::Kill {
+                    assert_eq!(out.throttle, Some(THROTTLE_DOWN), "{at:?}");
+                }
+                if !s.armed {
+                    break;
+                }
+            }
+            if s.armed {
+                assert_eq!(hop.phase(), HopPhase::Kill, "{at:?}");
+                assert!(kills >= 2, "{at:?}: repeated every 100 ms, got {kills}");
+                s.armed = false;
+                s.alive();
+                let _ = s.tick(&mut hop);
+            } else {
+                // Disarmed already: one forced disarm, confirmed at once.
+                assert_eq!(kills, 1, "{at:?}");
+                let _ = s.tick(&mut hop);
+            }
+            let out = s.tick(&mut hop);
+            assert_eq!(hop.phase(), HopPhase::Killed, "{at:?}");
+            assert_eq!(out.send, None);
+        }
+    }
+
+    #[test]
+    fn a_kill_the_heartbeat_never_confirms_ends_after_2_s_with_a_warning() {
+        let (mut s, mut hop) = (Sim::new(), Hop::new());
+        to_climb(&mut s, &mut hop);
+        hop.kill(s.now);
+        let mut kills = 0;
+        while hop.phase() == HopPhase::Kill {
+            s.alive();
+            if s.tick(&mut hop).send == Some(HopSend::Kill) {
+                kills += 1;
+            }
+        }
+        assert_eq!(hop.phase(), HopPhase::Killed);
+        assert!((19..=22).contains(&kills), "{kills} forced disarms in 2 s");
+        assert!(hop.reason().unwrap().contains("not confirmed"));
+    }
+
+    #[test]
+    fn every_limit_is_in_its_documented_range() {
+        assert!((TARGET_HEIGHT_MIN_M..=TARGET_HEIGHT_MAX_M).contains(&TARGET_HEIGHT_DEFAULT_M));
+        assert!((HOVER_MIN_S..=HOVER_MAX_S).contains(&HOVER_DEFAULT_S));
+        assert!((CLIMB_MIN_S..=CLIMB_MAX_S).contains(&CLIMB_DEFAULT_S));
+        assert!((TILT_LIMIT_RAD.to_degrees() - 20.0).abs() < 1e-3);
+        assert_eq!(KILL_REPEAT_US, 100_000);
+        assert!(HopSettings::default().validate().is_ok());
+        assert_eq!(tilt_rad(0.0, 0.0), Some(0.0));
+        assert!(tilt_rad(f32::NAN, 0.0).is_none());
+    }
+}
+
+/// The MAVLink source through a fake BLE carrier against a fake vehicle.
+mod end_to_end {
+    use mavlink::dialects::common::*;
+    use mavlink::{MavHeader, MavlinkReader};
+    use oxideck::crazyflie::{self, Reassembler};
+    use oxideck::crtp_tunnel::GattCarrier;
+    use oxideck::hop::{HopPhase, HopSettings};
+    use oxideck::mavlink_link::{FrameBuffer, MavlinkSource};
+    use oxideck::telemetry::{HopCommand, TelemetrySource};
+    use std::collections::VecDeque;
+    use std::sync::{Arc, Mutex, Once};
+
+    const TICK_US: u64 = 33_333;
+
+    fn log_dir_once() {
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            let dir = std::env::temp_dir().join("oxideck-test-ble-logs");
+            let _ = std::fs::create_dir_all(&dir);
+            // Before any source of this test binary reads it.
+            unsafe { std::env::set_var("OXIDECK_LOG_DIR", &dir) };
+        });
+    }
+
+    /// Parameters of a vehicle set up for a hop (the checklist's needs and
+    /// the nano values).
+    fn params() -> Vec<(String, f32)> {
+        let mut p: Vec<(String, f32)> = [
+            ("RC_MAP_ROLL", 1.0),
+            ("RC_MAP_PITCH", 2.0),
+            ("RC_MAP_THR", 3.0),
+            ("RC_MAP_YAW", 4.0),
+            ("RC_ARM_CH", 0.0),
+            ("RC_MODE_CH", 0.0),
+            ("RC_RTL_CH", 0.0),
+            ("RC_KILL_CH", 0.0),
+            ("FRAME_TYPE", 0.0),
+            ("ACC_OFF_X", 0.02),
+            ("ACC_OFF_Y", -0.01),
+            ("ACC_OFF_Z", 0.05),
+            ("ACC_SCALE_X", 1.001),
+            ("ACC_SCALE_Y", 0.998),
+            ("ACC_SCALE_Z", 1.002),
+            ("VEH_PROP_IN", 1.77),
+            ("FS_HOLD_T", 0.0),
+        ]
+        .iter()
+        .map(|(n, v)| (n.to_string(), *v))
+        .collect();
+        for k in 1..=8 {
+            p.push((format!("OUT{k}_FUNC"), -1.0));
+        }
+        p
+    }
+
+    /// Answers like the Oxipilot firmware on the radio (Oxipilot book,
+    /// `reference/mavlink.md`, "Radio transport"; `modes-and-failsafe.md`).
+    struct Vehicle {
+        rx: FrameBuffer,
+        /// Downlink queue (the firmware's 512-byte radio queue: a frame
+        /// with no room is dropped whole).
+        tx: VecDeque<u8>,
+        seq: u8,
+        armed: bool,
+        mode: u32,
+        height: f32,
+        vz: f32,
+        throttle: i16,
+        last_stick_us: Option<u64>,
+        stick_times: Vec<u64>,
+        charging: bool,
+        height_valid: bool,
+        rc_lost: bool,
+        params: Vec<(String, f32)>,
+        arms: u32,
+        kills: u32,
+        modes: Vec<u32>,
+        next: [u64; 6],
+        rot: usize,
+    }
+
+    impl Vehicle {
+        fn new() -> Self {
+            Self {
+                rx: FrameBuffer::default(),
+                tx: VecDeque::new(),
+                seq: 0,
+                armed: false,
+                mode: 0,
+                height: 0.0,
+                vz: 0.0,
+                throttle: 0,
+                last_stick_us: None,
+                stick_times: Vec::new(),
+                charging: false,
+                height_valid: true,
+                rc_lost: false,
+                params: params(),
+                arms: 0,
+                kills: 0,
+                modes: Vec::new(),
+                next: [0; 6],
+                rot: 0,
+            }
+        }
+
+        fn queue(&mut self, m: &MavMessage) {
+            let mut v = Vec::new();
+            let h = MavHeader {
+                system_id: 1,
+                component_id: 1,
+                sequence: self.seq,
+            };
+            self.seq = self.seq.wrapping_add(1);
+            mavlink::write_v2_msg(&mut v, h, m).unwrap();
+            if self.tx.len() + v.len() <= 512 {
+                self.tx.extend(v);
+            }
+        }
+
+        fn text(&mut self, sev: MavSeverity, t: &str) {
+            self.queue(&MavMessage::STATUSTEXT(STATUSTEXT_DATA {
+                severity: sev,
+                text: t.into(),
+            }));
+        }
+
+        fn sticks_fresh(&self, now: u64) -> bool {
+            self.last_stick_us.is_some_and(|t| now - t <= 500_000)
+        }
+
+        /// Why an arm would be refused now (the core's rules, the subset
+        /// this test needs).
+        fn refusal(&self, now: u64) -> Option<&'static str> {
+            if self.charging {
+                Some("charging or on USB power: unplug")
+            } else if !self.sticks_fresh(now) {
+                Some("no RC")
+            } else if self.throttle > 50 {
+                Some("throttle not low")
+            } else {
+                None
+            }
+        }
+
+        fn ack(&mut self, command: MavCmd, ok: bool) {
+            self.queue(&MavMessage::COMMAND_ACK(COMMAND_ACK_DATA {
+                command,
+                result: if ok {
+                    MavResult::MAV_RESULT_ACCEPTED
+                } else {
+                    MavResult::MAV_RESULT_DENIED
+                },
+            }));
+        }
+
+        fn param(&mut self, i: usize) {
+            let n = self.params.len() as u16;
+            if let Some((name, v)) = self.params.get(i).cloned() {
+                self.queue(&MavMessage::PARAM_VALUE(PARAM_VALUE_DATA {
+                    param_value: v,
+                    param_count: n,
+                    param_index: i as u16,
+                    param_id: name.as_str().into(),
+                    param_type: MavParamType::MAV_PARAM_TYPE_REAL32,
+                }));
+            }
+        }
+
+        fn handle(&mut self, now: u64, m: &MavMessage) {
+            match m {
+                MavMessage::MANUAL_CONTROL(c) => {
+                    self.last_stick_us = Some(now);
+                    self.stick_times.push(now);
+                    self.throttle = c.z;
+                }
+                MavMessage::PARAM_REQUEST_LIST(_) => {
+                    for i in 0..self.params.len() {
+                        self.param(i);
+                    }
+                }
+                MavMessage::PARAM_REQUEST_READ(r) => self.param(r.param_index as usize),
+                MavMessage::COMMAND_LONG(c) => match c.command {
+                    MavCmd::MAV_CMD_COMPONENT_ARM_DISARM if c.param1 == 1.0 => {
+                        match self.refusal(now) {
+                            Some(r) => {
+                                self.ack(c.command, false);
+                                self.text(
+                                    MavSeverity::MAV_SEVERITY_WARNING,
+                                    &format!("arm refused: {r}"),
+                                );
+                            }
+                            None => {
+                                self.armed = true;
+                                self.mode = 2;
+                                self.arms += 1;
+                                self.ack(c.command, true);
+                            }
+                        }
+                    }
+                    MavCmd::MAV_CMD_COMPONENT_ARM_DISARM => {
+                        if c.param2 == 21196.0 {
+                            self.kills += 1;
+                            self.disarm();
+                            self.height = 0.0;
+                            self.ack(c.command, true);
+                        } else if self.height > 0.05 {
+                            self.ack(c.command, false);
+                        } else {
+                            self.disarm();
+                            self.ack(c.command, true);
+                        }
+                    }
+                    MavCmd::MAV_CMD_DO_SET_MODE => {
+                        let m = c.param2 as u32;
+                        self.mode = m;
+                        self.modes.push(m);
+                        self.ack(c.command, true);
+                    }
+                    _ => self.ack(c.command, false),
+                },
+                _ => {}
+            }
+        }
+
+        fn disarm(&mut self) {
+            self.armed = false;
+            self.mode = 0;
+            self.vz = 0.0;
+        }
+
+        /// Takes the MAVLink bytes of a received tunnel piece.
+        fn receive(&mut self, now: u64, bytes: &[u8]) {
+            let mut msgs = Vec::new();
+            self.rx.feed(bytes, |f| {
+                match MavlinkReader::new(f).read_any_message::<MavMessage>() {
+                    Ok((_, m)) => {
+                        msgs.push(m);
+                        true
+                    }
+                    Err(mavlink::error::MessageReadError::Io(_)) => false,
+                    Err(_) => true,
+                }
+            });
+            for m in msgs {
+                self.handle(now, &m);
+            }
+        }
+
+        /// One step of physics and telemetry.
+        fn step(&mut self, now: u64, dt_s: f32) {
+            if self.armed && !self.sticks_fresh(now) && !self.rc_lost {
+                // The RC-loss chain: FS_HOLD_T 0, land at once.
+                self.rc_lost = true;
+                self.mode = 7;
+                self.text(
+                    MavSeverity::MAV_SEVERITY_CRITICAL,
+                    "failsafe: RC lost, landing",
+                );
+            }
+            if self.armed {
+                self.vz = match self.mode {
+                    3 => (f32::from(self.throttle) - 500.0) / 200.0,
+                    7 => -0.5,
+                    _ => 0.0,
+                };
+                self.height = (self.height + self.vz * dt_s).max(0.0);
+                if self.mode == 7 && self.height == 0.0 {
+                    self.disarm();
+                }
+            }
+            let due = |next: &mut u64, period: u64| {
+                if now >= *next {
+                    *next = now + period;
+                    true
+                } else {
+                    false
+                }
+            };
+            let mut n = self.next;
+            if due(&mut n[0], 1_000_000) {
+                let mut base = MavModeFlag::MAV_MODE_FLAG_CUSTOM_MODE_ENABLED;
+                if self.armed {
+                    base |= MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED;
+                }
+                self.queue(&MavMessage::HEARTBEAT(HEARTBEAT_DATA {
+                    custom_mode: self.mode,
+                    mavtype: MavType::MAV_TYPE_QUADROTOR,
+                    autopilot: MavAutopilot::MAV_AUTOPILOT_GENERIC,
+                    base_mode: base,
+                    system_status: if self.armed {
+                        MavState::MAV_STATE_ACTIVE
+                    } else {
+                        MavState::MAV_STATE_STANDBY
+                    },
+                    mavlink_version: 3,
+                }));
+            }
+            if due(&mut n[1], 125_000) {
+                self.queue(&MavMessage::ATTITUDE(ATTITUDE_DATA {
+                    roll: 0.01,
+                    pitch: -0.01,
+                    ..ATTITUDE_DATA::DEFAULT
+                }));
+            }
+            if due(&mut n[2], 1_000_000) {
+                let bits = 0x1 | 0x2 | 0x0001_0000 | 0x0020_0000 | 0x0200_0000 | 0x1000_0000;
+                let mut health = bits;
+                if !self.sticks_fresh(now) {
+                    health &= !0x0001_0000;
+                }
+                if !self.armed && self.refusal(now).is_some() {
+                    health &= !0x1000_0000;
+                }
+                let s = MavSysStatusSensor::from_bits_retain(bits);
+                self.queue(&MavMessage::SYS_STATUS(SYS_STATUS_DATA {
+                    onboard_control_sensors_present: s,
+                    onboard_control_sensors_enabled: s,
+                    onboard_control_sensors_health: MavSysStatusSensor::from_bits_retain(health),
+                    voltage_battery: 3_950,
+                    current_battery: -1,
+                    battery_remaining: -1,
+                    ..SYS_STATUS_DATA::DEFAULT
+                }));
+            }
+            if self.height_valid && due(&mut n[3], 200_000) {
+                self.queue(&MavMessage::LOCAL_POSITION_NED(LOCAL_POSITION_NED_DATA {
+                    x: f32::NAN,
+                    y: f32::NAN,
+                    z: -self.height,
+                    vx: f32::NAN,
+                    vy: f32::NAN,
+                    vz: -self.vz,
+                    ..LOCAL_POSITION_NED_DATA::DEFAULT
+                }));
+            }
+            if due(&mut n[4], 1_000_000) {
+                const LINES: [&str; 4] = [
+                    "Oxipilot ready, reset: power-on",
+                    "firmware crc ok",
+                    "params: loaded from flash",
+                    "load 1s avg 31% max 35%, arm limit 80%",
+                ];
+                let l = LINES[self.rot % LINES.len()];
+                self.rot += 1;
+                self.text(MavSeverity::MAV_SEVERITY_INFO, l);
+            }
+            if due(&mut n[5], 2_000_000)
+                && !self.armed
+                && let Some(r) = self.refusal(now)
+            {
+                self.text(MavSeverity::MAV_SEVERITY_NOTICE, &format!("prearm: {r}"));
+            }
+            self.next = n;
+        }
+    }
+
+    /// The radio side: the nRF51 between BLE and the vehicle, and the
+    /// vehicle's one-answer-per-packet session (Oxipilot `crtp::link`).
+    struct World {
+        now: u64,
+        connected: bool,
+        /// Notifications reach OxiDeck this much later, us.
+        delay_us: u64,
+        /// Every n-th notification is lost (0: none).
+        drop_every: u64,
+        notified: u64,
+        reasm: Reassembler,
+        pid: u8,
+        credits: u8,
+        in_flight: VecDeque<(u64, Vec<u8>)>,
+        writes: u64,
+        vehicle: Vehicle,
+    }
+
+    impl World {
+        fn new() -> Self {
+            Self {
+                now: 0,
+                connected: true,
+                delay_us: 15_000,
+                drop_every: 0,
+                notified: 0,
+                reasm: Reassembler::default(),
+                pid: 0,
+                credits: 0,
+                in_flight: VecDeque::new(),
+                writes: 0,
+                vehicle: Vehicle::new(),
+            }
+        }
+
+        fn answer(&mut self) {
+            while self.credits > 0 {
+                self.credits -= 1;
+                let n = self.vehicle.tx.len().min(crazyflie::PIECE);
+                let packet = if n == 0 {
+                    crazyflie::null_packet()
+                } else {
+                    let piece: Vec<u8> = self.vehicle.tx.drain(..n).collect();
+                    crazyflie::tunnel_packet(&piece)
+                };
+                let pid = self.pid;
+                self.pid = (self.pid + 1) & 3;
+                for v in crazyflie::fragments(&packet, pid) {
+                    self.notified += 1;
+                    if self.drop_every > 0 && self.notified.is_multiple_of(self.drop_every) {
+                        continue;
+                    }
+                    self.in_flight.push_back((self.now + self.delay_us, v));
+                }
+            }
+        }
+    }
+
+    struct FakeCarrier(Arc<Mutex<World>>);
+
+    impl GattCarrier for FakeCarrier {
+        fn write(&mut self, value: &[u8]) -> Result<(), String> {
+            let mut w = self.0.lock().unwrap();
+            if !w.connected {
+                return Err("not connected".into());
+            }
+            assert!(
+                value.len() <= crazyflie::BLE_VALUE_MAX,
+                "BLE value too long"
+            );
+            w.writes += 1;
+            if let Some(packet) = w.reasm.push(value) {
+                let now = w.now;
+                if let Some(bytes) = crazyflie::tunnel_payload(&packet) {
+                    let bytes = bytes.to_vec();
+                    w.vehicle.receive(now, &bytes);
+                }
+                w.credits = (w.credits + 1).min(4);
+                w.answer();
+            }
+            Ok(())
+        }
+
+        fn notifications(&mut self) -> Vec<Vec<u8>> {
+            let mut w = self.0.lock().unwrap();
+            if !w.connected {
+                w.in_flight.clear();
+                return Vec::new();
+            }
+            let now = w.now;
+            let mut out = Vec::new();
+            while w.in_flight.front().is_some_and(|(t, _)| *t <= now) {
+                out.push(w.in_flight.pop_front().unwrap().1);
+            }
+            out
+        }
+
+        fn connected(&self) -> bool {
+            self.0.lock().unwrap().connected
+        }
+    }
+
+    struct Bench {
+        world: Arc<Mutex<World>>,
+        src: MavlinkSource,
+        events: Vec<String>,
+    }
+
+    impl Bench {
+        fn new() -> Self {
+            log_dir_once();
+            let world = Arc::new(Mutex::new(World::new()));
+            let src = MavlinkSource::open_tunnel(
+                Box::new(FakeCarrier(world.clone())),
+                "test tunnel".into(),
+            );
+            Self {
+                world,
+                src,
+                events: Vec::new(),
+            }
+        }
+
+        fn tick(&mut self) {
+            {
+                let mut w = self.world.lock().unwrap();
+                w.now += TICK_US;
+                let now = w.now;
+                w.vehicle.step(now, TICK_US as f32 * 1e-6);
+            }
+            self.src.ui_ping();
+            let _ = self.src.step(TICK_US as f32 * 1e-6);
+            for e in self.src.drain_events() {
+                self.events.push(e.text);
+            }
+            let _ = self.src.drain_results();
+            let _ = self.src.drain_status();
+        }
+
+        fn run(&mut self, seconds: f32) {
+            for _ in 0..(seconds * 1e6 / TICK_US as f32) as u32 {
+                self.tick();
+            }
+        }
+
+        fn until(&mut self, max_s: f32, mut done: impl FnMut(&mut Self) -> bool) -> bool {
+            for _ in 0..(max_s * 1e6 / TICK_US as f32) as u32 {
+                if done(self) {
+                    return true;
+                }
+                self.tick();
+            }
+            done(self)
+        }
+
+        fn phase(&self) -> HopPhase {
+            self.src.hop_panel().unwrap().hop.phase
+        }
+
+        fn ready(&mut self) {
+            let ok = self.until(20.0, |b| b.src.hop_panel().unwrap().start_blocked.is_none());
+            assert!(
+                ok,
+                "Take off never allowed: {:?}",
+                self.src.hop_panel().unwrap().start_blocked
+            );
+        }
+    }
+
+    #[test]
+    fn telemetry_flows_only_because_oxideck_polls_and_parameters_load() {
+        let mut b = Bench::new();
+        b.run(8.0);
+        let w = b.world.lock().unwrap();
+        // 50 packets a second at least (null packets, sticks, heartbeat).
+        let per_s = w.writes as f32 / 8.0;
+        assert!(per_s >= 45.0, "{per_s} writes/s");
+        drop(w);
+        let f = b.src.step(0.0);
+        assert_eq!(f.params_received, f.params_total);
+        assert!(f.params_total > 0);
+        assert!(f.reported.battery);
+        let link = b.src.hop_panel().unwrap().link.unwrap();
+        assert!(link.connected);
+        assert_eq!(link.quality_pct, Some(100));
+        assert!(link.pieces_down > 100);
+    }
+
+    #[test]
+    fn neutral_sticks_stream_at_25_hz_and_turn_the_card_green() {
+        let mut b = Bench::new();
+        b.ready();
+        b.run(3.0);
+        let w = b.world.lock().unwrap();
+        let t = &w.vehicle.stick_times;
+        // Averaged over the run: queued uplink traffic (parameter
+        // requests) can delay single frames, never the rate.
+        let span_s = (t[t.len() - 1] - t[0]) as f32 * 1e-6;
+        let hz = (t.len() - 1) as f32 / span_s;
+        assert!((24.5..=25.5).contains(&hz), "{hz:.2} Hz over {span_s:.1} s");
+        let gap = t.windows(2).map(|p| p[1] - p[0]).max().unwrap();
+        assert!(gap < 100_000, "worst stick gap {gap} us");
+        assert_eq!(w.vehicle.throttle, 0);
+    }
+
+    #[test]
+    fn a_hop_through_the_tunnel_climbs_hovers_lands_and_disarms() {
+        let mut b = Bench::new();
+        b.ready();
+        let settings = HopSettings::default();
+        b.src.hop(HopCommand::Start(settings)).unwrap();
+        let mut top = 0.0f32;
+        let mut phases = vec![b.phase()];
+        let done = b.until(30.0, |b| {
+            let w = b.world.lock().unwrap();
+            top = top.max(w.vehicle.height);
+            drop(w);
+            let p = b.phase();
+            if phases.last() != Some(&p) {
+                phases.push(p);
+            }
+            p == HopPhase::Done
+        });
+        assert!(done, "phases {phases:?}, events {:?}", b.events);
+        assert_eq!(
+            phases,
+            vec![
+                HopPhase::Arming,
+                HopPhase::AltHold,
+                HopPhase::Climb,
+                HopPhase::Hover,
+                HopPhase::Land,
+                HopPhase::Done
+            ]
+        );
+        assert!(b.src.hop_panel().unwrap().hop.height_closed);
+        assert!(
+            (0.2..0.45).contains(&top),
+            "top {top:.2} m for a {:.2} m target",
+            settings.height_m
+        );
+        let w = b.world.lock().unwrap();
+        assert!(!w.vehicle.armed);
+        assert_eq!(w.vehicle.arms, 1, "armed once, on the press");
+        assert_eq!(w.vehicle.modes, vec![3, 7]);
+        assert!(!w.vehicle.rc_lost, "the sticks never stopped");
+        drop(w);
+        // Nothing arms again without a fresh press.
+        b.run(5.0);
+        assert_eq!(b.world.lock().unwrap().vehicle.arms, 1);
+    }
+
+    #[test]
+    fn the_hop_survives_lost_notifications() {
+        let mut b = Bench::new();
+        b.world.lock().unwrap().drop_every = 23;
+        b.ready();
+        b.src
+            .hop(HopCommand::Start(HopSettings::default()))
+            .unwrap();
+        let done = b.until(40.0, |b| {
+            b.phase().startable() && b.phase() != HopPhase::Idle
+        });
+        assert!(done);
+        let p = b.src.hop_panel().unwrap();
+        assert!(!b.world.lock().unwrap().vehicle.armed);
+        let q = p.link.unwrap().quality_pct.unwrap();
+        assert!((90..100).contains(&q), "quality {q} %");
+        println!("lossy hop ended {:?}: {:?}", p.hop.phase, p.hop.reason);
+        // A lost piece may cost a frame (an ACK): then the hop stops early
+        // and safely, it never hangs.
+        assert!(
+            matches!(p.hop.phase, HopPhase::Done | HopPhase::Aborted),
+            "{:?} {:?}",
+            p.hop.phase,
+            p.hop.reason
+        );
+    }
+
+    #[test]
+    fn a_charging_vehicle_keeps_take_off_blocked_with_its_reason() {
+        let mut b = Bench::new();
+        b.world.lock().unwrap().vehicle.charging = true;
+        b.run(10.0);
+        let p = b.src.hop_panel().unwrap();
+        let why = p.start_blocked.unwrap();
+        assert!(why.contains("charging"), "{why}");
+        assert!(
+            b.src
+                .hop(HopCommand::Start(HopSettings::default()))
+                .is_err()
+        );
+        assert_eq!(b.phase(), HopPhase::Idle);
+        assert_eq!(b.world.lock().unwrap().vehicle.arms, 0);
+    }
+
+    #[test]
+    fn a_charger_plugged_in_after_the_card_went_green_aborts_on_the_arm_refusal() {
+        let mut b = Bench::new();
+        b.ready();
+        b.world.lock().unwrap().vehicle.charging = true;
+        b.src
+            .hop(HopCommand::Start(HopSettings::default()))
+            .unwrap();
+        assert!(b.until(5.0, |b| b.phase() == HopPhase::Aborted));
+        let p = b.src.hop_panel().unwrap();
+        assert!(p.hop.reason.unwrap().contains("charging"));
+        assert_eq!(b.world.lock().unwrap().vehicle.arms, 0);
+    }
+
+    #[test]
+    fn a_link_lost_in_the_hover_stops_the_sticks_and_the_vehicle_lands_itself() {
+        let mut b = Bench::new();
+        b.ready();
+        b.src
+            .hop(HopCommand::Start(HopSettings::default()))
+            .unwrap();
+        assert!(b.until(10.0, |b| b.phase() == HopPhase::Hover));
+        let sticks_before = b.world.lock().unwrap().vehicle.stick_times.len();
+        b.world.lock().unwrap().connected = false;
+        b.tick();
+        assert_eq!(b.phase(), HopPhase::Land);
+        let p = b.src.hop_panel().unwrap();
+        assert!(p.hop.reason.unwrap().contains("link lost"));
+        assert!(!p.sticks_streaming);
+        assert_eq!(
+            b.world.lock().unwrap().vehicle.stick_times.len(),
+            sticks_before,
+            "no stick frame after the link dropped"
+        );
+        // The vehicle's RC-loss chain lands and disarms it.
+        let landed = b.until(10.0, |b| !b.world.lock().unwrap().vehicle.armed);
+        assert!(landed);
+        assert!(b.world.lock().unwrap().vehicle.rc_lost);
+    }
+
+    #[test]
+    fn kill_in_the_hover_disarms_at_once() {
+        let mut b = Bench::new();
+        b.ready();
+        b.src
+            .hop(HopCommand::Start(HopSettings::default()))
+            .unwrap();
+        assert!(b.until(10.0, |b| b.phase() == HopPhase::Hover));
+        b.src.hop(HopCommand::Kill).unwrap();
+        assert!(b.until(3.0, |b| b.phase() == HopPhase::Killed));
+        let w = b.world.lock().unwrap();
+        assert!(!w.vehicle.armed);
+        assert!(w.vehicle.kills >= 1);
+        assert_eq!(w.vehicle.throttle, 0, "sticks down during the kill");
+    }
+
+    #[test]
+    fn without_a_height_message_the_climb_is_timed() {
+        let mut b = Bench::new();
+        b.world.lock().unwrap().vehicle.height_valid = false;
+        b.ready();
+        b.src
+            .hop(HopCommand::Start(HopSettings::default()))
+            .unwrap();
+        assert!(b.until(10.0, |b| b.phase() == HopPhase::Hover));
+        assert!(!b.src.hop_panel().unwrap().hop.height_closed);
+        assert!(b.until(30.0, |b| b.phase() == HopPhase::Done));
+    }
+
+    #[test]
+    fn switching_sticks_off_stops_them_and_blocks_take_off() {
+        let mut b = Bench::new();
+        b.ready();
+        b.src.hop(HopCommand::Sticks(false)).unwrap();
+        b.run(1.0);
+        let p = b.src.hop_panel().unwrap();
+        assert!(!p.sticks_streaming);
+        assert!(p.start_blocked.is_some());
+        let n = b.world.lock().unwrap().vehicle.stick_times.len();
+        b.run(1.0);
+        assert_eq!(b.world.lock().unwrap().vehicle.stick_times.len(), n);
+    }
+
+    #[test]
+    fn a_page_that_stops_pinging_stops_the_sticks() {
+        let mut b = Bench::new();
+        b.ready();
+        let n0 = b.world.lock().unwrap().vehicle.stick_times.len();
+        // Steps without a ping.
+        for _ in 0..30 {
+            b.world.lock().unwrap().now += TICK_US;
+            let _ = b.src.step(TICK_US as f32 * 1e-6);
+        }
+        let n1 = b.world.lock().unwrap().vehicle.stick_times.len();
+        // At most the 300 ms of grace.
+        assert!(n1 - n0 <= 9, "{} frames without the page", n1 - n0);
+    }
+}

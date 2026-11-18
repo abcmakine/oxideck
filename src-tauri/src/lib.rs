@@ -4,7 +4,13 @@
 //! Modules:
 //! - [`telemetry`]: source-independent types (frame, events, commands,
 //!   command answers) and the `TelemetrySource` contract,
-//! - [`mavlink_link`]: the MAVLink 2 source over UDP or a serial / USB port,
+//! - [`mavlink_link`]: the MAVLink 2 source over UDP, a serial / USB port
+//!   or the Crazyflie's CRTP tunnel,
+//! - [`crazyflie`]: the Crazyflie profile (BLE UUIDs, fragmentation, CRTP
+//!   tunnel port, poll pacing), [`crtp_tunnel`]: MAVLink in CRTP over a
+//!   carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
+//! - [`sticks`]: the virtual sticks stream, [`hop`]: the take-off / hover
+//!   / land state machine,
 //! - [`hub`]: the active source and the event backlog,
 //! - [`recorder`]: the GCS log (`.tlog`) of every connection,
 //! - [`preflight`]: the pre-flight checklist built from what the vehicle
@@ -23,11 +29,16 @@
 //! License: GPL-3.0-or-later + commercial (README "License"). It does not
 //! depend on the core crates (core-*, oxi-log...) for now: the contract is MAVLink 2.
 
+pub mod ble_link;
+pub mod crazyflie;
+pub mod crtp_tunnel;
+pub mod hop;
 pub mod hub;
 pub mod mavlink_link;
 pub mod mcp;
 pub mod preflight;
 pub mod recorder;
+pub mod sticks;
 pub mod telemetry;
 pub mod vehicle_logs;
 pub mod webview_dir;
@@ -36,7 +47,7 @@ use hub::{Hub, SourceKind};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
-use telemetry::{Command, Event, FlightMode};
+use telemetry::{Command, Event, FlightMode, HopCommand};
 
 /// Telemetry send period (~30 Hz).
 pub const TICK: Duration = Duration::from_micros(33_333);
@@ -95,6 +106,57 @@ fn reboot_bootloader(state: tauri::State<'_, AppState>) -> Result<Option<u32>, S
 #[tauri::command]
 fn serial_ports() -> Vec<String> {
     mavlink_link::serial_ports()
+}
+
+/// Crazyflies advertising nearby (listens about 2.5 s). Runs off the UI
+/// thread; nothing is connected.
+#[tauri::command]
+async fn ble_scan() -> Result<Vec<ble_link::BleDevice>, String> {
+    tauri::async_runtime::spawn_blocking(ble_link::scan)
+        .await
+        .map_err(|e| format!("Bluetooth scan: {e}"))?
+}
+
+/// Take off: the operator's press with the confirmed settings.
+#[tauri::command]
+fn hop_start(
+    state: tauri::State<'_, AppState>,
+    height_m: f32,
+    hover_s: f32,
+    climb_s: f32,
+) -> Result<(), String> {
+    state.hub().hop(HopCommand::Start(hop::HopSettings {
+        height_m,
+        hover_s,
+        climb_s,
+    }))
+}
+
+/// Land the running hop.
+#[tauri::command]
+fn hop_land(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().hop(HopCommand::Land)
+}
+
+/// KILL: forced disarm repeated until disarmed (no confirmation).
+#[tauri::command]
+fn hop_kill(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().hop(HopCommand::Kill)
+}
+
+/// The virtual sticks switch.
+#[tauri::command]
+fn sticks_enable(state: tauri::State<'_, AppState>, on: bool) -> Result<(), String> {
+    state.hub().hop(HopCommand::Sticks(on))
+}
+
+/// The page pings every 100 ms; sticks stop when it does not (300 ms).
+/// Returns what the Hop panel shows.
+#[tauri::command]
+fn hop_ping(state: tauri::State<'_, AppState>) -> Option<hop::HopPanel> {
+    let mut hub = state.hub();
+    hub.ui_ping();
+    hub.hop_panel()
 }
 
 #[tauri::command]
@@ -522,7 +584,13 @@ pub fn run() {
             log_download,
             log_cancel,
             log_status,
-            log_reveal
+            log_reveal,
+            ble_scan,
+            hop_start,
+            hop_land,
+            hop_kill,
+            sticks_enable,
+            hop_ping
         ])
         .run(tauri::generate_context!())
         .expect("could not start the Tauri application");

@@ -50,15 +50,20 @@
 //! LOG_REQUEST_* messages are sent from `step`, and a finished download is
 //! written to the file the user chose.
 
+use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
+use crate::hop::{Height, Hop, HopInput, HopPanel, HopSend};
 use crate::preflight::{Checklist, Preflight, VehicleView};
+use crate::sticks::{StickClock, Sticks, UI_FRESH_US};
+use crate::telemetry::HopCommand;
 use crate::telemetry::{
     AckOutcome, Command, CommandResult, Event, EventKind, FlightMode, FlightPhase, LinkState,
     ParamEntry, StatusText, TelemetryFrame, TelemetrySource,
 };
 use crate::vehicle_logs::{LogClient, LogCommand, LogPhase, LogStatus};
 use mavlink::dialects::common::{
-    COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavParamType,
-    MavResult, MavState, MavType, PARAM_REQUEST_LIST_DATA, PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
+    COMMAND_LONG_DATA, HEARTBEAT_DATA, MANUAL_CONTROL_DATA, MavAutopilot, MavCmd, MavMessage,
+    MavModeFlag, MavParamType, MavResult, MavState, MavType, PARAM_REQUEST_LIST_DATA,
+    PARAM_REQUEST_READ_DATA, PARAM_SET_DATA,
 };
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
@@ -305,6 +310,27 @@ impl MavlinkState {
     /// Target vehicle (system, component).
     pub fn target(&self) -> Option<(u8, u8)> {
         self.target
+    }
+
+    /// When the last vehicle message arrived (`None`: none yet).
+    pub fn last_rx_us(&self) -> Option<u64> {
+        self.last_rx_us
+    }
+
+    /// When the last LOCAL_POSITION_NED with a height arrived.
+    pub fn local_position_us(&self) -> Option<u64> {
+        self.local_pos_us
+    }
+
+    /// Command answers not handed out yet (the hop reads them before the
+    /// UI takes them).
+    pub fn pending_results(&self) -> &[CommandResult] {
+        &self.results
+    }
+
+    /// STATUSTEXT lines not handed out yet, oldest first.
+    pub fn queued_status(&self) -> &[StatusText] {
+        &self.status_queue
     }
 
     /// Messages accepted from the vehicle's own system id so far.
@@ -1090,6 +1116,19 @@ pub fn gcs_heartbeat() -> MavMessage {
     })
 }
 
+/// `MANUAL_CONTROL`: virtual sticks for `target_system` (AETR: pitch `x`,
+/// roll `y`, throttle `z` 0..1000, yaw `r`; no buttons).
+pub fn manual_control(target_system: u8, s: Sticks) -> MavMessage {
+    MavMessage::MANUAL_CONTROL(MANUAL_CONTROL_DATA {
+        x: s.x,
+        y: s.y,
+        z: s.z,
+        r: s.r,
+        buttons: 0,
+        target: target_system,
+    })
+}
+
 /// Encodes the message into a MAVLink 2 frame.
 pub fn encode(seq: u8, msg: &MavMessage) -> Vec<u8> {
     let mut out = Vec::with_capacity(64);
@@ -1124,6 +1163,16 @@ enum Transport {
         /// Bytes of a frame not complete yet (reads end anywhere).
         rx: FrameBuffer,
     },
+    /// MAVLink in a CRTP tunnel (port 10, channel 0) over a BLE carrier:
+    /// the Crazyflie link (`crtp_tunnel`, `ble_link`). Serviced on every
+    /// step: what arrived is read first, what is due is written last.
+    Tunnel {
+        link: Box<CarrierLink>,
+        /// The tunnelled stream, reassembled into frames.
+        rx: FrameBuffer,
+        /// The tunnel reported silence (no packet for 1 s).
+        silent: bool,
+    },
 }
 
 /// While there is no vehicle data on a serial source, the port is closed
@@ -1155,6 +1204,22 @@ pub struct MavlinkSource {
     ticket: Option<u32>,
     /// Next ticket number.
     next_ticket: u32,
+    /// The take-off / hover / land state machine.
+    hop: Hop,
+    /// Virtual sticks timing.
+    sticks: StickClock,
+    /// The operator's virtual sticks switch (on by default for the tunnel:
+    /// the plan streams from connect on; off for UDP and serial, where a
+    /// receiver may be the RC input).
+    sticks_on: bool,
+    /// Throttle of the last stick frame sent.
+    last_throttle: Option<i16>,
+    /// When the page last pinged (source time).
+    ui_ping_us: Option<u64>,
+    /// The latest "arm refused: ..." / "refused: ..." line and its time.
+    refusal: Option<(u64, String)>,
+    /// The kill's first forced disarm went out (later ones are repeats).
+    kill_repeat: bool,
 }
 
 /// The UDP flavour keeps its old name for callers and tests.
@@ -1190,6 +1255,35 @@ impl MavlinkSource {
         ))
     }
 
+    /// Connects to a Crazyflie over Bluetooth LE (device id from
+    /// [`crate::ble_link::scan`]) and runs MAVLink in its CRTP tunnel.
+    ///
+    /// # Errors
+    /// The Bluetooth thread could not start.
+    pub fn open_ble(id: &str) -> Result<Self, String> {
+        let carrier = crate::ble_link::BleCarrier::start(id)?;
+        Ok(Self::open_tunnel(
+            Box::new(carrier),
+            format!("MAVLink over Bluetooth (Crazyflie {id}): connecting"),
+        ))
+    }
+
+    /// MAVLink in a CRTP tunnel over any carrier (the Bluetooth one, or a
+    /// test's fake vehicle). Virtual sticks start switched on.
+    pub fn open_tunnel(carrier: Box<dyn GattCarrier>, text: String) -> Self {
+        let mut s = Self::with(
+            Transport::Tunnel {
+                link: Box::new(CarrierLink::new(carrier)),
+                rx: FrameBuffer::default(),
+                silent: false,
+            },
+            "mavlink-ble",
+            text,
+        );
+        s.sticks_on = true;
+        s
+    }
+
     fn with(transport: Transport, source: &'static str, text: String) -> Self {
         let mut state = MavlinkState::new();
         state.frame.source = source;
@@ -1219,6 +1313,13 @@ impl MavlinkSource {
             param_sync: None,
             ticket: None,
             next_ticket: 1,
+            hop: Hop::new(),
+            sticks: StickClock::default(),
+            sticks_on: false,
+            last_throttle: None,
+            ui_ping_us: None,
+            refusal: None,
+            kill_repeat: false,
         }
     }
 
@@ -1259,6 +1360,7 @@ impl MavlinkSource {
         match &self.transport {
             Transport::Udp { socket, .. } => socket.local_addr(),
             Transport::Serial { .. } => Err(std::io::Error::other("serial source has no address")),
+            Transport::Tunnel { .. } => Err(std::io::Error::other("tunnel source has no address")),
         }
     }
 
@@ -1266,6 +1368,7 @@ impl MavlinkSource {
         match &self.transport {
             Transport::Udp { peer, .. } => peer.is_some(),
             Transport::Serial { port, .. } => port.is_some(),
+            Transport::Tunnel { link, .. } => link.connected(),
         }
     }
 
@@ -1282,7 +1385,7 @@ impl MavlinkSource {
         }
         let bytes = encode(self.seq, msg);
         self.seq = self.seq.wrapping_add(1);
-        match &self.transport {
+        match &mut self.transport {
             Transport::Udp { socket, peer } => {
                 let peer =
                     peer.ok_or("No data from the vehicle yet; the target address is unknown")?;
@@ -1297,6 +1400,14 @@ impl MavlinkSource {
                     .map_err(|e| format!("serial write failed: {e}")),
                 None => Err(format!("{name} is not there (vehicle restarting?)")),
             },
+            Transport::Tunnel { link, .. } => {
+                // Sticks and commands before parameter traffic.
+                let urgent = matches!(
+                    msg,
+                    MavMessage::MANUAL_CONTROL(_) | MavMessage::COMMAND_LONG(_)
+                );
+                link.send(&bytes, urgent)
+            }
         }
     }
 
@@ -1421,6 +1532,208 @@ impl MavlinkSource {
                     }
                 }
             }
+            Transport::Tunnel { link, rx, silent } => {
+                let (bytes, notes) = link.receive(self.time_us);
+                for n in notes {
+                    self.state.push(self.time_us, EventKind::Link, n);
+                }
+                if !link.connected() {
+                    rx.clear();
+                }
+                if !bytes.is_empty() {
+                    let rec = &mut self.rec;
+                    self.state
+                        .apply_stream_with(self.time_us, rx, &bytes, |h, m| {
+                            if let Some(r) = rec.as_mut() {
+                                r.message(*h, m);
+                            }
+                        });
+                }
+                let quiet = link.connected()
+                    && link
+                        .stats(self.time_us)
+                        .silent_us
+                        .is_some_and(|s| s > crate::crazyflie::LINK_SILENT_US);
+                if quiet != *silent {
+                    *silent = quiet;
+                    let t = if quiet {
+                        "Tunnel silent: no packet from the vehicle for 1 s"
+                    } else {
+                        "Tunnel: packets from the vehicle again"
+                    };
+                    self.state.push(self.time_us, EventKind::Link, t.into());
+                }
+            }
+        }
+    }
+
+    /// Tunnel only: writes what is due (pieces, null packets) at the end
+    /// of a step, so this step's commands and sticks go out now.
+    fn flush(&mut self) {
+        if let Transport::Tunnel { link, .. } = &mut self.transport {
+            link.flush(self.time_us);
+        }
+    }
+
+    /// The tunnel's measurements (`None` for UDP and serial).
+    pub fn link_stats(&self) -> Option<LinkStats> {
+        match &self.transport {
+            Transport::Tunnel { link, .. } => Some(link.stats(self.time_us)),
+            _ => None,
+        }
+    }
+
+    fn ui_alive(&self) -> bool {
+        self.ui_ping_us
+            .is_some_and(|t| self.time_us.saturating_sub(t) <= UI_FRESH_US)
+    }
+
+    /// The reported height, from LOCAL_POSITION_NED only.
+    fn height(&self) -> Option<Height> {
+        let t = self.state.local_position_us()?;
+        let f = self.state.frame();
+        Some(Height {
+            height_m: f.altitude_m(),
+            climb_mps: f.climb_rate_mps(),
+            age_us: self.time_us.saturating_sub(t),
+        })
+    }
+
+    /// Why Take off cannot start now (`Ok`: it can).
+    fn hop_gate(&self) -> Result<(), String> {
+        let now = self.time_us;
+        if self.state.link_state(now) != LinkState::Connected {
+            return Err("no link to the vehicle".into());
+        }
+        if !self.connected() {
+            return Err("the transport is not connected".into());
+        }
+        if self.state.frame().armed {
+            return Err("the vehicle is armed: a hop starts on the ground, disarmed".into());
+        }
+        if !self.ui_alive() {
+            return Err("the OxiDeck page is not pinging the back end".into());
+        }
+        if !self.sticks.running(now) {
+            return Err("virtual sticks are not streaming: switch Sticks on".into());
+        }
+        let c = self.preflight();
+        if let Some(p) = &c.prearm {
+            return Err(format!("the vehicle would refuse to arm: {p}"));
+        }
+        if !c.ready {
+            let open: Vec<String> = c
+                .items
+                .iter()
+                .filter(|i| i.state != crate::preflight::CheckState::Ready)
+                .map(|i| format!("{} ({})", i.label, i.reason))
+                .collect();
+            return Err(format!("pre-flight card not green: {}", open.join("; ")));
+        }
+        Ok(())
+    }
+
+    /// Runs the hop for this step and sends what it asks for.
+    fn run_hop(&mut self) -> crate::hop::HopOutput {
+        // The latest refusal line, before the UI drains the queue.
+        if let Some(s) = self
+            .state
+            .queued_status()
+            .iter()
+            .rev()
+            .find(|s| s.text.starts_with("arm refused:") || s.text.starts_with("refused:"))
+        {
+            self.refusal = Some((s.time_us, s.text.clone()));
+        }
+        let f = *self.state.frame();
+        let height = self.height();
+        let results = self.state.pending_results().to_vec();
+        let input = HopInput {
+            now_us: self.time_us,
+            telemetry_age_us: self
+                .state
+                .last_rx_us()
+                .map(|t| self.time_us.saturating_sub(t)),
+            armed: f.armed,
+            mode: f.reported.mode.then_some(f.mode),
+            height,
+            tilt_rad: crate::hop::tilt_rad(f.roll_rad, f.pitch_rad),
+            results: &results,
+            refusal: self.refusal.as_ref().map(|(t, s)| (*t, s.as_str())),
+            link_up: self.connected(),
+            ui_alive: self.ui_alive(),
+        };
+        let before = self.hop.phase();
+        let out = self.hop.update(&input);
+        if let Some(send) = out.send {
+            let r = match send {
+                HopSend::Arm => self.hop_command(Command::Arm),
+                HopSend::AltHold => self.hop_command(Command::SetMode(FlightMode::AltHold)),
+                HopSend::Land => self.hop_command(Command::SetMode(FlightMode::Land)),
+                // The first forced disarm is logged and ticketed; the
+                // repeats every 100 ms go out quietly.
+                HopSend::Kill
+                    if self.hop.phase() == crate::hop::HopPhase::Kill && self.kill_repeat =>
+                {
+                    self.state
+                        .target()
+                        .ok_or_else(|| "no vehicle HEARTBEAT yet".to_string())
+                        .and_then(|t| self.send(&force_disarm_command(t)))
+                        .map(|()| None)
+                }
+                HopSend::Kill => {
+                    self.kill_repeat = true;
+                    self.hop_command(Command::ForceDisarm)
+                }
+            };
+            self.hop.sent(self.time_us, f.armed, r);
+        }
+        let after = self.hop.phase();
+        if after != before {
+            if after != crate::hop::HopPhase::Kill {
+                self.kill_repeat = false;
+            }
+            let st = self.hop.status(self.time_us);
+            let kind = match after {
+                crate::hop::HopPhase::Aborted | crate::hop::HopPhase::Killed => EventKind::Failsafe,
+                _ => EventKind::ModeChange,
+            };
+            let why = st.reason.map(|r| format!(" ({r})")).unwrap_or_default();
+            self.state
+                .push(self.time_us, kind, format!("Hop: {}{why}", st.step));
+        }
+        out
+    }
+
+    /// Sends a command for the hop; its ticket, or why it was not sent.
+    fn hop_command(&mut self, cmd: Command) -> Result<Option<u32>, String> {
+        self.command(cmd)?;
+        Ok(self.ticket.take())
+    }
+
+    /// Sends a stick frame when one is due; stops the stream when the hop
+    /// or the rules say so.
+    fn run_sticks(&mut self, out: crate::hop::HopOutput) {
+        let want = if out.stop_sticks {
+            None
+        } else if let Some(z) = out.throttle {
+            Some(Sticks::throttle(z))
+        } else if self.sticks_on {
+            Some(Sticks::NEUTRAL)
+        } else {
+            None
+        };
+        let allowed = self.connected() && self.ui_alive();
+        match (want, allowed, self.state.target()) {
+            (Some(s), true, Some((sys, _))) => {
+                if self.sticks.due(self.time_us) && self.send(&manual_control(sys, s)).is_ok() {
+                    self.last_throttle = Some(s.z);
+                }
+            }
+            _ => {
+                self.sticks.stop();
+                self.last_throttle = None;
+            }
         }
     }
 }
@@ -1480,6 +1793,9 @@ impl TelemetrySource for MavlinkSource {
             self.sync_params();
         }
         self.pump_logs();
+        let hop = self.run_hop();
+        self.run_sticks(hop);
+        self.flush();
         let mut f = *self.state.frame();
         f.time_us = self.time_us;
         f.link = link;
@@ -1580,6 +1896,80 @@ impl TelemetrySource for MavlinkSource {
 
     fn log_status(&self) -> Option<LogStatus> {
         Some(self.state.logs().status())
+    }
+
+    fn hop(&mut self, cmd: HopCommand) -> Result<(), String> {
+        let now = self.time_us;
+        let r = match cmd {
+            HopCommand::Start(settings) => {
+                let gate = self.hop_gate();
+                self.hop.start(now, settings, gate).map(|()| {
+                    format!(
+                        "Hop: Take off pressed: {:.2} m, hover {:.0} s, climb at most {:.1} s",
+                        settings.height_m, settings.hover_s, settings.climb_s
+                    )
+                })
+            }
+            HopCommand::Land => self.hop.land(now).map(|()| "Hop: Land pressed".to_string()),
+            HopCommand::Kill => {
+                self.hop.kill(now);
+                Ok("Hop: KILL pressed: forced disarm repeating".to_string())
+            }
+            HopCommand::Sticks(on) => {
+                self.sticks_on = on;
+                Ok(format!(
+                    "Virtual sticks {}",
+                    if on {
+                        "on (neutral, throttle down)"
+                    } else {
+                        "off"
+                    }
+                ))
+            }
+        };
+        match &r {
+            Ok(t) => self.state.push(now, EventKind::Link, t.clone()),
+            Err(e) => self
+                .state
+                .push(now, EventKind::Rejected, format!("Hop refused: {e}")),
+        }
+        // A kill goes out now, not on the next tick.
+        if cmd == HopCommand::Kill {
+            let out = self.run_hop();
+            self.run_sticks(out);
+            self.flush();
+        }
+        r.map(|_| ())
+    }
+
+    fn hop_panel(&self) -> Option<HopPanel> {
+        let f = self.state.frame();
+        let now = self.time_us;
+        let h = self.height();
+        #[allow(clippy::cast_precision_loss, reason = "seconds")]
+        let age = h.map(|h| h.age_us as f32 * 1e-6);
+        Some(HopPanel {
+            hop: self.hop.status(now),
+            start_blocked: if self.hop.phase().startable() {
+                self.hop_gate().err()
+            } else {
+                Some("a hop is running".into())
+            },
+            sticks_on: self.sticks_on,
+            sticks_streaming: self.sticks.running(now),
+            sticks_hz: self.sticks.rate_hz(now),
+            throttle: self.last_throttle,
+            height_m: h.map(|h| h.height_m),
+            height_age_s: age,
+            battery_v: f.reported.battery.then_some(f.battery_v),
+            battery_pct: f.reported.battery_pct.then_some(f.battery_pct),
+            armed: f.armed,
+            link: self.link_stats(),
+        })
+    }
+
+    fn ui_ping(&mut self) {
+        self.ui_ping_us = Some(self.time_us);
     }
 
     fn command(&mut self, cmd: Command) -> Result<(), String> {

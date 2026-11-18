@@ -388,6 +388,21 @@ pub enum Command {
     },
 }
 
+/// Operator controls of the Hop panel (`crate::hop`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HopCommand {
+    /// Take off with these settings (a fresh press; never repeated by
+    /// OxiDeck itself).
+    Start(crate::hop::HopSettings),
+    /// Land now.
+    Land,
+    /// Forced disarm, repeated until the heartbeat shows disarmed (any
+    /// phase, idle included).
+    Kill,
+    /// The virtual sticks switch: stream neutral sticks while no hop runs.
+    Sticks(bool),
+}
+
 /// Telemetry source contract.
 ///
 /// Time is an argument (same discipline as the core): the source does not
@@ -437,4 +452,18 @@ pub trait TelemetrySource: Send {
     fn log_status(&self) -> Option<crate::vehicle_logs::LogStatus> {
         None
     }
+    /// An operator control of the Hop panel (take off, land, kill, the
+    /// virtual sticks switch).
+    ///
+    /// # Errors
+    /// Why it was not done (no vehicle, a gate, a hop already running).
+    fn hop(&mut self, _cmd: HopCommand) -> Result<(), String> {
+        Err("not connected: choose a MAVLink source and press Connect".into())
+    }
+    /// What the Hop panel shows (`None`: this source has no hop).
+    fn hop_panel(&self) -> Option<crate::hop::HopPanel> {
+        None
+    }
+    /// The page is alive: virtual sticks are sent only while it pings.
+    fn ui_ping(&mut self) {}
 }
