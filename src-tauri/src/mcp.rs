@@ -40,8 +40,13 @@ pub trait Context: Send + Sync {
     fn status(&self) -> Value;
     /// The last `n` GCS events as JSON.
     fn events(&self, n: usize) -> Value;
-    /// Vehicle parameters received so far as JSON.
+    /// The autopilot's parameters received so far as JSON.
     fn params(&self) -> Value;
+    /// The parameters of another component of the vehicle as JSON (for
+    /// the OSD, component 157, decoded into its layout).
+    fn component_params(&self, _component: u8) -> Value {
+        Value::Null
+    }
     /// The pre-flight checklist as JSON.
     fn preflight(&self) -> Value {
         Value::Null
@@ -83,8 +88,11 @@ fn tools(commands: bool) -> Value {
         },
         {
             "name": "get_parameters",
-            "description": "Vehicle parameters as last reported over MAVLink (name, value, index). Read-only; use the OxiDeck window to change them.",
-            "inputSchema": no_args
+            "description": "Vehicle parameters as last reported over MAVLink (name, value, index): the autopilot's by default. With `component`, that component's table instead, kept apart from the autopilot's (state NotRequested / Waiting / NoAnswer / Loading / Complete, received/total, params, unsaved names); component 157 is the analog OSD, returned decoded: status, video standard, font, rows, and per element (OSD_*_POS) shown, column, row, the row drawn on NTSC, label, sample text and footprint. A component's list is read only after it was asked for (the Video / OSD page, or send_command request_params with the component). Read-only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {"component": {"type": "integer", "minimum": 1, "maximum": 255, "description": "MAVLink component of the vehicle (157: OSD). Omit for the autopilot."}}
+            }
         },
         {
             "name": "get_preflight_checklist",
@@ -109,14 +117,18 @@ fn tools(commands: bool) -> Value {
     if commands && let Some(a) = list.as_array_mut() {
         a.push(json!({
             "name": "send_command",
-            "description": "Bench only (propellers off), enabled by the operator with OXIDECK_MCP_COMMANDS=1. Sends one command to the vehicle; the vehicle's answer (accepted, denied and why) appears in get_events. Commands: arm, disarm, force_disarm, set_mode (mode), set_param (name, value), save_params (the board restarts), request_params, calibrate_gyro, calibrate_accel.",
+            "description": "Bench only (propellers off), enabled by the operator with OXIDECK_MCP_COMMANDS=1. Sends one command to the vehicle; the vehicle's answer (accepted, denied and why) appears in get_events. Commands: arm, disarm, force_disarm, set_mode (mode), set_param (name, value; with component, a parameter of that component: for the OSD, component 157, either the packed value or column, row and shown), save_params (the board restarts; it stores the OSD settings too), request_params (with component: that component's list, e.g. 157), calibrate_gyro, calibrate_accel.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
                     "mode": {"type": "string", "description": "For set_mode: Manual, Stabilize, AltHold, PositionHold, Mission, Return, Land."},
                     "name": {"type": "string", "description": "For set_param: parameter name."},
-                    "value": {"type": "number", "description": "For set_param: new value."}
+                    "value": {"type": "number", "description": "For set_param: new value (an OSD position packed as shown*1024 + row*32 + column)."},
+                    "component": {"type": "integer", "minimum": 1, "maximum": 255, "description": "For set_param and request_params: another component of the vehicle (157: OSD). Omit for the autopilot."},
+                    "column": {"type": "integer", "minimum": 0, "maximum": 29, "description": "For set_param on component 157 without value: element column."},
+                    "row": {"type": "integer", "minimum": 0, "maximum": 15, "description": "For set_param on component 157 without value: element row (PAL rows; on NTSC a row past 12 is drawn on 12)."},
+                    "shown": {"type": "boolean", "description": "For set_param on component 157 without value: drawn or hidden (default true)."}
                 },
                 "required": ["command"]
             }
@@ -141,7 +153,13 @@ fn call(ctx: &dyn Context, params: &Value) -> Value {
                 .map_or(50, |n| usize::try_from(n.clamp(1, 500)).unwrap_or(50));
             Ok(ctx.events(n))
         }
-        "get_parameters" => Ok(ctx.params()),
+        "get_parameters" => match args.get("component").map(Value::as_u64) {
+            None => Ok(ctx.params()),
+            Some(Some(c)) if (1..=255).contains(&c) => {
+                Ok(ctx.component_params(u8::try_from(c).unwrap_or(1)))
+            }
+            Some(_) => Err("`component` must be 1..255".into()),
+        },
         "get_preflight_checklist" => Ok(ctx.preflight()),
         "list_logs" => Ok(ctx.logs()),
         "summarize_log" => match args.get("name").and_then(Value::as_str) {

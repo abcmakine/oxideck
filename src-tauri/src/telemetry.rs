@@ -280,6 +280,46 @@ pub struct ParamEntry {
     pub updates: u32,
 }
 
+/// Download state of one component's parameter list (a component other
+/// than the autopilot, read only when asked: the OSD settings, Oxipilot
+/// ADR-0027).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum ComponentState {
+    /// Nobody asked for this component's list since the source opened.
+    NotRequested,
+    /// Asked; nothing has arrived yet.
+    Waiting,
+    /// Asked several times; the component never answered (no such
+    /// component on this vehicle, or older firmware).
+    NoAnswer,
+    /// Some of the list has arrived.
+    Loading,
+    /// The whole list has arrived.
+    Complete,
+}
+
+/// The parameters of one MAVLink component of the vehicle, kept apart from
+/// every other component's (indices are per component).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ComponentParams {
+    /// The vehicle's system id.
+    pub system: u8,
+    /// The component.
+    pub component: u8,
+    /// Download state.
+    pub state: ComponentState,
+    /// Parameters received so far.
+    pub received: u16,
+    /// Parameters the component has (0 until one arrived).
+    pub total: u16,
+    /// The parameters, by index.
+    pub params: Vec<ParamEntry>,
+    /// Names whose value differs from what the vehicle has stored: the
+    /// values when the list first completed on this link, or at the last
+    /// save the vehicle accepted.
+    pub unsaved: Vec<String>,
+}
+
 /// How the vehicle answered a command (MAVLink `COMMAND_ACK`), or that it
 /// did not answer in time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -379,11 +419,28 @@ pub enum Command {
         /// How long this command lasts, s (the vehicle caps it at 3 s).
         timeout_s: f32,
     },
-    /// Change a parameter; the vehicle answers with the value in effect.
+    /// Change a parameter of the autopilot; the vehicle answers with the
+    /// value in effect.
     SetParam {
         /// Name.
         name: String,
         /// Requested value.
+        value: f32,
+    },
+    /// Ask another component of the vehicle (not the autopilot) for its
+    /// whole parameter list (`PARAM_REQUEST_LIST` addressed to it); the
+    /// source then keeps that list complete like the autopilot's.
+    RequestComponentParams(u8),
+    /// Change a parameter of another component; the component answers
+    /// with the value in effect. Needs that component's whole list (the
+    /// type of the value comes from it); an integer parameter takes whole
+    /// numbers only.
+    SetComponentParam {
+        /// Component.
+        component: u8,
+        /// Name.
+        name: String,
+        /// Requested value (for an integer parameter, the integer itself).
         value: f32,
     },
 }
@@ -415,9 +472,16 @@ pub trait TelemetrySource: Send {
     fn drain_events(&mut self) -> Vec<Event>;
     /// Sends a command; a refusal comes back as an English reason.
     fn command(&mut self, cmd: Command) -> Result<(), String>;
-    /// Parameters known so far, by index (empty if the source has none).
+    /// The autopilot's parameters known so far (the component whose
+    /// HEARTBEAT named the vehicle), by index (empty if the source has
+    /// none). Other components' parameters are never mixed in.
     fn params(&self) -> Vec<ParamEntry> {
         Vec::new()
+    }
+    /// The parameters of another component of the vehicle (`None`: this
+    /// source has no vehicle components).
+    fn component_params(&self, _component: u8) -> Option<ComponentParams> {
+        None
     }
     /// Ticket of the command the last successful [`command`](Self::command)
     /// sent, when the vehicle is expected to answer it (`COMMAND_ACK`);
