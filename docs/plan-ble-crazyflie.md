@@ -124,9 +124,10 @@ pre-flight item not ready (unknown items do not block, see Q6), no
    never load (every frame fails its CRC). Switching is one constant.
 3. Whether the stock nRF51 advertises the service UUID: the scan also
    takes devices named `Crazyflie…` / `Bitcraze…`.
-4. Rates: 10 ms uplink spacing (100 packets/s ceiling) and the 20 ms poll
-   are within the plan's ~52 writes/s; what the owner's adapter and the
-   nRF51 really take is unknown until the desk.
+4. Rates: this was planned as 10 ms uplink spacing and a 20 ms poll; the
+   desk check showed the nRF51 drops most of that, and the profile now
+   sets 45 ms for both, one value at a time
+   (`ble-profiles/crazyflie-2.toml`, `[timing]`).
 5. The climb throttle 700 (≈1 m/s in the SITL nano plant), the hover
    throttle at centre and the barometer's offset near the floor are SITL
    values (ADR-0024 CF8, CF9).
@@ -242,7 +243,7 @@ set on a nano vehicle"; the SITL hop sets exactly these [V:sitl]):
 
 | Parameter | Value | Why |
 |---|---|---|
-| `VEH_PROP_IN` | **1.77** | the nano class vehicle model (45 mm propellers); takes effect at the next boot |
+| `THR_HOVER` | learned | since ADR-0030 (PX4's rate loop) there is no vehicle model to set: the hover thrust is learned in a first Stabilize flight above 1 m and stored at disarm (`VEH_PROP_IN` is gone) |
 | `FS_HOLD_T` | **0** | on a link loss land at once: no hold over a small indoor area |
 
 `RC_TIMEOUT_T` keeps its default 0.5 s; the loop rate (500 Hz) comes from
@@ -469,7 +470,7 @@ by command number, so both paths end the same way.
 
 Before: battery in, **USB cable out** (the vehicle refuses to arm on USB
 power or while charging), BLE connected, parameters loaded with
-`VEH_PROP_IN` 1.77 and `FS_HOLD_T` 0, checklist without a *not ready*
+`FS_HOLD_T` 0, checklist without a *not ready*
 item. From connect on, OxiDeck streams sticks at 25 Hz with `x = y = r =
 0`, `z = 0`.
 
@@ -628,7 +629,7 @@ Vehicle side, Oxipilot repository, branch `feat/crazyflie-board`
 - [V:mavlink]: `docs/book/src/reference/mavlink.md` (radio transport,
   messages by side, board SYS_STATUS bits, commands, flight modes).
 - [V:params]: `docs/book/src/reference/parameters.md` (`RC_TIMEOUT_T`
-  0.5 s, `FS_HOLD_T`, `VEH_PROP_IN`; 83 core parameters).
+  0.5 s, `FS_HOLD_T`; the count has changed since).
 - [V:control]: `docs/book/src/subsystems/control.md`, "Values to set on a
   nano vehicle".
 - [V:failsafe]: `docs/book/src/subsystems/modes-and-failsafe.md` (arm

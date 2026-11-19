@@ -79,7 +79,9 @@ length_rule = "len-minus-one"
 # heartbeats 1.8/s, the vehicle never without one for 3 s. 30 ms apart:
 # 26 packets/s but heartbeats 1.4/s and the vehicle reported "no ground
 # station heartbeat" three times in 95 s. 10 ms apart in bursts of 4:
-# almost none.
+# almost none. OxiDeck calls the tunnel once per 33.3 ms pump tick, so
+# a period is in effect rounded up to a whole number of ticks: 45 ms
+# goes out every 66.7 ms (15 a second, which is what was measured).
 poll_period_us = 45000
 # Spacing of uplink packets, us (see the measurements above).
 uplink_spacing_us = 45000

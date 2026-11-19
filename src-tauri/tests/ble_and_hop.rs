@@ -24,6 +24,30 @@ mod support {
     pub fn timing() -> Timing {
         profile().timing
     }
+    /// The bundled profile with a fast link instead of the device's pace:
+    /// for the stick-driven hop, whose 25 Hz stream of two-piece frames
+    /// needs about 50 packets a second, more than the device carries (about
+    /// 15). Only the pacing differs; framing and the rest are the profile's.
+    pub fn fast_profile() -> &'static BleProfile {
+        static FAST: std::sync::OnceLock<BleProfile> = std::sync::OnceLock::new();
+        FAST.get_or_init(|| {
+            let mut p = profile().clone();
+            p.timing.poll_period_us = 20_000;
+            p.timing.uplink_spacing_us = 10_000;
+            p.timing.uplink_burst = 4;
+            p
+        })
+    }
+    /// How often the telemetry pump calls the tunnel (the app's tick, us).
+    pub fn pump_tick_us() -> u64 {
+        u64::try_from(oxideck::TICK.as_micros()).unwrap()
+    }
+    /// The time between two sends that the pump can really produce for a
+    /// profile period: the tunnel is only called once per tick, so the
+    /// period is rounded up to a whole number of ticks.
+    pub fn on_the_pump(period_us: u64) -> u64 {
+        period_us.div_ceil(pump_tick_us()) * pump_tick_us()
+    }
     pub fn piece() -> usize {
         framing().piece
     }
@@ -140,7 +164,7 @@ mod profiles {
     }
 
     #[test]
-    fn the_bundled_profile_is_exactly_the_numbers_it_replaced() {
+    fn the_bundled_profile_carries_the_numbers_measured_on_the_device() {
         let all = parse_all(BUNDLED).expect("bundled profiles parse");
         assert_eq!(all.len(), BUNDLED.len());
         let p = all.iter().find(|p| p.id == "crazyflie-2").unwrap();
@@ -159,9 +183,10 @@ mod profiles {
         assert_eq!(f.length_rule, LengthRule::LenMinusOne);
         assert_eq!(f.value_max, 20);
         let t = p.timing;
-        assert_eq!(t.poll_period_us, 20_000);
-        assert_eq!(t.uplink_spacing_us, 10_000);
-        assert_eq!(t.uplink_burst, 4);
+        // The pace measured on the bench: one value at a time, 45 ms apart.
+        assert_eq!(t.poll_period_us, 45_000);
+        assert_eq!(t.uplink_spacing_us, 45_000);
+        assert_eq!(t.uplink_burst, 1);
         assert_eq!(t.silent_us, 1_000_000);
         assert_eq!(t.reconnect_silence_us, 2_000_000);
         assert_eq!(t.reconnect_period_us, 2_000_000);
@@ -204,7 +229,7 @@ mod profiles {
         let zero_size = good().replace("piece = 18", "piece = 0");
         let e = refused(&zero_size);
         assert!(e.starts_with("broken.toml:") && e.contains("piece"), "{e}");
-        let zero_time = good().replace("uplink_spacing_us = 10000", "uplink_spacing_us = 0");
+        let zero_time = good().replace("uplink_spacing_us = 45000", "uplink_spacing_us = 0");
         assert!(refused(&zero_time).contains("uplink_spacing_us"));
         let framing = good().replace("kind = \"crtp\"", "kind = \"morse\"");
         let e = refused(&framing);
@@ -293,12 +318,26 @@ mod tunnel {
     use super::support::*;
     use oxideck::crtp_tunnel::*;
 
+    /// Everything the tunnel sends until its queue is empty, calling it
+    /// once per profile spacing (what the uplink budget allows per call).
+    fn drain(t: &mut CrtpTunnel) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        let mut now = 0;
+        loop {
+            out.extend(t.take_uplink(now));
+            if t.queued() == 0 {
+                return out;
+            }
+            now += timing().uplink_spacing_us;
+        }
+    }
+
     #[test]
     fn frames_go_up_in_pieces_of_at_most_18_bytes_in_order() {
         let mut t = tunnel();
         let frame: Vec<u8> = (0..45).collect();
         assert!(t.queue(&frame, false));
-        let up = t.take_uplink(0);
+        let up = drain(&mut t);
         assert_eq!(up.len(), 3);
         let mut joined: Vec<u8> = Vec::new();
         for p in &up {
@@ -309,19 +348,19 @@ mod tunnel {
     }
 
     #[test]
-    fn with_nothing_to_send_a_null_packet_polls_every_20_ms() {
+    fn with_nothing_to_send_a_null_packet_polls_at_the_profiles_period() {
         let mut t = tunnel();
         let mut nulls = 0;
-        // A 33 ms caller tick (the telemetry pump) for 10 s.
+        // The telemetry pump's tick for 10 s.
         let mut now = 0;
         while now < 10_000_000 {
             for p in t.take_uplink(now) {
                 assert_eq!(p, null_packet());
                 nulls += 1;
             }
-            now += 33_333;
+            now += pump_tick_us();
         }
-        let expected = 10_000_000 / timing().poll_period_us;
+        let expected = 10_000_000 / on_the_pump(timing().poll_period_us);
         assert!(
             nulls >= expected - 5 && nulls <= expected + 5,
             "{nulls} nulls in 10 s"
@@ -333,8 +372,8 @@ mod tunnel {
         let mut t = tunnel();
         let _ = t.take_uplink(0);
         assert!(t.queue(&[1u8; 200], false));
-        // 40 ms later: at most UPLINK_BURST packets, all pieces.
-        let up = t.take_uplink(40_000);
+        // Long after: at most the profile's burst of packets, all pieces.
+        let up = t.take_uplink(4 * timing().uplink_burst * timing().uplink_spacing_us);
         assert_eq!(up.len() as u64, timing().uplink_burst);
         assert!(up.iter().all(|p| p[0] == tunnel_header()));
     }
@@ -391,12 +430,71 @@ mod tunnel {
         assert!(t.queue(&heartbeat, true));
         assert!(t.queued() <= UPLINK_QUEUE_MAX);
         assert_eq!(t.stats(0).refused_frames, 2, "one refused, one dropped");
-        let up = t.take_uplink(0);
+        let up = drain(&mut t);
         let mut stream: Vec<u8> = Vec::new();
         for p in &up {
             stream.extend(tunnel_payload(p).unwrap_or(&[]));
         }
         assert_eq!(&stream[..21], &heartbeat);
+    }
+
+    /// A carrier that only counts writes and reports a settable backlog.
+    struct Backlogged {
+        writes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        backlog: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl GattCarrier for Backlogged {
+        fn write(&mut self, _value: &[u8]) -> Result<(), String> {
+            self.writes
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        }
+        fn notifications(&mut self) -> Vec<Vec<u8>> {
+            Vec::new()
+        }
+        fn connected(&self) -> bool {
+            true
+        }
+        fn backlog(&self) -> usize {
+            self.backlog.load(std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+
+    #[test]
+    fn the_tunnel_makes_no_new_packets_while_the_carrier_has_a_backlog() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let writes = Arc::new(AtomicUsize::new(0));
+        let backlog = Arc::new(AtomicUsize::new(0));
+        let mut link = CarrierLink::new(
+            Box::new(Backlogged {
+                writes: writes.clone(),
+                backlog: backlog.clone(),
+            }),
+            profile(),
+        );
+        // The device cannot keep up: values wait in the carrier.
+        backlog.store(5, Ordering::Relaxed);
+        let mut now = 0;
+        for _ in 0..100 {
+            link.flush(now);
+            now += pump_tick_us();
+        }
+        assert_eq!(writes.load(Ordering::Relaxed), 0, "nothing while it waits");
+        // It caught up: the pace is the profile's again.
+        backlog.store(0, Ordering::Relaxed);
+        let before = now;
+        while now < before + 10_000_000 {
+            link.flush(now);
+            now += pump_tick_us();
+        }
+        let sent = writes.load(Ordering::Relaxed) as u64;
+        let expected = 10_000_000 / on_the_pump(timing().poll_period_us);
+        assert!(
+            sent + 5 >= expected && sent <= expected + 5,
+            "{sent} writes in 10 s, expected about {expected}"
+        );
     }
 
     #[test]
@@ -989,6 +1087,7 @@ mod end_to_end {
     use super::support::*;
     use mavlink::dialects::common::*;
     use mavlink::{MavHeader, MavlinkReader};
+    use oxideck::ble_profile::BleProfile;
     use oxideck::crtp_tunnel::{GattCarrier, Reassembler};
     use oxideck::flight::{FlightPhase, FlightSettings};
     use oxideck::hop::{HopPhase, HopSettings};
@@ -1028,7 +1127,6 @@ mod end_to_end {
             ("ACC_SCALE_X", 1.001),
             ("ACC_SCALE_Y", 0.998),
             ("ACC_SCALE_Z", 1.002),
-            ("VEH_PROP_IN", 1.77),
             ("FS_HOLD_T", 0.0),
             ("RC_NEED", 1.0),
             ("TKO_ALT_MAX", 2.0),
@@ -1087,6 +1185,12 @@ mod end_to_end {
         hop: Option<(u64, f32)>,
         hop_down_at: Option<u64>,
         hops: u32,
+        /// Telemetry periods, us. The radio carries one packet down per
+        /// packet up, so at the device's pace the vehicle's radio stream
+        /// is thin: the autopilot guarantees attitude 2.5 Hz and height
+        /// 1.25 Hz there (the fast link of the stick tests gets more).
+        attitude_period_us: u64,
+        height_period_us: u64,
     }
 
     impl Vehicle {
@@ -1123,6 +1227,8 @@ mod end_to_end {
                 hop: None,
                 hop_down_at: None,
                 hops: 0,
+                attitude_period_us: 400_000,
+                height_period_us: 800_000,
             }
         }
 
@@ -1481,7 +1587,7 @@ mod end_to_end {
                     mavlink_version: 3,
                 }));
             }
-            if due(&mut n[1], 125_000) {
+            if due(&mut n[1], self.attitude_period_us) {
                 self.queue(&MavMessage::ATTITUDE(ATTITUDE_DATA {
                     roll: 0.01,
                     pitch: -0.01,
@@ -1508,7 +1614,7 @@ mod end_to_end {
                     ..SYS_STATUS_DATA::DEFAULT
                 }));
             }
-            if self.height_valid && due(&mut n[3], 200_000) {
+            if self.height_valid && due(&mut n[3], self.height_period_us) {
                 self.queue(&MavMessage::LOCAL_POSITION_NED(LOCAL_POSITION_NED_DATA {
                     x: f32::NAN,
                     y: f32::NAN,
@@ -1649,7 +1755,12 @@ mod end_to_end {
         /// The stick-driven hop's bench: an `RC_NEED` 1 vehicle, Sticks
         /// switched on.
         fn new() -> Self {
-            let mut b = Self::with(Vehicle::new());
+            let mut vehicle = Vehicle::new();
+            // The fast link carries the radio stream the stick tests were
+            // written against.
+            vehicle.attitude_period_us = 125_000;
+            vehicle.height_period_us = 200_000;
+            let mut b = Self::with(vehicle, fast_profile());
             b.src.hop(HopCommand::Sticks(true)).unwrap();
             b
         }
@@ -1657,17 +1768,17 @@ mod end_to_end {
         /// The commanded flight's bench: an `RC_NEED` 0 vehicle with
         /// `extra` parameters more, no sticks.
         fn commanded(extra: usize) -> Self {
-            Self::with(Vehicle::commanded(extra))
+            Self::with(Vehicle::commanded(extra), profile())
         }
 
-        fn with(vehicle: Vehicle) -> Self {
+        fn with(vehicle: Vehicle, profile: &'static BleProfile) -> Self {
             log_dir_once();
             let mut w = World::new();
             w.vehicle = vehicle;
             let world = Arc::new(Mutex::new(w));
             let src = MavlinkSource::open_tunnel(
                 Box::new(FakeCarrier(world.clone())),
-                profile(),
+                profile,
                 "test tunnel".into(),
             );
             Self {
@@ -1683,7 +1794,7 @@ mod end_to_end {
 
         /// Until the panel's Take off is allowed.
         fn flight_ready(&mut self) {
-            let ok = self.until(30.0, |b| b.src.hop_panel().unwrap().start_blocked.is_none());
+            let ok = self.until(60.0, |b| b.src.hop_panel().unwrap().start_blocked.is_none());
             assert!(
                 ok,
                 "Take off never allowed: {:?}",
@@ -1741,7 +1852,7 @@ mod end_to_end {
         }
 
         fn ready(&mut self) {
-            let ok = self.until(20.0, |b| {
+            let ok = self.until(60.0, |b| {
                 b.src.hop_panel().unwrap().stick_hop_blocked.is_none()
             });
             assert!(
@@ -2173,8 +2284,10 @@ mod end_to_end {
 
     #[test]
     fn rc_need_1_is_reported_and_take_off_stays_blocked_without_rc() {
-        let mut b = Bench::with(Vehicle::new());
-        b.run(10.0);
+        let mut b = Bench::with(Vehicle::new(), profile());
+        // The parameters take longer at the device's pace.
+        assert!(b.until(30.0, |b| b.src.hop_panel().unwrap().rc_need.is_some()));
+        b.run(2.0);
         let p = b.src.hop_panel().unwrap();
         assert_eq!(p.rc_need, Some(1.0));
         let why = p.start_blocked.unwrap();
@@ -2274,7 +2387,7 @@ mod end_to_end {
                 _ => {}
             }
         }
-        let mut b = Bench::with(v);
+        let mut b = Bench::with(v, profile());
         b.flight_ready();
         let p = b.src.hop_panel().unwrap();
         let why = p.height_start_blocked.unwrap();
