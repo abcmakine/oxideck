@@ -212,6 +212,9 @@ pub struct HopInput<'a> {
     pub results: &'a [CommandResult],
     /// The latest "arm refused: ..." / "refused: ..." line and when it came.
     pub refusal: Option<(u64, &'a str)>,
+    /// The latest line the vehicle says about its thrust hop or its tilt
+    /// cut-off (`thrust hop...`, `TILT CUT-OFF...`) and when it came.
+    pub vehicle_text: Option<(u64, &'a str)>,
     /// The transport is connected (BLE: the carrier holds a connection).
     pub link_up: bool,
     /// The page pinged the back end recently.
@@ -284,9 +287,18 @@ pub struct HopStatus {
 pub struct HopPanel {
     /// The commanded flight (the panel's Take off, `crate::flight`).
     pub flight: crate::flight::FlightStatus,
-    /// Why the panel's Take off (the commanded flight) cannot be pressed
-    /// now (`None`: it can).
+    /// Why the panel's Take off cannot be pressed now with the thrust hop
+    /// selected (`None`: it can).
     pub start_blocked: Option<String>,
+    /// The same with the height take-off selected.
+    pub height_start_blocked: Option<String>,
+    /// Pre-flight items a thrust hop starts with as warnings (an
+    /// uncalibrated accelerometer); the height take-off blocks on them.
+    pub start_warnings: Vec<String>,
+    /// The vehicle reports its bench profile on (its status line).
+    pub bench_profile: bool,
+    /// The vehicle's bench cap, percent ([`crate::flight::BENCH_CAP_PCT`]).
+    pub bench_cap_pct: f32,
     /// The vehicle's `RC_NEED` (`None`: not reported, or the list not
     /// complete yet). 1: arming needs RC frames, a transmitter or virtual
     /// sticks; 0: the ground station's heartbeat supervises.

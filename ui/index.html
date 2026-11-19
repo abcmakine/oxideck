@@ -67,7 +67,7 @@
       </div>
       <div class="rgroup" id="hop-group" hidden>
         <div class="rbtns">
-          <button class="rbtn" id="btn-hop-start" data-tip="Take off: arm, the vehicle's own take-off to the panel's height, hold, Land; asks first; needs the vehicle disarmed and ready to arm, no pre-flight item not ready, a live link and no virtual sticks" disabled><i class="ic ic-alt"></i><span>Take off</span></button>
+          <button class="rbtn" id="btn-hop-start" data-tip="Take off: arm, then the panel's way off the ground: the thrust hop (the vehicle ramps its motors up and down and disarms by itself) or the height take-off (its own take-off to the panel's height, hold, Land); asks first; needs the vehicle disarmed and ready to arm, no pre-flight item not ready (the thrust hop takes an uncalibrated accelerometer as a warning), a live link and no virtual sticks" disabled><i class="ic ic-alt"></i><span>Take off</span></button>
           <button class="rbtn" id="btn-hop-land" data-tip="Land now (NAV_LAND, repeated until answered): ends the flight, or lands any armed vehicle" disabled><i class="ic ic-land"></i><span>Land</span></button>
         </div>
         <div class="rlabel">HOP <span class="chip plan">NOT TRIED ON A VEHICLE</span></div>
@@ -233,12 +233,21 @@
         <div class="hud-row" title="Battery voltage (SYS_STATUS)"><span>BAT</span><b id="hop-batt">-</b><small>V</small></div>
         <div class="hud-row" title="Answers per packet sent over the last second (the vehicle answers each one)"><span>LINK</span><b id="hop-link">-</b><small>%</small></div>
         <div class="hop-settings">
-          <label>Height <input id="hop-h" type="number" min="0.05" max="1" step="0.05" value="0.1"> m</label>
-          <label>Hold <input id="hop-t" type="number" min="1" max="10" step="1" value="3"> s</label>
+          <label title="Thrust hop: the vehicle ramps its motors up and down by itself, no height used (for a vehicle without a trusted height near the ground). Height take-off: the vehicle climbs to a height on its own height estimate">Way <select id="hop-method"><option value="thrust" selected>Thrust hop</option><option value="height">Height take-off</option></select></label>
+          <div id="hop-thrust-set">
+            <label title="Ceiling: the motor command every motor gets when level, percent of the motor range">Ceiling <input id="hop-pct" type="number" min="1" max="100" step="1" value="20"> %</label>
+            <label title="Ramp from idle to the ceiling; the ramp down takes as long">Ramp <input id="hop-ramp" type="number" min="0.2" max="5" step="0.1" value="1.5"> s</label>
+            <label title="Time held at the ceiling (open loop: above the hover the vehicle keeps climbing)">Hold <input id="hop-th" type="number" min="0" max="10" step="0.1" value="1"> s</label>
+          </div>
+          <div id="hop-height-set" hidden>
+            <label>Height <input id="hop-h" type="number" min="0.05" max="1" step="0.05" value="0.1"> m</label>
+            <label>Hold <input id="hop-t" type="number" min="1" max="10" step="1" value="3"> s</label>
+          </div>
         </div>
         <div class="hop-why" id="hop-why" hidden></div>
         <div class="hop-blocked" id="hop-blocked" hidden></div>
         <div class="hop-note" id="hop-rcneed" hidden></div>
+        <div class="hop-note" id="hop-capnote" hidden></div>
         <div class="hop-note" id="hop-drift">The take-off holds height only (AltHold), not position: with no position sensor the vehicle drifts sideways. Tether or net, nobody near it.</div>
         <button class="hop-stop" id="hop-kill" title="Stop motors: forced disarm at once, no confirmation; a flying vehicle falls">Stop motors</button>
       </div>

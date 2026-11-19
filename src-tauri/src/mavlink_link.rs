@@ -64,7 +64,7 @@
 //! written to the file the user chose.
 
 use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
-use crate::flight::{Flight, FlightSend};
+use crate::flight::{Flight, FlightSend, HopMethod};
 use crate::hop::{Height, Hop, HopInput, HopPanel, HopSend};
 use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::sticks::{StickClock, Sticks, UI_FRESH_US};
@@ -1264,6 +1264,20 @@ pub fn takeoff_command(target: (u8, u8), height_m: f32) -> MavMessage {
     })
 }
 
+/// Oxipilot's thrust hop, `MAV_CMD_USER_3` (31012): param1 the ceiling
+/// (level motor command, `(0, 1]`), param2 the ramp, param3 the hold, s.
+pub fn thrust_hop_command(target: (u8, u8), ceiling: f32, ramp_s: f32, hold_s: f32) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: ceiling,
+        param2: ramp_s,
+        param3: hold_s,
+        command: MavCmd::MAV_CMD_USER_3,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
 /// `MAV_CMD_NAV_LAND`: land where it is (the position parameters 0).
 pub fn land_command(target: (u8, u8)) -> MavMessage {
     MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
@@ -1356,6 +1370,7 @@ struct Observed {
     height: Option<Height>,
     results: Vec<CommandResult>,
     refusal: Option<(u64, String)>,
+    vehicle_text: Option<(u64, String)>,
     telemetry_age_us: Option<u64>,
     link_up: bool,
     ui_alive: bool,
@@ -1373,6 +1388,7 @@ impl Observed {
             tilt_rad: crate::hop::tilt_rad(f.roll_rad, f.pitch_rad),
             results: &self.results,
             refusal: self.refusal.as_ref().map(|(t, s)| (*t, s.as_str())),
+            vehicle_text: self.vehicle_text.as_ref().map(|(t, s)| (*t, s.as_str())),
             link_up: self.link_up,
             ui_alive: self.ui_alive,
         }
@@ -1422,6 +1438,8 @@ pub struct MavlinkSource {
     ui_ping_us: Option<u64>,
     /// The latest "arm refused: ..." / "refused: ..." line and its time.
     refusal: Option<(u64, String)>,
+    /// The latest `thrust hop` / `TILT CUT-OFF` line (time, text).
+    vehicle_text: Option<(u64, String)>,
     /// The kill's first forced disarm went out (later ones are repeats).
     kill_repeat: bool,
     /// Other components whose parameter list was asked for, kept complete
@@ -1588,6 +1606,7 @@ impl MavlinkSource {
             last_throttle: None,
             ui_ping_us: None,
             refusal: None,
+            vehicle_text: None,
             kill_repeat: false,
             followed: BTreeMap::new(),
         }
@@ -1947,7 +1966,7 @@ impl MavlinkSource {
         if self.flight.phase().active() {
             return Err("a commanded flight is running".into());
         }
-        self.takeoff_gate()?;
+        self.takeoff_gate(&[])?;
         if !self.sticks.running(self.time_us) {
             return Err("virtual sticks are not streaming: switch Sticks on".into());
         }
@@ -1955,8 +1974,11 @@ impl MavlinkSource {
     }
 
     /// Why the commanded flight (the panel's Take off) cannot start now
-    /// (`Ok`: it can).
-    fn flight_gate(&self) -> Result<(), String> {
+    /// with `method` (`Err`); `Ok` with the warnings it starts with: for
+    /// the thrust hop an uncalibrated accelerometer is a warning, not a
+    /// block (measured on the Crazyflie 2026-11-19: about 0.3 degrees of
+    /// level error), unless the vehicle itself refuses to arm.
+    fn flight_gate(&self, method: HopMethod) -> Result<Vec<String>, String> {
         if self.hop.phase().active() {
             return Err("the stick-driven hop is running".into());
         }
@@ -1966,19 +1988,28 @@ impl MavlinkSource {
                     .into(),
             );
         }
-        self.takeoff_gate()?;
+        let waive: &[&str] = match method {
+            HopMethod::Thrust => &["calibration"],
+            HopMethod::Height => &[],
+        };
+        let warnings = self.takeoff_gate(waive)?;
         if !self.state.params_complete() {
             let (got, total) = self.state.param_progress();
             return Err(format!("parameters still loading ({got}/{total})"));
         }
-        Ok(())
+        Ok(warnings)
+    }
+
+    /// The vehicle reports its bench profile on this boot.
+    fn bench_profile(&self) -> bool {
+        self.state.preflight_tracker().bench_profile(self.time_us)
     }
 
     /// The pre-flight gate both take-offs share: a live link, the
     /// vehicle disarmed (so on the ground), the page alive, the vehicle's
     /// own arming checks passed and no item of the pre-flight card not
-    /// ready.
-    fn takeoff_gate(&self) -> Result<(), String> {
+    /// ready, except the items in `waive`, which come back as warnings.
+    fn takeoff_gate(&self, waive: &[&str]) -> Result<Vec<String>, String> {
         let now = self.time_us;
         if self.state.link_state(now) != LinkState::Connected {
             return Err("no link to the vehicle".into());
@@ -2008,16 +2039,22 @@ impl MavlinkSource {
         if !vehicle_ready {
             return Err("the vehicle has not reported its arming checks as passed".into());
         }
+        let not_ready = |i: &&crate::preflight::CheckItem| i.state == CheckState::NotReady;
         let wrong: Vec<String> = c
             .items
             .iter()
-            .filter(|i| i.state == CheckState::NotReady)
+            .filter(not_ready)
+            .filter(|i| !waive.contains(&i.id))
             .map(|i| format!("{} ({})", i.label, i.reason))
             .collect();
         if !wrong.is_empty() {
             return Err(format!("pre-flight card not ready: {}", wrong.join("; ")));
         }
-        Ok(())
+        Ok(c.items
+            .iter()
+            .filter(not_ready)
+            .map(|i| format!("{}: {}", i.label, i.reason))
+            .collect())
     }
 
     /// What both state machines read this step (the latest refusal line
@@ -2032,12 +2069,22 @@ impl MavlinkSource {
         {
             self.refusal = Some((s.time_us, s.text.clone()));
         }
+        if let Some(s) = self
+            .state
+            .queued_status()
+            .iter()
+            .rev()
+            .find(|s| s.text.starts_with("thrust hop") || s.text.starts_with("TILT CUT-OFF"))
+        {
+            self.vehicle_text = Some((s.time_us, s.text.clone()));
+        }
         Observed {
             now_us: self.time_us,
             frame: *self.state.frame(),
             height: self.height(),
             results: self.state.pending_results().to_vec(),
             refusal: self.refusal.clone(),
+            vehicle_text: self.vehicle_text.clone(),
             telemetry_age_us: self
                 .state
                 .last_rx_us()
@@ -2068,6 +2115,15 @@ impl MavlinkSource {
             let r = match send {
                 FlightSend::Arm => self.hop_command(Command::Arm),
                 FlightSend::Takeoff(h) => self.hop_command(Command::Takeoff { height_m: h }),
+                FlightSend::ThrustHop {
+                    ceiling,
+                    ramp_s,
+                    hold_s,
+                } => self.hop_command(Command::ThrustHop {
+                    ceiling,
+                    ramp_s,
+                    hold_s,
+                }),
                 FlightSend::Land => self.hop_command(Command::Land),
                 FlightSend::StopMotors => {
                     let first = self.flight.first_stop();
@@ -2170,6 +2226,14 @@ fn command_label(cmd: &Command) -> String {
         Command::ForceDisarm => "Force disarm".into(),
         Command::SetMode(m) => format!("mode {}", m.label()),
         Command::Takeoff { height_m } => format!("take off to {height_m:.2} m"),
+        Command::ThrustHop {
+            ceiling,
+            ramp_s,
+            hold_s,
+        } => format!(
+            "thrust hop to {:.0} %, ramp {ramp_s:.1} s, hold {hold_s:.1} s",
+            ceiling * 100.0
+        ),
         Command::Land => "land".into(),
         Command::RebootToBootloader => "reboot to bootloader".into(),
         Command::RequestParams => "read parameters".into(),
@@ -2354,14 +2418,43 @@ impl TelemetrySource for MavlinkSource {
         let stick_hop = self.hop.phase().active();
         let r = match cmd {
             HopCommand::Takeoff(settings) => {
-                let gate = self.flight_gate();
+                let gate = self.flight_gate(settings.method);
+                let warnings = gate.clone().unwrap_or_default();
                 let ceiling = self.param("TKO_ALT_MAX");
-                self.flight.start(now, settings, ceiling, gate).map(|()| {
-                    format!(
-                        "Flight: Take off pressed: {:.2} m, hold {:.0} s",
-                        settings.height_m, settings.hold_s
-                    )
-                })
+                let bench = self.bench_profile();
+                self.flight
+                    .start(now, settings, ceiling, gate.map(|_| ()))
+                    .map(|()| {
+                        let mut warn: Vec<String> = warnings
+                            .iter()
+                            .map(|w| format!("{w} (a warning for the thrust hop)"))
+                            .collect();
+                        if settings.method == HopMethod::Thrust
+                            && let Some(w) = crate::flight::bench_cap_warning(settings.thrust_pct, bench)
+                        {
+                            warn.push(w);
+                        }
+                        if !warn.is_empty() {
+                            self.flight.warn(warn.join("; "));
+                        }
+                        match settings.method {
+                            HopMethod::Height => format!(
+                                "Flight: Take off pressed: {:.2} m, hold {:.0} s",
+                                settings.height_m, settings.hold_s
+                            ),
+                            HopMethod::Thrust => format!(
+                                "Flight: Thrust hop pressed: {:.0} %, ramp {:.1} s, hold {:.1} s{}",
+                                settings.thrust_pct,
+                                settings.ramp_s,
+                                settings.thrust_hold_s,
+                                if warn.is_empty() {
+                                    String::new()
+                                } else {
+                                    format!(" (warning: {})", warn.join("; "))
+                                }
+                            ),
+                        }
+                    })
             }
             HopCommand::Start(settings) => {
                 let gate = self.hop_gate();
@@ -2433,10 +2526,18 @@ impl TelemetrySource for MavlinkSource {
         Some(HopPanel {
             flight: self.flight.status(now),
             start_blocked: if self.flight.phase().startable() {
-                self.flight_gate().err()
+                self.flight_gate(HopMethod::Thrust).err()
             } else {
                 Some("a flight is running".into())
             },
+            height_start_blocked: if self.flight.phase().startable() {
+                self.flight_gate(HopMethod::Height).err()
+            } else {
+                Some("a flight is running".into())
+            },
+            start_warnings: self.flight_gate(HopMethod::Thrust).unwrap_or_default(),
+            bench_profile: self.bench_profile(),
+            bench_cap_pct: crate::flight::BENCH_CAP_PCT,
             rc_need: self.param("RC_NEED"),
             tko_alt_max_m: self.param("TKO_ALT_MAX"),
             params_complete: self.state.params_complete(),
@@ -2488,6 +2589,7 @@ impl TelemetrySource for MavlinkSource {
             Command::Arm
             | Command::SetMode(_)
             | Command::Takeoff { .. }
+            | Command::ThrustHop { .. }
             | Command::SetParam { .. }
             | Command::SaveParams
                 if target.is_some() && !self.state.params_complete() =>
@@ -2504,6 +2606,25 @@ impl TelemetrySource for MavlinkSource {
                 format!("take-off height must be a positive number of metres, not {height_m}"),
             ),
             Command::Takeoff { height_m } => need().map(|t| takeoff_command(t, *height_m)),
+            Command::ThrustHop {
+                ceiling,
+                ramp_s,
+                hold_s,
+            } if !(ceiling.is_finite()
+                && *ceiling > 0.0
+                && *ceiling <= 1.0
+                && ramp_s.is_finite()
+                && hold_s.is_finite()) =>
+            {
+                Err(format!(
+                    "thrust hop needs a ceiling in (0, 1] and numbers for ramp and hold, not {ceiling}, {ramp_s}, {hold_s}"
+                ))
+            }
+            Command::ThrustHop {
+                ceiling,
+                ramp_s,
+                hold_s,
+            } => need().map(|t| thrust_hop_command(t, *ceiling, *ramp_s, *hold_s)),
             Command::Land => need().map(land_command),
             Command::RebootToBootloader => need().map(reboot_to_bootloader),
             Command::SaveParams => need().map(save_params),

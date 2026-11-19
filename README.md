@@ -166,7 +166,20 @@ installed or changed on the system. With real MinGW binutils (`as`,
   is what keeps it flying: 3 s without one and it lands by itself. With
   `RC_NEED` 1 it still arms only with RC frames; the Hop panel says so and
   OxiDeck never changes the parameter.
-- **Take off** (HOP group) asks for a confirmation with the height
+- **Take off** (HOP group) has two ways, chosen in the Hop panel
+  ("Way"). The **thrust hop** is the default (for a vehicle without a
+  trusted height near the ground, Oxipilot ADR-0024 6.7): a confirmation
+  with the ceiling (percent of the motor range, default 20, 1..100), the
+  ramp (1.5 s, 0.2..5) and the hold (1 s, 0..10), then OxiDeck arms and
+  sends the vehicle's thrust hop (`COMMAND_LONG` 31012) until answered;
+  the vehicle ramps its motors up, holds, ramps down and disarms by
+  itself, and OxiDeck only watches (armed, link, tilt, the vehicle's
+  `thrust hop` lines; no height). Land during it makes the vehicle ramp
+  down at once; with the link down it ramps down by itself after 3 s.
+  The thrust hop takes an uncalibrated accelerometer as a warning, not a
+  block, and warns when the ceiling is over the vehicle's bench cap (50 %)
+  while it reports its bench profile on. The **height take-off** asks for
+  a confirmation with the height
   (default 0.1 m, 0.05..1.0) and the hold time (3 s, 1..10), then arms,
   sends the take-off, watches the reported height while the vehicle
   climbs and holds, sends Land and waits for the vehicle to disarm. Every
@@ -264,7 +277,7 @@ end stay as they are.
 | `src-tauri/src/ble_profile.rs` | The profile type, TOML parsing with validation (errors name the file), the bundled profiles (`include_str!`, checked against the directory by a test) and matching a device to a profile. |
 | `src-tauri/src/crtp_tunnel.rs` | The `crtp` framing and MAVLink in a CRTP tunnel, numbers from the profile: BLE fragmentation, pieces, null-packet polling, urgent frames, link quality and silence (pure), the `GattCarrier` trait and `CarrierLink`. |
 | `src-tauri/src/ble_link.rs` | The Bluetooth LE carrier on `btleplug`: scan, connect, notifications, writes, reconnect. Talks to the vehicle; never run against hardware yet. |
-| `src-tauri/src/flight.rs` | The commanded flight (the Hop panel's Take off): arm, the vehicle's own take-off, hold, land, each command repeated until answered, every failure ending in a defined way; pure, time as an argument. |
+| `src-tauri/src/flight.rs` | The commanded flight (the Hop panel's Take off): arm, then the vehicle's thrust hop (the default) or its own take-off, hold, land; each command repeated until answered, every failure ending in a defined way; pure, time as an argument. |
 | `src-tauri/src/sticks.rs` | Virtual sticks timing (`MANUAL_CONTROL` at 25 Hz, the page-alive rule); used by the stick-driven hop only. |
 | `src-tauri/src/hop.rs` | The stick-driven take-off / hover / land state machine with its limits and abort rules (kept, no control in the page); pure, time as an argument. |
 | `src-tauri/src/preflight.rs` | The pre-flight checklist: each readiness item (ready / not ready / unknown, with the reason) from HEARTBEAT, STATUSTEXT lines and arming refusals, RC_CHANNELS, ATTITUDE, SYS_STATUS and the parameters. Pure logic, time as an argument. |
@@ -279,7 +292,7 @@ end stay as they are.
 | `src-tauri/tests/log_and_mcp.rs` | The GCS log files, the arming interlock without a log, and the MCP server over a real socket. |
 | `src-tauri/tests/preflight_and_logs.rs` | The checklist logic (missing, stale and refused data never "ready") and the log download against a fake vehicle that drops and reorders chunks, also end to end over UDP. |
 | `src-tauri/tests/ble_and_hop.rs` | BLE fragmentation, the tunnel, sticks timing, every abort path of the stick hop, and end-to-end runs through a fake carrier against a fake vehicle (pre-arm report, charging refusal, height, landing, link loss, kill; the commanded flight, the heartbeat during a parameter download, a lost ACK, `RC_NEED`). |
-| `src-tauri/tests/flight.rs` | The commanded flight state machine against a fake vehicle: answers, refusals, retries, the idle disarm, link loss, Land and Stop motors in every phase. |
+| `src-tauri/tests/flight.rs` | The commanded flight state machine against a fake vehicle: answers, refusals, retries, the idle disarm, link loss, Land and Stop motors in every phase; the thrust hop (its line standing for a lost ACK, `already so`, the vehicle's own end and its reason, tilt, lost telemetry, another mode, a lost link, the overrun warning, the settings and the bench cap). |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
 | `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, VEHICLE sections, status bar. |
 | `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
@@ -443,7 +456,11 @@ end stay as they are.
   disarm, force_disarm, set_mode, set_param, save_params, request_params,
   calibrate_gyro, calibrate_accel; `request_params` and `set_param` take
   `component: 157` for the OSD, and `set_param` there also takes
-  `column`, `row`, `shown`) for bench work with the propellers off.
+  `column`, `row`, `shown`; the flight commands `takeoff`, `land`,
+  `hop` (the height take-off sequence), `thrust_hop` (`thrust_pct`,
+  `ramp_s`, `hold_s`: the thrust-hop sequence, gate included),
+  `thrust_hop_command` (the single 31012 command), `stop_motors`) for
+  bench work with the propellers off.
   Every use is written to the event log as "AI (MCP): ..." and passes the
   same checks as a click (GCS log interlock, parameters loaded). There is
   no motor test and no mission upload. Without the variable the interface

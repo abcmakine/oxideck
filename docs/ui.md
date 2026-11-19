@@ -71,12 +71,37 @@ screenshots.
   with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
   `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-hop-start`
-  "Take off" with a `confirm()` naming the height and hold time and that
-  the vehicle drifts without a position sensor, `#btn-hop-land` "Land";
+  "Take off" with a `confirm()` naming what the selected way does: the
+  thrust hop's ceiling, ramp and hold, or the height and hold time, and
+  that the vehicle drifts without a position sensor, `#btn-hop-land` "Land";
   the group `#hop-group` is hidden unless the page flies the vehicle, see
   the hop panel), VIEW (`#btn-follow`, `#btn-clear-trail`).
 - **Hop panel** (`#hop-panel`, right of the 3D view, under the view
-  cube): the **commanded flight** (back end `flight.rs`): Take off arms,
+  cube): the **commanded flight** (back end `flight.rs`) in one of two
+  ways, chosen with the selector `#hop-method` ("Way"):
+  - **Thrust hop** (the default; for a vehicle without a trusted height
+    near the ground, Oxipilot ADR-0024 6.7): Take off arms, sends
+    Oxipilot's thrust hop (`COMMAND_LONG` 31012: param1 the ceiling as a
+    fraction, param2 the ramp, param3 the hold) until it is answered (or
+    the vehicle's `thrust hop: to ...` line arrives), then only watches:
+    the armed flag, the link, the mode (it must stay Stabilize), the tilt
+    (20 deg) and the vehicle's `thrust hop ...` / `TILT CUT-OFF ...` lines.
+    No height is read. The vehicle ramps down and disarms by itself; the
+    phase ends Landed, with the vehicle's line as the reason when it ended
+    the hop for another reason than its plan (link lost, battery, tilt
+    cut-off). Land during the hop sends `NAV_LAND`: the vehicle ramps down
+    from where it is. With the link down nothing can be sent: the panel
+    says the vehicle ramps the hop down by itself 3 s after the last
+    heartbeat. Inputs: Ceiling (`#hop-pct`, 1..100 %, default 20), Ramp
+    (`#hop-ramp`, 0.2..5 s, default 1.5), Hold (`#hop-th`, 0..10 s,
+    default 1). `#hop-capnote` warns before the press when the vehicle
+    reports its bench profile on and the ceiling is above its cap (50 %,
+    `flight::BENCH_CAP_PCT`, a mirror of the vehicle's `BENCH_MOTOR_MAX`:
+    the vehicle clamps it), and lists the pre-flight items the thrust hop
+    takes as warnings instead of blocks (an uncalibrated accelerometer;
+    measured on the Crazyflie: about 0.3 deg of level error); the height
+    take-off still blocks on them.
+  - **Height take-off**: Take off arms,
   sends the vehicle's own take-off (`NAV_TAKEOFF`, the height in param7),
   holds for the hold time while OxiDeck watches the height and the link,
   then sends Land (`NAV_LAND`) and waits for the vehicle to disarm; every
@@ -84,13 +109,16 @@ screenshots.
   streamed. `hopTick()` calls `OxiBridge.hopPing()` every 100 ms (the back
   end lands a running flight when the page stops pinging) and gets the
   `HopPanel`; `showHop(p)` writes the phase (`#hop-phase`: Idle, Arming,
-  Take-off, Climbing, Holding, Landing, Link lost, Stopping, and the ends
+  Hop sent, Hopping, Take-off, Climbing, Holding, Landing, Link lost,
+  Stopping, and the ends
   Landed, Ended, Stopped), the step with the try number of a repeated
   command, the reported height (`?` when older than 1 s), battery, link
   quality, the reason or warning (`#hop-why`: the vehicle's refusal text
   when it refuses, "link lost: ... lands by itself" when the transport is
-  down), why Take off is not available (`#hop-blocked`), and enables the
-  buttons. The inputs are Height (`#hop-h`, 0.05..1.0 m, default 0.1) and
+  down), why Take off is not available for the selected way
+  (`#hop-blocked`: `start_blocked` for the thrust hop, `height_start_blocked`
+  for the height take-off), and enables the
+  buttons. The height take-off's inputs are Height (`#hop-h`, 0.05..1.0 m, default 0.1) and
   Hold (`#hop-t`, 1..10 s, default 3), range-checked again in the back
   end. `#hop-rcneed` says plainly when the vehicle's `RC_NEED` is 1 (it
   arms only with RC frames: a transmitter or virtual sticks are still

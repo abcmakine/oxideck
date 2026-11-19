@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The commanded flight: arm, take off by the vehicle's own command, hold,
-//! land, as a small explicit state machine. The vehicle flies itself
-//! (Oxipilot ADR-0024 D2 option B, 2026-11-19; the book's `reference/
-//! mavlink.md`, "Commanded flight without RC"): OxiDeck sends
-//! `COMPONENT_ARM_DISARM`, `NAV_TAKEOFF` (param7 the height) and `NAV_LAND`
-//! and keeps its 2 Hz ground-station heartbeat going; no stick is streamed.
-//! This replaces the stick-driven hop ([`crate::hop`]) as the Hop panel's
-//! Take off.
+//! The commanded flight: arm, then one of two ways off the ground, as a
+//! small explicit state machine. The vehicle flies itself (Oxipilot
+//! ADR-0024 D2 option B and 6.7, 2026-11-19; the book's `reference/
+//! mavlink.md`, "Commanded flight without RC"); OxiDeck keeps its 2 Hz
+//! ground-station heartbeat going and streams no stick. This replaces the
+//! stick-driven hop ([`crate::hop`]) as the Hop panel's Take off.
+//!
+//! - **Thrust hop** ([`HopMethod::Thrust`], the default): no height in
+//!   the loop, for a vehicle whose height is not trusted near the ground
+//!   (the Crazyflie's barometer reads up to 1.2 m low under its
+//!   propellers). OxiDeck sends `COMPONENT_ARM_DISARM` and Oxipilot's
+//!   thrust hop (`COMMAND_LONG` 31012: ceiling, ramp, hold); the vehicle
+//!   ramps its motors from idle to the ceiling, holds, ramps down and
+//!   disarms by itself. Land during it makes the vehicle ramp down early.
+//! - **Height take-off** ([`HopMethod::Height`]): `NAV_TAKEOFF` (param7
+//!   the height), hold, `NAV_LAND`.
 //!
 //! Started **only** by the operator ([`Flight::start`]); a phase that ends
 //! waits for a fresh press. Each command is sent through the source's
@@ -18,7 +26,9 @@
 //!
 //! | Phase | Sends | Leaves when |
 //! |---|---|---|
-//! | `Arming` | Arm | ACK ACCEPTED or the heartbeat armed: `TakingOff`; refused or unanswered: `Aborted` |
+//! | `Arming` | Arm | ACK ACCEPTED or the heartbeat armed: `HopStarting` (thrust hop) or `TakingOff`; refused or unanswered: `Aborted` |
+//! | `HopStarting` | thrust hop (31012) | ACK ACCEPTED or the vehicle's `thrust hop: to` line: `Hopping`; refused or unanswered: `Landing`; the vehicle disarmed itself: `Aborted` |
+//! | `Hopping` | - | the vehicle disarmed by itself (the end of its ramp down): `Landed`; a fault: `Landing` |
 //! | `TakingOff` | NAV_TAKEOFF | ACK ACCEPTED or the heartbeat in AltHold: `Climbing`; refused or unanswered: `Landing`; the vehicle disarmed itself (no take-off within its idle time): `Aborted` |
 //! | `Climbing` | - | the reported height reaches [`REACHED_FRACTION`] of the target, or [`CLIMB_TIMEOUT_US`] (a warning): `Holding` |
 //! | `Holding` | - | the hold time: `Landing` |
@@ -29,10 +39,14 @@
 //! **How each failure ends.** In the air or armed on the ground, any fault
 //! (a refusal, no answer after the tries, lost telemetry, a stale height,
 //! a tilt over [`TILT_LIMIT_RAD`], a height over the target by
-//! [`OVERSHOOT_M`], the vehicle leaving AltHold, the page going silent, the
-//! operator's Land) sends Land. With the transport down nothing can be
-//! sent: `LinkLost` says so, and the vehicle lands by itself once it has
-//! heard no ground-station heartbeat for 3 s (on the ground it disarms).
+//! [`OVERSHOOT_M`], the vehicle leaving AltHold (the thrust hop: leaving
+//! Stabilize), the page going silent, the operator's Land) sends Land; in
+//! a thrust hop Land makes the vehicle ramp down from where it is. With the
+//! transport down nothing can be sent: `LinkLost` says so, and the vehicle
+//! lands (a thrust hop: ramps down) by itself once it has heard no
+//! ground-station heartbeat for 3 s (on the ground it disarms). The thrust
+//! hop watches no height: it reads only the armed flag, the mode, the tilt
+//! and the vehicle's `thrust hop` lines.
 //! Before the vehicle armed a fault ends in `Aborted` with nothing to land.
 //! The operator's Stop motors (the forced disarm) is honoured in every
 //! phase, idle included.
@@ -94,6 +108,36 @@ pub const DISARM_SEEN_US: u64 = 2_000_000;
 /// lands by itself, s (Oxipilot `GCS_TIMEOUT`; for the panel's words).
 pub const VEHICLE_GCS_TIMEOUT_S: u32 = 3;
 
+/// Default thrust-hop ceiling, percent of the motor range (the level motor
+/// command the vehicle ramps to). Low on purpose: the first tries start
+/// below the hover and go up in small steps.
+pub const THRUST_PCT_DEFAULT: f32 = 20.0;
+/// Lowest ceiling, percent.
+pub const THRUST_PCT_MIN: f32 = 1.0;
+/// Highest ceiling, percent (the vehicle clamps it again: to 100 %, or to
+/// its bench cap).
+pub const THRUST_PCT_MAX: f32 = 100.0;
+/// The vehicle's bench-profile motor cap, percent: a mirror of Oxipilot's
+/// `BENCH_MOTOR_MAX` (50 % since 2026-11-19, 30 % before), which clamps the
+/// hop's ceiling while the vehicle's bench profile is on. Kept here as the
+/// one place OxiDeck knows it.
+pub const BENCH_CAP_PCT: f32 = 50.0;
+/// Default ramp time from idle to the ceiling, s (the ramp down takes as
+/// long).
+pub const RAMP_DEFAULT_S: f32 = 1.5;
+/// Shortest ramp, s (Oxipilot's own bound).
+pub const RAMP_MIN_S: f32 = 0.2;
+/// Longest ramp, s (Oxipilot's own bound).
+pub const RAMP_MAX_S: f32 = 5.0;
+/// Default hold at the ceiling, s. Open loop: the longer the hold above
+/// hover, the higher it goes.
+pub const THRUST_HOLD_DEFAULT_S: f32 = 1.0;
+/// Longest thrust-hop hold, s (Oxipilot's own bound; 0 is allowed).
+pub const THRUST_HOLD_MAX_S: f32 = 10.0;
+/// A thrust hop still armed this long after its planned end (two ramps
+/// and the hold) is worth a warning, us.
+pub const HOP_OVERRUN_US: u64 = 5_000_000;
+
 /// Phase of the commanded flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub enum FlightPhase {
@@ -101,6 +145,10 @@ pub enum FlightPhase {
     Idle,
     /// Arm sent; waiting for the answer.
     Arming,
+    /// The thrust hop sent; waiting for the answer.
+    HopStarting,
+    /// The vehicle runs its thrust hop (ramp, hold, ramp down) by itself.
+    Hopping,
     /// NAV_TAKEOFF sent; waiting for the answer.
     TakingOff,
     /// The vehicle climbs to the target by itself.
@@ -129,6 +177,8 @@ impl FlightPhase {
         matches!(
             self,
             Self::Arming
+                | Self::HopStarting
+                | Self::Hopping
                 | Self::TakingOff
                 | Self::Climbing
                 | Self::Holding
@@ -147,26 +197,90 @@ impl FlightPhase {
     }
 }
 
+/// The panel's two ways off the ground.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum HopMethod {
+    /// Oxipilot's thrust hop: an open-loop ramp, hold and ramp down, no
+    /// height used (the default: the first flights have no trusted
+    /// height near the ground).
+    Thrust,
+    /// The vehicle's take-off to a height (`NAV_TAKEOFF`), hold, Land.
+    Height,
+}
+
+impl HopMethod {
+    /// From the panel's and the MCP's words.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "thrust" | "thrust_hop" | "Thrust" => Some(Self::Thrust),
+            "height" | "takeoff" | "Height" => Some(Self::Height),
+            _ => None,
+        }
+    }
+}
+
 /// What the operator chose for this flight.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct FlightSettings {
-    /// Take-off height above the ground the vehicle stands on, m.
+    /// Which way off the ground.
+    pub method: HopMethod,
+    /// Height take-off: height above the ground the vehicle stands on, m.
     pub height_m: f32,
-    /// Hold time at the height, s.
+    /// Height take-off: hold time at the height, s.
     pub hold_s: f32,
+    /// Thrust hop: the ceiling, percent of the motor range.
+    pub thrust_pct: f32,
+    /// Thrust hop: ramp time from idle to the ceiling, s.
+    pub ramp_s: f32,
+    /// Thrust hop: hold time at the ceiling, s.
+    pub thrust_hold_s: f32,
 }
 
 impl Default for FlightSettings {
+    /// The thrust hop with its defaults (and the height take-off's
+    /// defaults kept for a switch of the selector).
     fn default() -> Self {
         Self {
+            method: HopMethod::Thrust,
             height_m: HEIGHT_DEFAULT_M,
             hold_s: HOLD_DEFAULT_S,
+            thrust_pct: THRUST_PCT_DEFAULT,
+            ramp_s: RAMP_DEFAULT_S,
+            thrust_hold_s: THRUST_HOLD_DEFAULT_S,
         }
     }
 }
 
 impl FlightSettings {
-    /// Checks every value against its range.
+    /// The height take-off with the defaults.
+    pub fn height() -> Self {
+        Self {
+            method: HopMethod::Height,
+            ..Self::default()
+        }
+    }
+
+    /// The height take-off to `height_m`, holding `hold_s`.
+    pub fn height_of(height_m: f32, hold_s: f32) -> Self {
+        Self {
+            height_m,
+            hold_s,
+            ..Self::height()
+        }
+    }
+
+    /// The thrust hop to `thrust_pct`, ramping `ramp_s`, holding `hold_s`.
+    pub fn thrust(thrust_pct: f32, ramp_s: f32, hold_s: f32) -> Self {
+        Self {
+            method: HopMethod::Thrust,
+            thrust_pct,
+            ramp_s,
+            thrust_hold_s: hold_s,
+            ..Self::default()
+        }
+    }
+
+    /// Checks every value of the chosen method against its range.
     ///
     /// # Errors
     /// The first value out of range (or not a number).
@@ -178,15 +292,51 @@ impl FlightSettings {
                 Err(format!("{what} must be {lo}..{hi} {unit}"))
             }
         };
-        check(
-            self.height_m,
-            HEIGHT_MIN_M,
-            HEIGHT_MAX_M,
-            "take-off height",
-            "m",
-        )?;
-        check(self.hold_s, HOLD_MIN_S, HOLD_MAX_S, "hold time", "s")
+        match self.method {
+            HopMethod::Height => {
+                check(
+                    self.height_m,
+                    HEIGHT_MIN_M,
+                    HEIGHT_MAX_M,
+                    "take-off height",
+                    "m",
+                )?;
+                check(self.hold_s, HOLD_MIN_S, HOLD_MAX_S, "hold time", "s")
+            }
+            HopMethod::Thrust => {
+                check(
+                    self.thrust_pct,
+                    THRUST_PCT_MIN,
+                    THRUST_PCT_MAX,
+                    "thrust ceiling",
+                    "%",
+                )?;
+                check(self.ramp_s, RAMP_MIN_S, RAMP_MAX_S, "ramp time", "s")?;
+                check(self.thrust_hold_s, 0.0, THRUST_HOLD_MAX_S, "hold time", "s")
+            }
+        }
     }
+
+    /// The thrust hop's planned length: up, hold, down, us.
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "validated: under 21 s"
+    )]
+    fn hop_length_us(&self) -> u64 {
+        ((2.0 * self.ramp_s + self.thrust_hold_s).max(0.0) * 1e6) as u64
+    }
+}
+
+/// The warning for a thrust-hop ceiling over the vehicle's bench cap while
+/// it reports its bench profile on (`None`: nothing to say). The vehicle
+/// clamps the ceiling to the cap itself; this only says so beforehand.
+pub fn bench_cap_warning(thrust_pct: f32, bench_on: bool) -> Option<String> {
+    (bench_on && thrust_pct > BENCH_CAP_PCT).then(|| {
+        format!(
+            "the vehicle's bench profile caps the motors at {BENCH_CAP_PCT:.0} %: the {thrust_pct:.0} % ceiling is clamped to it"
+        )
+    })
 }
 
 /// What the sequence wants sent.
@@ -196,6 +346,16 @@ pub enum FlightSend {
     Arm,
     /// `NAV_TAKEOFF`, param7 this height, m.
     Takeoff(f32),
+    /// Oxipilot's thrust hop (31012): the ceiling as a fraction of the
+    /// motor range, the ramp and the hold, s.
+    ThrustHop {
+        /// Level motor command, `(0, 1]`.
+        ceiling: f32,
+        /// Ramp time, s.
+        ramp_s: f32,
+        /// Hold time, s.
+        hold_s: f32,
+    },
     /// `NAV_LAND`.
     Land,
     /// The forced disarm (param2 21196).
@@ -207,6 +367,7 @@ impl FlightSend {
         match self {
             Self::Arm => "arm",
             Self::Takeoff(_) => "take-off",
+            Self::ThrustHop { .. } => "thrust hop",
             Self::Land => "Land",
             Self::StopMotors => "forced disarm",
         }
@@ -291,6 +452,8 @@ pub struct Flight {
     stop_sent_us: Option<u64>,
     reason: Option<String>,
     warning: Option<String>,
+    /// The vehicle's latest `thrust hop` / `TILT CUT-OFF` line in this hop.
+    vehicle_note: Option<String>,
 }
 
 impl Default for Flight {
@@ -317,6 +480,7 @@ impl Flight {
             stop_sent_us: None,
             reason: None,
             warning: None,
+            vehicle_note: None,
         }
     }
 
@@ -333,6 +497,12 @@ impl Flight {
     /// A warning, if any.
     pub fn warning(&self) -> Option<&str> {
         self.warning.as_deref()
+    }
+
+    /// Sets a warning that does not end the phase (a gate item waived for
+    /// the thrust hop, the bench cap).
+    pub fn warn(&mut self, text: String) {
+        self.warning = Some(text);
     }
 
     fn enter(&mut self, now_us: u64, phase: FlightPhase, send: Option<FlightSend>) {
@@ -388,6 +558,7 @@ impl Flight {
             .map_or(settings.height_m, |c| settings.height_m.min(c));
         self.reason = None;
         self.warning = None;
+        self.vehicle_note = None;
         self.took_off = false;
         self.seen_armed = false;
         self.seen_althold = false;
@@ -415,6 +586,8 @@ impl Flight {
                 Ok(())
             }
             FlightPhase::Arming
+            | FlightPhase::HopStarting
+            | FlightPhase::Hopping
             | FlightPhase::TakingOff
             | FlightPhase::Climbing
             | FlightPhase::Holding => {
@@ -431,7 +604,7 @@ impl Flight {
                 Ok(())
             }
             FlightPhase::LinkLost => Err(format!(
-                "the link is down: nothing can be sent; the vehicle lands by itself after {VEHICLE_GCS_TIMEOUT_S} s without OxiDeck's heartbeat"
+                "the link is down: nothing can be sent; the vehicle lands (a thrust hop: ramps down) by itself after {VEHICLE_GCS_TIMEOUT_S} s without OxiDeck's heartbeat"
             )),
             FlightPhase::StoppingMotors => Err("the motors are being stopped".into()),
             FlightPhase::Idle
@@ -600,16 +773,30 @@ impl Flight {
             && matches!(
                 self.phase,
                 FlightPhase::Arming
+                    | FlightPhase::HopStarting
+                    | FlightPhase::Hopping
                     | FlightPhase::TakingOff
                     | FlightPhase::Climbing
                     | FlightPhase::Holding
                     | FlightPhase::Landing
             )
         {
-            self.reason = Some(format!(
-                "link lost: nothing can be sent; the vehicle lands by itself {VEHICLE_GCS_TIMEOUT_S} s after OxiDeck's last heartbeat (on the ground it disarms)"
-            ));
+            self.reason = Some(if self.settings.method == HopMethod::Thrust {
+                format!(
+                    "link lost: nothing can be sent; the vehicle ramps its thrust hop down by itself {VEHICLE_GCS_TIMEOUT_S} s after OxiDeck's last heartbeat and disarms (on the ground it disarms)"
+                )
+            } else {
+                format!(
+                    "link lost: nothing can be sent; the vehicle lands by itself {VEHICLE_GCS_TIMEOUT_S} s after OxiDeck's last heartbeat (on the ground it disarms)"
+                )
+            });
             self.enter(now, FlightPhase::LinkLost, None);
+        }
+        if let Some((t, text)) = inp.vehicle_text
+            && t >= self.since_us.min(self.hop_start_us())
+            && matches!(self.phase, FlightPhase::HopStarting | FlightPhase::Hopping)
+        {
+            self.vehicle_note = Some(text.to_string());
         }
         match self.phase {
             FlightPhase::Idle
@@ -617,6 +804,8 @@ impl Flight {
             | FlightPhase::Aborted
             | FlightPhase::MotorsStopped => {}
             FlightPhase::Arming => self.tick_arming(inp, fresh),
+            FlightPhase::HopStarting => self.tick_hop_starting(inp, fresh),
+            FlightPhase::Hopping => self.tick_hopping(inp, fresh),
             FlightPhase::TakingOff => self.tick_taking_off(inp, fresh),
             FlightPhase::Climbing | FlightPhase::Holding => self.tick_flying(inp, fresh),
             FlightPhase::Landing => self.tick_landing(inp, fresh),
@@ -675,8 +864,125 @@ impl Flight {
     }
 
     fn take_off(&mut self, now: u64) {
-        let h = self.settings.height_m;
-        self.enter(now, FlightPhase::TakingOff, Some(FlightSend::Takeoff(h)));
+        let s = self.settings;
+        match s.method {
+            HopMethod::Height => {
+                self.enter(
+                    now,
+                    FlightPhase::TakingOff,
+                    Some(FlightSend::Takeoff(s.height_m)),
+                );
+            }
+            HopMethod::Thrust => {
+                let send = FlightSend::ThrustHop {
+                    ceiling: s.thrust_pct / 100.0,
+                    ramp_s: s.ramp_s,
+                    hold_s: s.thrust_hold_s,
+                };
+                self.enter(now, FlightPhase::HopStarting, Some(send));
+            }
+        }
+    }
+
+    /// When the thrust-hop command first went out (the vehicle's lines
+    /// from then on belong to this hop).
+    fn hop_start_us(&self) -> u64 {
+        self.pending.map_or(self.since_us, |p| p.first_us)
+    }
+
+    /// The thrust hop sent: its answer (or its `thrust hop: to` line).
+    fn tick_hop_starting(&mut self, inp: &HopInput<'_>, fresh: bool) {
+        let now = inp.now_us;
+        if self.disarmed_since(inp, fresh) {
+            self.reason = Some(
+                "the vehicle disarmed by itself before the hop (it disarms 5 s after arming without one)"
+                    .into(),
+            );
+            self.enter(now, FlightPhase::Aborted, None);
+            return;
+        }
+        let started = self
+            .vehicle_note
+            .as_deref()
+            .is_some_and(|t| t.starts_with("thrust hop: to"));
+        if started {
+            self.settle();
+            self.hop(now);
+            return;
+        }
+        if let Some(why) = Self::lost(inp, fresh) {
+            self.end(now, true, why);
+            return;
+        }
+        match self.answer(inp) {
+            Answer::Waiting => {}
+            Answer::Accepted => {
+                self.settle();
+                self.hop(now);
+            }
+            // A repeat of an accepted hop whose ACK was lost.
+            Answer::Refused(t) if t.contains("already") => {
+                self.settle();
+                self.hop(now);
+            }
+            Answer::Refused(t) | Answer::Unanswered(t) => self.end(now, true, t),
+        }
+    }
+
+    fn hop(&mut self, now: u64) {
+        self.took_off = true;
+        self.enter(now, FlightPhase::Hopping, None);
+    }
+
+    /// The vehicle runs its hop; OxiDeck watches the armed flag, the mode,
+    /// the tilt and the vehicle's lines. No height is read.
+    fn tick_hopping(&mut self, inp: &HopInput<'_>, fresh: bool) {
+        let now = inp.now_us;
+        if let Some(why) = Self::lost(inp, fresh) {
+            self.end(now, true, why);
+            return;
+        }
+        if self.disarmed_since(inp, fresh) {
+            // The planned end and Land say so calmly; anything else is the
+            // reason it ended (link lost, battery, tilt cut-off, ...).
+            let calm = |t: &str| {
+                t.starts_with("thrust hop: hold done")
+                    || t.starts_with("thrust hop: Land")
+                    || t.starts_with("thrust hop: to")
+            };
+            self.reason = self.vehicle_note.clone().filter(|t| !calm(t));
+            self.finish(now);
+            return;
+        }
+        if let Some(m) = inp
+            .mode
+            .filter(|m| fresh && *m != FlightMode::Stabilize && *m != FlightMode::Disarmed)
+        {
+            self.end(
+                now,
+                true,
+                format!("the vehicle left Stabilize ({}) in the hop", m.label()),
+            );
+            return;
+        }
+        if let Some(t) = inp.tilt_rad.filter(|t| *t > TILT_LIMIT_RAD) {
+            self.end(
+                now,
+                true,
+                format!(
+                    "tilt {:.0} deg over the {:.0} deg limit",
+                    t.to_degrees(),
+                    TILT_LIMIT_RAD.to_degrees()
+                ),
+            );
+            return;
+        }
+        if now.saturating_sub(self.since_us) > self.settings.hop_length_us() + HOP_OVERRUN_US {
+            self.warning = Some(format!(
+                "still armed {} s after the hop's planned end: press Land, or Stop motors if it is on the ground",
+                HOP_OVERRUN_US / 1_000_000
+            ));
+        }
     }
 
     /// The heartbeat showed armed earlier in this flight and now says
@@ -902,6 +1208,22 @@ impl Flight {
         let step = match self.phase {
             FlightPhase::Idle => "ready for a fresh Take off press".to_string(),
             FlightPhase::Arming => "arming".into(),
+            FlightPhase::HopStarting => format!(
+                "thrust hop to {:.0} % sent (ramp {:.1} s, hold {:.1} s)",
+                s.thrust_pct, s.ramp_s, s.thrust_hold_s
+            ),
+            FlightPhase::Hopping => match &self.vehicle_note {
+                Some(t) if t.contains("ramping down") => {
+                    format!(
+                        "hop ramping down ({})",
+                        t.trim_start_matches("thrust hop: ")
+                    )
+                }
+                Some(t) if t.starts_with("thrust hop: to") => {
+                    format!("hopping: {}", t.trim_start_matches("thrust hop: "))
+                }
+                _ => format!("hopping to {:.0} %", s.thrust_pct),
+            },
             FlightPhase::TakingOff => format!("take-off to {:.2} m sent", s.height_m),
             FlightPhase::Climbing => format!("climbing to {:.2} m", self.target_m),
             FlightPhase::Holding => format!("holding {:.0} s at {:.2} m", s.hold_s, self.target_m),

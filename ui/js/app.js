@@ -408,7 +408,8 @@
   // flight when the page stops answering; the kept stick hop also needs
   // it). The answer is what the panel shows. Take off runs the commanded
   // flight: arm, the vehicle's own take-off, hold, Land; no sticks.
-  const FLIGHT_PHASE = { Idle: "Idle", Arming: "Arming", TakingOff: "Take-off", Climbing: "Climbing",
+  const FLIGHT_PHASE = { Idle: "Idle", Arming: "Arming", HopStarting: "Hop sent", Hopping: "Hopping",
+    TakingOff: "Take-off", Climbing: "Climbing",
     Holding: "Holding", Landing: "Landing", LinkLost: "Link lost", StoppingMotors: "Stopping",
     Landed: "Landed", Aborted: "Ended", MotorsStopped: "Stopped" };
   const HOP_PHASE = { Idle: "Idle", Arming: "Arming", AltHold: "AltHold", Climb: "Climb", Hover: "Hover",
@@ -439,7 +440,14 @@
     const landable = stick ? !["Land", "Kill"].includes(ph)
       : (p.armed || p.flight.active) && !["LinkLost", "StoppingMotors"].includes(ph);
     $("hop-kill").hidden = !(p.armed || st.active);
-    $("btn-hop-start").disabled = !!p.start_blocked;
+    const thrust = $("hop-method").value === "thrust";
+    $("hop-thrust-set").hidden = !thrust;
+    $("hop-height-set").hidden = thrust;
+    $("hop-drift").textContent = thrust
+      ? "The thrust hop is open loop: no height, no position. Above the hover it keeps climbing until the ramp down; it drifts with its trim and the air. Tether or net, nobody near it."
+      : "The take-off holds height only (AltHold), not position: with no position sensor the vehicle drifts sideways. Tether or net, nobody near it.";
+    const startBlocked = thrust ? p.start_blocked : p.height_start_blocked;
+    $("btn-hop-start").disabled = !!startBlocked;
     $("btn-hop-land").disabled = !landable;
     $("hop-panel").classList.toggle("active", st.active);
     $("hop-phase").textContent = stick ? "Stick hop: " + (HOP_PHASE[ph] || ph) : (FLIGHT_PHASE[ph] || ph);
@@ -453,12 +461,23 @@
     $("hop-why").hidden = !why;
     $("hop-why").textContent = why;
     $("hop-why").classList.toggle("bad", ["Aborted", "LinkLost", "StoppingMotors", "MotorsStopped", "Kill", "Killed"].includes(ph) || !!st.warning);
-    const blocked = !st.active && p.start_blocked;
+    const blocked = !st.active && startBlocked;
     $("hop-blocked").hidden = !blocked;
-    $("hop-blocked").textContent = blocked ? "Take off not available: " + p.start_blocked : "";
+    $("hop-blocked").textContent = blocked ? "Take off not available: " + startBlocked : "";
+    // The thrust hop's warnings before the press: waived pre-flight items,
+    // a ceiling over the vehicle's bench cap (BENCH_CAP_PCT in the back
+    // end mirrors the vehicle's 50 %).
+    const pct = Number($("hop-pct").value);
+    const cap = [];
+    if (thrust && !st.active && (p.start_warnings || []).length) cap.push("Warning, not a block for the thrust hop: " + p.start_warnings.join("; ") + ".");
+    if (thrust && p.bench_profile && pct > p.bench_cap_pct) {
+      cap.push("The vehicle reports its bench profile on: it caps the motors at " + p.bench_cap_pct.toFixed(0) + " %, so the " + pct.toFixed(0) + " % ceiling is clamped to it.");
+    }
+    $("hop-capnote").hidden = !cap.length;
+    $("hop-capnote").textContent = cap.join(" ");
     const h = Number($("hop-h").value);
     let note = rcNeedNote(p);
-    if (p.tko_alt_max_m != null && h > p.tko_alt_max_m) {
+    if (!thrust && p.tko_alt_max_m != null && h > p.tko_alt_max_m) {
       note = [note, "The vehicle clamps the take-off to TKO_ALT_MAX " + p.tko_alt_max_m.toFixed(2) + " m."].filter(Boolean).join(" ");
     }
     $("hop-rcneed").hidden = !note;
@@ -482,13 +501,25 @@
   });
   $("btn-hop-start").addEventListener("click", async () => {
     const h = Number($("hop-h").value), t = Number($("hop-t").value);
-    if (!confirm("Take off, hold, land?\n\n" +
-      "Arm, then the vehicle takes off by itself to " + h.toFixed(2) + " m above the ground it stands on, " +
-      "holds " + t.toFixed(0) + " s, then OxiDeck sends Land and waits for the disarm.\n\n" +
-      "It holds height, not position: with no position sensor it drifts sideways. " +
-      "Nothing in OxiDeck's commanded flight has been tried on a real vehicle. Net or tether, nobody near the propellers, USB cable out. " +
-      "Land works at any time; Stop motors stops them at once.")) return;
-    const err = await window.OxiBridge.flightTakeoff(h, t);
+    const pct = Number($("hop-pct").value), ramp = Number($("hop-ramp").value), th = Number($("hop-th").value);
+    const thrust = $("hop-method").value === "thrust";
+    const ask = thrust
+      ? "Thrust hop?\n\n" +
+        "Arm, then the vehicle ramps its motors from idle to " + pct.toFixed(0) + " % over " + ramp.toFixed(1) + " s, holds " +
+        th.toFixed(1) + " s, ramps down as fast and disarms by itself. No height is used: below the hover it stays on the ground, " +
+        "above it it climbs until the ramp down.\n\n" +
+        "Land makes the vehicle ramp down at once; Stop motors stops them at once. If the link drops the vehicle ramps down by itself after 3 s. " +
+        "Nothing in OxiDeck's thrust hop has been tried on a real vehicle. Net or tether, nobody near the propellers."
+      : "Take off, hold, land?\n\n" +
+        "Arm, then the vehicle takes off by itself to " + h.toFixed(2) + " m above the ground it stands on, " +
+        "holds " + t.toFixed(0) + " s, then OxiDeck sends Land and waits for the disarm.\n\n" +
+        "It holds height, not position: with no position sensor it drifts sideways. " +
+        "Nothing in OxiDeck's commanded flight has been tried on a real vehicle. Net or tether, nobody near the propellers, USB cable out. " +
+        "Land works at any time; Stop motors stops them at once.";
+    if (!confirm(ask)) return;
+    const err = await window.OxiBridge.flightTakeoff({
+      method: thrust ? "thrust" : "height", heightM: h, holdS: t, thrustPct: pct, rampS: ramp, thrustHoldS: th,
+    });
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "Take off: " + err }]);
     hopTick();
   });

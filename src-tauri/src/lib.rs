@@ -124,16 +124,28 @@ async fn ble_scan() -> Result<Vec<ble_link::BleDevice>, String> {
 }
 
 /// Take off (the Hop panel): the commanded flight with the confirmed
-/// height and hold time.
+/// settings: `method` "thrust" (the thrust hop: `thrust_pct`, `ramp_s`,
+/// `thrust_hold_s`) or "height" (`height_m`, `hold_s`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments, reason = "one argument per panel field")]
 fn flight_takeoff(
     state: tauri::State<'_, AppState>,
+    method: String,
     height_m: f32,
     hold_s: f32,
+    thrust_pct: f32,
+    ramp_s: f32,
+    thrust_hold_s: f32,
 ) -> Result<(), String> {
+    let method =
+        flight::HopMethod::parse(&method).ok_or_else(|| format!("unknown hop method: {method}"))?;
     state.hub().hop(HopCommand::Takeoff(flight::FlightSettings {
+        method,
         height_m,
         hold_s,
+        thrust_pct,
+        ramp_s,
+        thrust_hold_s,
     }))
 }
 
@@ -524,10 +536,15 @@ impl mcp::Context for AppState {
         };
         // The Hop panel's controls: the same path as the buttons.
         let panel = match name {
-            "hop" => Some(HopCommand::Takeoff(flight::FlightSettings {
-                height_m: number("height_m").unwrap_or(flight::HEIGHT_DEFAULT_M),
-                hold_s: number("hold_s").unwrap_or(flight::HOLD_DEFAULT_S),
-            })),
+            "hop" => Some(HopCommand::Takeoff(flight::FlightSettings::height_of(
+                number("height_m").unwrap_or(flight::HEIGHT_DEFAULT_M),
+                number("hold_s").unwrap_or(flight::HOLD_DEFAULT_S),
+            ))),
+            "thrust_hop" => Some(HopCommand::Takeoff(flight::FlightSettings::thrust(
+                number("thrust_pct").unwrap_or(flight::THRUST_PCT_DEFAULT),
+                number("ramp_s").unwrap_or(flight::RAMP_DEFAULT_S),
+                number("hold_s").unwrap_or(flight::THRUST_HOLD_DEFAULT_S),
+            ))),
             "stop_motors" => Some(HopCommand::Kill),
             _ => None,
         };
@@ -547,6 +564,15 @@ impl mcp::Context for AppState {
                 height_m: number("height_m").ok_or("takeoff needs a numeric `height_m`")?,
             },
             "land" => Command::Land,
+            // The single command, no gate, no sequence: for a bench test of
+            // the vehicle's own answer (it must already be armed).
+            "thrust_hop_command" => Command::ThrustHop {
+                ceiling: number("thrust_pct")
+                    .ok_or("thrust_hop_command needs a numeric `thrust_pct`")?
+                    / 100.0,
+                ramp_s: number("ramp_s").unwrap_or(flight::RAMP_DEFAULT_S),
+                hold_s: number("hold_s").unwrap_or(flight::THRUST_HOLD_DEFAULT_S),
+            },
             "arm" => Command::Arm,
             "disarm" => Command::Disarm,
             "force_disarm" => Command::ForceDisarm,

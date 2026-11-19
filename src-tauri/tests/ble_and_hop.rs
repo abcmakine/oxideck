@@ -542,6 +542,7 @@ mod hop {
 
         fn input(&self) -> HopInput<'_> {
             HopInput {
+                vehicle_text: None,
                 now_us: self.now,
                 telemetry_age_us: Some(self.now - self.last_rx),
                 armed: self.armed,
@@ -1081,6 +1082,11 @@ mod end_to_end {
         drop_acks: u32,
         /// Take-off commands are lost before they arrive.
         ignore_takeoff: bool,
+        /// A thrust hop: (planned end of the hold, ramp s), and when its
+        /// ramp down started.
+        hop: Option<(u64, f32)>,
+        hop_down_at: Option<u64>,
+        hops: u32,
     }
 
     impl Vehicle {
@@ -1114,6 +1120,20 @@ mod end_to_end {
                 lands: 0,
                 drop_acks: 0,
                 ignore_takeoff: false,
+                hop: None,
+                hop_down_at: None,
+                hops: 0,
+            }
+        }
+
+        /// Starts the thrust hop's ramp down now, saying why (once).
+        fn hop_end(&mut self, now: u64, why: &str) {
+            if self.hop.is_some() && self.hop_down_at.is_none() {
+                self.hop_down_at = Some(now);
+                self.text(
+                    MavSeverity::MAV_SEVERITY_INFO,
+                    &format!("thrust hop: {why}, ramping down"),
+                );
             }
         }
 
@@ -1287,6 +1307,42 @@ mod end_to_end {
                             }
                         }
                     }
+                    MavCmd::MAV_CMD_USER_3 => {
+                        self.hops += 1;
+                        let why = if !self.armed {
+                            Some("refused: not armed")
+                        } else if self.hop.is_some() || self.height > 0.05 {
+                            Some("refused: already so")
+                        } else {
+                            None
+                        };
+                        match why {
+                            Some(t) => {
+                                self.ack(c.command, false);
+                                self.text(MavSeverity::MAV_SEVERITY_WARNING, t);
+                            }
+                            None => {
+                                let hold_us = (c.param2 + c.param3) * 1e6;
+                                self.hop = Some((now + hold_us as u64, c.param2));
+                                self.hop_down_at = None;
+                                self.ack(c.command, true);
+                                self.text(
+                                    MavSeverity::MAV_SEVERITY_INFO,
+                                    &format!(
+                                        "thrust hop: to {:.0}%, ramp {:.1} s, hold {:.1} s",
+                                        c.param1 * 100.0,
+                                        c.param2,
+                                        c.param3
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    MavCmd::MAV_CMD_NAV_LAND if self.hop.is_some() => {
+                        self.lands += 1;
+                        self.hop_end(now, "Land");
+                        self.ack(c.command, true);
+                    }
                     MavCmd::MAV_CMD_NAV_LAND => {
                         self.lands += 1;
                         if self.armed {
@@ -1307,6 +1363,8 @@ mod end_to_end {
             self.armed = false;
             self.mode = 0;
             self.vz = 0.0;
+            self.hop = None;
+            self.hop_down_at = None;
         }
 
         /// Takes the MAVLink bytes of a received tunnel piece.
@@ -1341,6 +1399,16 @@ mod end_to_end {
                     "failsafe: RC lost, landing",
                 );
             }
+            if self.armed
+                && self.rc_need == 0.0
+                && !self.gcs_fresh(now)
+                && !self.gcs_lost
+                && self.hop.is_some()
+            {
+                // A thrust hop ramps down by itself, in Stabilize.
+                self.gcs_lost = true;
+                self.hop_end(now, "link lost");
+            }
             if self.armed && self.rc_need == 0.0 && !self.gcs_fresh(now) && !self.gcs_lost {
                 self.gcs_lost = true;
                 self.mode = 7;
@@ -1351,7 +1419,23 @@ mod end_to_end {
             }
             // Armed in Stabilize on the ground without a take-off: the
             // idle disarm (DISARM_IDLE_T 5 s).
-            if self.armed && self.mode == 2 && self.height == 0.0 && now - self.armed_at > 5_000_000
+            // The thrust hop: the planned ramp down after the hold, the
+            // disarm when it reaches idle (the ramp's time).
+            if let Some((hold_end, ramp_s)) = self.hop {
+                if now >= hold_end {
+                    self.hop_end(now, "hold done");
+                }
+                if let Some(at) = self.hop_down_at
+                    && now - at >= (ramp_s * 1e6) as u64
+                {
+                    self.disarm();
+                }
+            }
+            if self.armed
+                && self.hop.is_none()
+                && self.mode == 2
+                && self.height == 0.0
+                && now - self.armed_at > 5_000_000
             {
                 self.disarm();
                 self.text(MavSeverity::MAV_SEVERITY_INFO, "disarmed: idle");
@@ -1941,7 +2025,7 @@ mod end_to_end {
         assert_eq!(p.rc_need, Some(0.0));
         assert_eq!(p.tko_alt_max_m, Some(2.0));
         b.src
-            .hop(HopCommand::Takeoff(FlightSettings::default()))
+            .hop(HopCommand::Takeoff(FlightSettings::height()))
             .unwrap();
         let mut top = 0.0f32;
         let mut phases = vec![b.flight_phase()];
@@ -1996,7 +2080,7 @@ mod end_to_end {
         let mut b = Bench::commanded(0);
         b.flight_ready();
         b.src
-            .hop(HopCommand::Takeoff(FlightSettings::default()))
+            .hop(HopCommand::Takeoff(FlightSettings::height()))
             .unwrap();
         assert_eq!(
             b.flight_until(5.0, FlightPhase::TakingOff).last(),
@@ -2019,7 +2103,7 @@ mod end_to_end {
         b.world.lock().unwrap().vehicle.ignore_takeoff = true;
         b.flight_ready();
         b.src
-            .hop(HopCommand::Takeoff(FlightSettings::default()))
+            .hop(HopCommand::Takeoff(FlightSettings::height()))
             .unwrap();
         let seen = b.flight_until(15.0, FlightPhase::Aborted);
         assert_eq!(seen.last(), Some(&FlightPhase::Aborted), "{seen:?}");
@@ -2034,10 +2118,7 @@ mod end_to_end {
         let mut b = Bench::commanded(0);
         b.flight_ready();
         b.src
-            .hop(HopCommand::Takeoff(FlightSettings {
-                height_m: 0.3,
-                hold_s: 10.0,
-            }))
+            .hop(HopCommand::Takeoff(FlightSettings::height_of(0.3, 10.0)))
             .unwrap();
         assert_eq!(
             b.flight_until(10.0, FlightPhase::Holding).last(),
@@ -2063,7 +2144,7 @@ mod end_to_end {
         let mut b = Bench::commanded(0);
         b.flight_ready();
         b.src
-            .hop(HopCommand::Takeoff(FlightSettings::default()))
+            .hop(HopCommand::Takeoff(FlightSettings::height()))
             .unwrap();
         b.flight_until(10.0, FlightPhase::Climbing);
         b.src.hop(HopCommand::Kill).unwrap();
@@ -2079,7 +2160,7 @@ mod end_to_end {
         let mut b = Bench::commanded(0);
         b.flight_ready();
         b.src
-            .hop(HopCommand::Takeoff(FlightSettings::default()))
+            .hop(HopCommand::Takeoff(FlightSettings::height()))
             .unwrap();
         b.flight_until(10.0, FlightPhase::Climbing);
         b.run(0.3);
@@ -2111,9 +2192,111 @@ mod end_to_end {
         b.src.hop(HopCommand::Sticks(false)).unwrap();
         b.run(0.2);
         b.src
-            .hop(HopCommand::Takeoff(FlightSettings::default()))
+            .hop(HopCommand::Takeoff(FlightSettings::height()))
             .unwrap();
         // While it runs, sticks cannot be switched on.
         assert!(b.src.hop(HopCommand::Sticks(true)).is_err());
+    }
+
+    #[test]
+    fn a_thrust_hop_arms_sends_the_hop_and_ends_when_the_vehicle_disarms() {
+        let mut b = Bench::commanded(0);
+        b.flight_ready();
+        b.src
+            .hop(HopCommand::Takeoff(FlightSettings::thrust(20.0, 1.0, 0.5)))
+            .unwrap();
+        let seen = b.flight_until(15.0, FlightPhase::Landed);
+        assert_eq!(seen.last(), Some(&FlightPhase::Landed), "{seen:?}");
+        assert!(seen.contains(&FlightPhase::Hopping), "{seen:?}");
+        let p = b.src.hop_panel().unwrap();
+        assert_eq!(p.flight.reason, None, "the planned end is no fault");
+        let w = b.world.lock().unwrap();
+        assert_eq!(
+            (w.vehicle.hops, w.vehicle.takeoffs, w.vehicle.lands),
+            (1, 0, 0)
+        );
+        assert!(!w.vehicle.armed);
+    }
+
+    #[test]
+    fn land_in_a_thrust_hop_makes_the_vehicle_ramp_down() {
+        let mut b = Bench::commanded(0);
+        b.flight_ready();
+        b.src
+            .hop(HopCommand::Takeoff(FlightSettings::thrust(20.0, 1.0, 5.0)))
+            .unwrap();
+        b.flight_until(10.0, FlightPhase::Hopping);
+        b.run(1.5);
+        b.src.hop(HopCommand::Land).unwrap();
+        let seen = b.flight_until(10.0, FlightPhase::Landed);
+        assert_eq!(seen.last(), Some(&FlightPhase::Landed), "{seen:?}");
+        assert_eq!(
+            b.src.hop_panel().unwrap().flight.reason.as_deref(),
+            Some("operator pressed Land")
+        );
+        assert_eq!(b.world.lock().unwrap().vehicle.lands, 1);
+    }
+
+    #[test]
+    fn a_link_lost_in_a_thrust_hop_leaves_the_ramp_down_to_the_vehicle() {
+        let mut b = Bench::commanded(0);
+        b.flight_ready();
+        b.src
+            .hop(HopCommand::Takeoff(FlightSettings::thrust(20.0, 1.0, 10.0)))
+            .unwrap();
+        b.flight_until(10.0, FlightPhase::Hopping);
+        b.world.lock().unwrap().connected = false;
+        b.run(0.5);
+        let p = b.src.hop_panel().unwrap();
+        assert_eq!(p.flight.phase, FlightPhase::LinkLost);
+        assert!(
+            p.flight
+                .reason
+                .unwrap()
+                .contains("ramps its thrust hop down by itself"),
+            "the operator is told nothing can be sent"
+        );
+        let down = b.until(10.0, |b| !b.world.lock().unwrap().vehicle.armed);
+        assert!(down);
+        assert_eq!(b.world.lock().unwrap().vehicle.lands, 0, "nothing was sent");
+        b.world.lock().unwrap().connected = true;
+        let seen = b.flight_until(10.0, FlightPhase::Landed);
+        assert_eq!(seen.last(), Some(&FlightPhase::Landed), "{seen:?}");
+    }
+
+    #[test]
+    fn an_uncalibrated_accelerometer_warns_the_thrust_hop_and_blocks_the_height_take_off() {
+        let mut v = Vehicle::commanded(0);
+        for p in &mut v.params {
+            match p.0.as_str() {
+                "ACC_OFF_X" | "ACC_OFF_Y" | "ACC_OFF_Z" => p.1 = 0.0,
+                "ACC_SCALE_X" | "ACC_SCALE_Y" | "ACC_SCALE_Z" => p.1 = 1.0,
+                _ => {}
+            }
+        }
+        let mut b = Bench::with(v);
+        b.flight_ready();
+        let p = b.src.hop_panel().unwrap();
+        let why = p.height_start_blocked.unwrap();
+        assert!(why.contains("Accelerometer calibration"), "{why}");
+        assert!(
+            p.start_warnings
+                .iter()
+                .any(|w| w.contains("Accelerometer calibration")),
+            "{:?}",
+            p.start_warnings
+        );
+        assert!(
+            b.src
+                .hop(HopCommand::Takeoff(FlightSettings::height()))
+                .is_err()
+        );
+        b.src
+            .hop(HopCommand::Takeoff(FlightSettings::thrust(20.0, 1.0, 0.5)))
+            .unwrap();
+        let w = b.src.hop_panel().unwrap().flight.warning.unwrap();
+        assert!(w.contains("Accelerometer calibration"), "{w}");
+        let seen = b.flight_until(15.0, FlightPhase::Landed);
+        assert_eq!(seen.last(), Some(&FlightPhase::Landed), "{seen:?}");
     }
 }

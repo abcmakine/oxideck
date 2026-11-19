@@ -217,9 +217,16 @@ window.OxiBridge = (function () {
       if (!hasTauri) return null;
       try { return await tauri.core.invoke("hop_ping"); } catch (e) { return null; }
     },
-    async flightTakeoff(heightM, holdS) {
+    // s: { method: "thrust" | "height", heightM, holdS, thrustPct, rampS, thrustHoldS }.
+    async flightTakeoff(s) {
       if (!hasTauri) return "Take off needs the OxiDeck app";
-      try { await tauri.core.invoke("flight_takeoff", { heightM, holdS }); return null; } catch (e) { return String(e); }
+      try {
+        await tauri.core.invoke("flight_takeoff", {
+          method: s.method, heightM: s.heightM, holdS: s.holdS,
+          thrustPct: s.thrustPct, rampS: s.rampS, thrustHoldS: s.thrustHoldS,
+        });
+        return null;
+      } catch (e) { return String(e); }
     },
     async hopStart(heightM, hoverS, climbS) {
       if (!hasTauri) return "The hop needs the OxiDeck app";

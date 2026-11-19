@@ -26,6 +26,8 @@ struct Sim {
     last_rx: u64,
     results: Vec<CommandResult>,
     refusal: Option<(u64, String)>,
+    /// The vehicle's latest thrust hop / tilt cut-off line.
+    text: Option<(u64, String)>,
     link_up: bool,
     ui_alive: bool,
     ticket: u32,
@@ -49,6 +51,7 @@ impl Sim {
             last_rx: 0,
             results: Vec::new(),
             refusal: None,
+            text: None,
             link_up: true,
             ui_alive: true,
             ticket: 0,
@@ -72,6 +75,7 @@ impl Sim {
             tilt_rad: Some(self.tilt),
             results: &self.results,
             refusal: self.refusal.as_ref().map(|(t, s)| (*t, s.as_str())),
+            vehicle_text: self.text.as_ref().map(|(t, s)| (*t, s.as_str())),
             link_up: self.link_up,
             ui_alive: self.ui_alive,
         }
@@ -124,7 +128,7 @@ impl Sim {
 }
 
 fn start(s: &mut Sim, f: &mut Flight) {
-    f.start(s.now, FlightSettings::default(), None, Ok(()))
+    f.start(s.now, FlightSettings::height(), None, Ok(()))
         .unwrap();
     assert_eq!(s.tick(f), Some(FlightSend::Arm));
     assert_eq!(f.phase(), FlightPhase::Arming);
@@ -443,10 +447,7 @@ fn a_climb_that_never_reaches_the_height_holds_with_a_warning() {
 #[test]
 fn a_lower_tko_alt_max_is_the_target_the_climb_is_checked_against() {
     let (mut s, mut f) = (Sim::new(), Flight::new());
-    let set = FlightSettings {
-        height_m: 1.0,
-        hold_s: 3.0,
-    };
+    let set = FlightSettings::height_of(1.0, 3.0);
     f.start(s.now, set, Some(0.5), Ok(())).unwrap();
     assert_eq!(f.status(s.now).target_m, 0.5);
     assert_eq!(s.tick(&mut f), Some(FlightSend::Arm));
@@ -603,7 +604,7 @@ fn stop_motors_ends_on_its_ack_and_after_two_seconds_unconfirmed() {
 #[test]
 fn a_command_that_cannot_be_sent_is_tried_again() {
     let (mut s, mut f) = (Sim::new(), Flight::new());
-    f.start(0, FlightSettings::default(), None, Ok(())).unwrap();
+    f.start(0, FlightSettings::height(), None, Ok(())).unwrap();
     s.now += 20 * MS;
     assert_eq!(f.update(&s.input()), Some(FlightSend::Arm));
     f.sent(s.now, Err("tunnel uplink queue full".into()));
@@ -616,7 +617,7 @@ fn a_command_that_cannot_be_sent_is_tried_again() {
 fn the_start_is_refused_while_running_out_of_range_or_by_the_gate() {
     let mut f = Flight::new();
     assert!(
-        f.start(0, FlightSettings::default(), None, Err("no link".into()))
+        f.start(0, FlightSettings::height(), None, Err("no link".into()))
             .is_err()
     );
     for (h, t) in [
@@ -626,15 +627,12 @@ fn the_start_is_refused_while_running_out_of_range_or_by_the_gate() {
         (0.1, 30.0),
         (f32::NAN, 3.0),
     ] {
-        let set = FlightSettings {
-            height_m: h,
-            hold_s: t,
-        };
+        let set = FlightSettings::height_of(h, t);
         assert!(f.start(0, set, None, Ok(())).is_err(), "{h} m {t} s");
     }
     assert_eq!(f.phase(), FlightPhase::Idle);
-    f.start(0, FlightSettings::default(), None, Ok(())).unwrap();
-    assert!(f.start(0, FlightSettings::default(), None, Ok(())).is_err());
+    f.start(0, FlightSettings::height(), None, Ok(())).unwrap();
+    assert!(f.start(0, FlightSettings::height(), None, Ok(())).is_err());
 }
 
 #[test]
@@ -644,5 +642,274 @@ fn every_limit_is_in_its_documented_range() {
     assert_eq!((HEIGHT_MIN_M, HEIGHT_MAX_M), (0.05, 1.0));
     // Three arm tries end before the vehicle's 5 s idle disarm.
     assert!(u64::from(SEND_TRIES) * ACK_US < 5_000_000);
+    assert!(FlightSettings::height().validate().is_ok());
     assert!(FlightSettings::default().validate().is_ok());
+    assert_eq!(FlightSettings::default().method, HopMethod::Thrust);
+    assert!((THRUST_PCT_MIN..=THRUST_PCT_MAX).contains(&THRUST_PCT_DEFAULT));
+    assert!((RAMP_MIN_S..=RAMP_MAX_S).contains(&RAMP_DEFAULT_S));
+    assert!((0.0..=THRUST_HOLD_MAX_S).contains(&THRUST_HOLD_DEFAULT_S));
+    // The vehicle's own bounds (Oxipilot `core_autopilot::hop`).
+    assert_eq!(
+        (RAMP_MIN_S, RAMP_MAX_S, THRUST_HOLD_MAX_S),
+        (0.2, 5.0, 10.0)
+    );
+    assert_eq!(BENCH_CAP_PCT, 50.0);
+}
+
+// ---------------------------------------------------------- thrust hop
+
+fn hop_settings(hold_s: f32) -> FlightSettings {
+    FlightSettings::thrust(20.0, 1.0, hold_s)
+}
+
+/// Armed, the hop sent and accepted: `Hopping`.
+fn to_hopping(s: &mut Sim, f: &mut Flight, hold_s: f32) {
+    f.start(s.now, hop_settings(hold_s), None, Ok(())).unwrap();
+    assert_eq!(s.tick(f), Some(FlightSend::Arm));
+    s.answer(AckOutcome::Accepted);
+    s.armed = true;
+    s.mode = FlightMode::Stabilize;
+    assert_eq!(
+        s.tick(f),
+        Some(FlightSend::ThrustHop {
+            ceiling: 0.2,
+            ramp_s: 1.0,
+            hold_s
+        })
+    );
+    assert_eq!(f.phase(), FlightPhase::HopStarting);
+    s.answer(AckOutcome::Accepted);
+    s.text = Some((s.now, "thrust hop: to 20%, ramp 1.0 s, hold 1.0 s".into()));
+    s.tick(f);
+    assert_eq!(f.phase(), FlightPhase::Hopping);
+}
+
+#[test]
+fn a_thrust_hop_arms_sends_the_hop_and_ends_when_the_vehicle_disarms_itself() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    to_hopping(&mut s, &mut f, 1.0);
+    // No height is watched: none at all changes nothing.
+    s.height = None;
+    s.run(&mut f, 2_000);
+    assert_eq!(f.phase(), FlightPhase::Hopping);
+    assert!(
+        f.status(s.now).step.contains("hopping"),
+        "{}",
+        f.status(s.now).step
+    );
+    s.text = Some((s.now, "thrust hop: hold done, ramping down".into()));
+    s.tick(&mut f);
+    assert!(f.status(s.now).step.contains("ramping down"));
+    s.run(&mut f, 1_000);
+    s.armed = false;
+    s.mode = FlightMode::Disarmed;
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::Landed);
+    assert_eq!(f.reason(), None, "the planned end is no fault");
+    assert_eq!(
+        s.sent,
+        vec![
+            FlightSend::Arm,
+            FlightSend::ThrustHop {
+                ceiling: 0.2,
+                ramp_s: 1.0,
+                hold_s: 1.0
+            }
+        ],
+        "no Land: the vehicle comes down by itself"
+    );
+}
+
+#[test]
+fn the_hop_counts_as_started_by_its_line_when_the_ack_is_lost() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    f.start(s.now, hop_settings(1.0), None, Ok(())).unwrap();
+    s.tick(&mut f);
+    s.answer(AckOutcome::Accepted);
+    s.armed = true;
+    s.mode = FlightMode::Stabilize;
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::HopStarting);
+    s.text = Some((s.now, "thrust hop: to 20%, ramp 1.0 s, hold 1.0 s".into()));
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::Hopping);
+}
+
+#[test]
+fn an_unanswered_hop_is_repeated_and_a_repeat_refused_already_so_counts_as_started() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    f.start(s.now, hop_settings(1.0), None, Ok(())).unwrap();
+    s.tick(&mut f);
+    s.answer(AckOutcome::Accepted);
+    s.armed = true;
+    s.mode = FlightMode::Stabilize;
+    s.tick(&mut f);
+    s.no_answer();
+    assert!(
+        matches!(s.tick(&mut f), Some(FlightSend::ThrustHop { .. })),
+        "sent again"
+    );
+    s.refuse("refused: already so");
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::Hopping);
+}
+
+#[test]
+fn a_refused_hop_ends_with_the_vehicles_reason_and_sends_land() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    f.start(s.now, hop_settings(1.0), None, Ok(())).unwrap();
+    s.tick(&mut f);
+    s.answer(AckOutcome::Accepted);
+    s.armed = true;
+    s.mode = FlightMode::Stabilize;
+    s.tick(&mut f);
+    s.refuse("refused: estimator not ready");
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::Landing);
+    assert_eq!(f.reason(), Some("refused: estimator not ready"));
+    assert_eq!(s.sent.last(), Some(&FlightSend::Land));
+}
+
+#[test]
+fn land_in_a_hop_sends_land_and_waits_for_the_vehicles_own_disarm() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    to_hopping(&mut s, &mut f, 5.0);
+    s.run(&mut f, 500);
+    f.land(s.now, true).unwrap();
+    assert_eq!(s.tick(&mut f), Some(FlightSend::Land));
+    assert_eq!(f.phase(), FlightPhase::Landing);
+    // Oxipilot: ACCEPTED, the mode stays Stabilize while it ramps down.
+    s.answer(AckOutcome::Accepted);
+    s.text = Some((s.now, "thrust hop: Land, ramping down".into()));
+    s.run(&mut f, 1_000);
+    assert_eq!(f.phase(), FlightPhase::Landing);
+    s.armed = false;
+    s.mode = FlightMode::Disarmed;
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::Landed);
+    assert_eq!(f.reason(), Some("operator pressed Land"));
+}
+
+#[test]
+fn a_hop_the_vehicle_ended_by_itself_says_why() {
+    for (line, why) in [
+        ("thrust hop: link lost, ramping down", "link lost"),
+        ("TILT CUT-OFF: 87 deg, motors stopped", "TILT CUT-OFF"),
+        ("thrust hop: battery critical, ramping down", "battery"),
+    ] {
+        let (mut s, mut f) = (Sim::new(), Flight::new());
+        to_hopping(&mut s, &mut f, 5.0);
+        s.text = Some((s.now, line.into()));
+        s.tick(&mut f);
+        s.armed = false;
+        s.mode = FlightMode::Disarmed;
+        s.tick(&mut f);
+        assert_eq!(f.phase(), FlightPhase::Landed, "{line}");
+        assert!(
+            f.reason().is_some_and(|r| r.contains(why)),
+            "{line}: {:?}",
+            f.reason()
+        );
+    }
+}
+
+#[test]
+fn a_tilt_lost_telemetry_or_another_mode_in_a_hop_sends_land() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    to_hopping(&mut s, &mut f, 5.0);
+    s.tilt = 0.5;
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::Landing);
+    assert!(f.reason().unwrap().contains("tilt"));
+    assert_eq!(s.sent.last(), Some(&FlightSend::Land));
+
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    to_hopping(&mut s, &mut f, 5.0);
+    s.alive = false;
+    s.run(&mut f, 1_200);
+    assert_eq!(f.phase(), FlightPhase::Landing);
+    assert!(f.reason().unwrap().contains("telemetry lost"));
+
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    to_hopping(&mut s, &mut f, 5.0);
+    s.mode = FlightMode::SafetyOverride;
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::Landing);
+    assert!(f.reason().unwrap().contains("left Stabilize"));
+}
+
+#[test]
+fn a_lost_link_in_a_hop_sends_nothing_and_says_the_vehicle_ramps_down() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    to_hopping(&mut s, &mut f, 5.0);
+    let before = s.sent.len();
+    s.link_up = false;
+    s.run(&mut f, 2_000);
+    assert_eq!(f.phase(), FlightPhase::LinkLost);
+    assert!(
+        f.reason()
+            .unwrap()
+            .contains("ramps its thrust hop down by itself")
+    );
+    assert!(f.land(s.now, true).is_err(), "Land cannot be sent");
+    assert_eq!(s.sent.len(), before, "nothing sent");
+    // Back, disarmed by then: landed.
+    s.link_up = true;
+    s.armed = false;
+    s.mode = FlightMode::Disarmed;
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::Landed);
+}
+
+#[test]
+fn stop_motors_in_a_hop_is_the_forced_disarm() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    to_hopping(&mut s, &mut f, 5.0);
+    f.stop_motors(s.now);
+    assert_eq!(s.tick(&mut f), Some(FlightSend::StopMotors));
+    s.answer(AckOutcome::Accepted);
+    s.armed = false;
+    s.tick(&mut f);
+    assert_eq!(f.phase(), FlightPhase::MotorsStopped);
+}
+
+#[test]
+fn a_hop_still_armed_long_after_its_planned_end_warns() {
+    let (mut s, mut f) = (Sim::new(), Flight::new());
+    to_hopping(&mut s, &mut f, 1.0);
+    // Up 1 s, hold 1 s, down 1 s, then 5 s more.
+    s.run(&mut f, 7_500);
+    assert_eq!(f.warning(), None);
+    s.run(&mut f, 1_000);
+    assert!(f.warning().unwrap().contains("still armed"));
+    assert_eq!(f.phase(), FlightPhase::Hopping);
+}
+
+#[test]
+fn thrust_hop_settings_are_checked_and_the_bench_cap_is_said() {
+    let mut f = Flight::new();
+    for (pct, ramp, hold) in [
+        (0.5, 1.0, 1.0),
+        (101.0, 1.0, 1.0),
+        (20.0, 0.1, 1.0),
+        (20.0, 6.0, 1.0),
+        (20.0, 1.0, -1.0),
+        (20.0, 1.0, 11.0),
+        (f32::NAN, 1.0, 1.0),
+    ] {
+        let set = FlightSettings::thrust(pct, ramp, hold);
+        assert!(
+            f.start(0, set, None, Ok(())).is_err(),
+            "{pct} {ramp} {hold}"
+        );
+    }
+    // A hold of 0 is a hop straight up and down.
+    assert!(FlightSettings::thrust(20.0, 1.0, 0.0).validate().is_ok());
+    assert_eq!(bench_cap_warning(40.0, true), None);
+    assert_eq!(bench_cap_warning(60.0, false), None);
+    let w = bench_cap_warning(60.0, true).unwrap();
+    assert!(w.contains("50 %") && w.contains("60 %"), "{w}");
+    assert_eq!(HopMethod::parse("thrust"), Some(HopMethod::Thrust));
+    assert_eq!(HopMethod::parse("height"), Some(HopMethod::Height));
+    assert_eq!(HopMethod::parse("x"), None);
 }

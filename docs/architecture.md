@@ -203,8 +203,10 @@ run_sticks()               MANUAL_CONTROL when due (25 Hz) if the hop or the Sti
                            switch wants one, the transport is up and the page pinged
                            within 300 ms; otherwise the stream stops
 run_flight()               the commanded flight (flight.rs) reads the same
-                           observations; sends Arm / NAV_TAKEOFF / NAV_LAND /
-                           forced disarm through command(), repeated until answered
+                           observations (and the vehicle's latest thrust hop /
+                           TILT CUT-OFF line); sends Arm / thrust hop (31012) /
+                           NAV_TAKEOFF / NAV_LAND / forced disarm through
+                           command(), repeated until answered
 flush()                    tunnel only: write the pieces and null packets now due
 build the frame            copy of state.frame + time_us, link, phase Unknown,
                            rc_ok, logging (rec.is_some()), params_received/total
@@ -230,10 +232,29 @@ and log requests, which are asked again). Tests:
 (tunnel, `ble_and_hop.rs`).
 
 `flight.rs` is the Hop panel's Take off: a pure state machine (`Flight`,
-time and observations as `hop::HopInput`, sends as `FlightSend`). Phases
-Idle, Arming, TakingOff, Climbing, Holding, Landing, LinkLost,
-StoppingMotors, and the ends Landed, Aborted (never took off),
-MotorsStopped. Each command goes through `MavlinkSource::command` (the
+time and observations as `hop::HopInput`, sends as `FlightSend`), with
+two ways off the ground (`FlightSettings::method`): the **thrust hop**
+(`HopMethod::Thrust`, the default) and the **height take-off**
+(`HopMethod::Height`). Phases Idle, Arming, then HopStarting and Hopping
+(thrust hop) or TakingOff, Climbing, Holding (height take-off), Landing,
+LinkLost, StoppingMotors, and the ends Landed, Aborted (never took off),
+MotorsStopped. The thrust hop: after the arm, Oxipilot's thrust hop
+(`Command::ThrustHop`, `COMMAND_LONG` `MAV_CMD_USER_3` 31012, param1 the
+ceiling as a fraction, param2 ramp, param3 hold) until answered; its ACK,
+the vehicle's `thrust hop: to` line or a repeat refused `already so`
+counts as started. In Hopping no height is read: the vehicle's own
+disarm (the end of its ramp down) ends it Landed, with the vehicle's
+latest `thrust hop ...` / `TILT CUT-OFF ...` line as the reason unless it
+was the planned end or Land; a tilt over 20 deg, lost telemetry, a silent
+page or the vehicle leaving Stabilize sends Land (the vehicle ramps down
+from where it is); still armed 5 s after the planned end is a warning.
+The gate for the thrust hop waives the accelerometer-calibration item
+(`flight_gate(HopMethod::Thrust)`: the waived items come back as the
+flight's warning and as `HopPanel::start_warnings`); the bench-cap
+warning (`flight::bench_cap_warning`, `BENCH_CAP_PCT` 50, a mirror of the
+vehicle's `BENCH_MOTOR_MAX`) is set when the ceiling is over it and the
+vehicle's `BENCH PROFILE` status line is fresh
+(`Preflight::bench_profile`). Each command goes through `MavlinkSource::command` (the
 same ticket and `COMMAND_ACK` path as a button) and is sent again when
 its answer is `NoAnswer` (the 1.5 s ACK timeout), `SEND_TRIES` (3) times
 in all; the heartbeat showing the asked state (armed, AltHold, Land,
@@ -323,7 +344,9 @@ work with the propellers off. Its `command` argument, all of them:
 | `set_mode` | `mode` (`Manual`, `Stabilize`, `AltHold`, `PositionHold`, `Mission`, `Return`, `Land`) | `DO_SET_MODE` |
 | `takeoff` | `height_m` (> 0) | `NAV_TAKEOFF` once, param7 the height; the vehicle must be armed and on the ground, it clamps to `TKO_ALT_MAX` |
 | `land` | - | `NAV_LAND` once |
-| `hop` | `height_m` (0.05..1.0, default 0.1), `hold_s` (1..10, default 3) | the Hop panel's Take off: the whole commanded flight, gate and retries included (`HopCommand::Takeoff`) |
+| `hop` | `height_m` (0.05..1.0, default 0.1), `hold_s` (1..10, default 3) | the Hop panel's Take off with the height take-off: the whole commanded flight, gate and retries included (`HopCommand::Takeoff`) |
+| `thrust_hop` | `thrust_pct` (1..100, default 20), `ramp_s` (0.2..5, default 1.5), `hold_s` (0..10, default 1) | the Hop panel's Take off with the thrust hop: gate (an uncalibrated accelerometer a warning), arm, the thrust hop until answered, watch until the vehicle disarms by itself (`HopCommand::Takeoff` with `FlightSettings::thrust`) |
+| `thrust_hop_command` | `thrust_pct` (required), `ramp_s` (default 1.5), `hold_s` (default 1) | the single 31012 command once (`Command::ThrustHop`), no gate, no arm, no watching; the vehicle must already be armed, landed, in Stabilize |
 | `stop_motors` | - | the Hop panel's Stop motors (`HopCommand::Kill`): forced disarm repeated every 100 ms until disarmed, 2 s at most |
 | `set_param` | `name`, `value`; with `component` that component's parameter; for 157 `column`, `row`, `shown` instead of `value` (packed by `mcp_component_value`, not clamped) | `PARAM_SET` |
 | `save_params` | - | `PREFLIGHT_STORAGE` (the board restarts) |
@@ -569,7 +592,7 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 | `select_source` | `kind: "mavlink" \| "serial" \| "ble" \| "none"`, `addr: Option<String>` (`ble`: device id from `ble_scan`) | `Result<(), String>` | `Hub::select` |
 | `ble_scan` | - | `Result<Vec<BleDevice>, String>` | async: `ble_link::scan` off the UI thread (about 2.5 s; connects nothing) |
 | `hop_ping` | - | `Option<hop::HopPanel>` | marks the page alive (a running flight lands without it; virtual sticks need a ping within 300 ms) and returns the Hop panel (`null` without a MAVLink source) |
-| `flight_takeoff` | `height_m: f32, hold_s: f32` | `Result<(), String>` | `HopCommand::Takeoff`: the panel's Take off (the commanded flight); settings range-checked (0.2..1.0 m, 1..10 s), refused unless `flight_gate` passes |
+| `flight_takeoff` | `method: String` ("thrust" / "height"), `height_m: f32, hold_s: f32, thrust_pct: f32, ramp_s: f32, thrust_hold_s: f32` | `Result<(), String>` | `HopCommand::Takeoff`: the panel's Take off (the commanded flight) in the chosen way; the chosen way's settings range-checked (height 0.05..1.0 m, 1..10 s; thrust 1..100 %, 0.2..5 s, 0..10 s), refused unless `flight_gate(method)` passes |
 | `hop_land` | - | `Result<(), String>` | `HopCommand::Land`: ends the stick hop or the flight, or lands an armed vehicle (`NAV_LAND`, repeated until answered) |
 | `hop_kill` | - | `Result<(), String>` | `HopCommand::Kill` (Stop motors): forced disarm every 100 ms until disarmed (2 s at most), any phase |
 | `hop_start` | `height_m: f32, hover_s: f32, climb_s: f32` | `Result<(), String>` | `HopCommand::Start`: the kept stick hop (no control in the page) |
@@ -613,8 +636,8 @@ UI must show "not reported", never the value.
 | File | Needs | Covers |
 |---|---|---|
 | `src-tauri/tests/birim.rs` | nothing (loopback UDP sockets) | telemetry types, decoding, `FrameBuffer`, ACK matching and timeout, STATUSTEXT repeat window, other GCS ignored, parameter gating and retries, battery percentage, position from latitude/longitude, forced disarm, STATUSTEXT queue, second ACK, mode 0 refusal, hub notes, `webview_dir` |
-| `src-tauri/tests/flight.rs` | nothing | the commanded flight against a fake vehicle: a full flight, refusals with the vehicle's reason, a lost ACK sent again, never answered, the heartbeat standing for a lost ACK, `already so`, the idle disarm, a dropped link and its return, lost telemetry, a silent page, tilt, overshoot, stale height, leaving AltHold, Land and Stop motors in every phase, a send error |
-| `src-tauri/tests/ble_and_hop.rs` | nothing | BLE framing and profiles, the tunnel (urgent frames, a full queue), sticks timing, the stick hop, and end to end through a fake carrier and vehicle: the stick hop and the commanded flight (heartbeat gaps during a download, take-off, lost ACK, link loss, Stop motors, Land, `RC_NEED`) |
+| `src-tauri/tests/flight.rs` | nothing | the commanded flight against a fake vehicle: a full flight, refusals with the vehicle's reason, a lost ACK sent again, never answered, the heartbeat standing for a lost ACK, `already so`, the idle disarm, a dropped link and its return, lost telemetry, a silent page, tilt, overshoot, stale height, leaving AltHold, Land and Stop motors in every phase, a send error; the thrust hop: a full hop ended by the vehicle, its line standing for a lost ACK, a repeat and `already so`, a refusal, Land, the vehicle's own end and its reason, tilt, lost telemetry, another mode, a lost link, Stop motors, the overrun warning, settings and the bench-cap warning |
+| `src-tauri/tests/ble_and_hop.rs` | nothing | BLE framing and profiles, the tunnel (urgent frames, a full queue), sticks timing, the stick hop, and end to end through a fake carrier and vehicle: the stick hop and the commanded flight (heartbeat gaps during a download, take-off, lost ACK, link loss, Stop motors, Land, `RC_NEED`; the thrust hop ended by the vehicle, Land in it, a lost link in it, the uncalibrated accelerometer a warning for it and a block for the height take-off) |
 | `src-tauri/tests/log_and_mcp.rs` | nothing; one `#[ignore]` test needs a board (`OXIDECK_TEST_PORT`) | recorder files, arming interlock without a log, MCP over a real socket |
 | `src-tauri/tests/preflight_and_logs.rs` | nothing (one loopback UDP test) | every checklist item from present, missing, stale and refused data; the log client against a fake vehicle that drops and reorders entries and chunks: list, download, frozen size of the running boot, changed list, armed refusal, arming mid-download, cancel, silence, foreign chunks; the whole path through `MavlinkUdpSource` to a file |
 | `src-tauri/tests/sitl.rs` | nothing, except two `#[ignore]` tests: Oxipilot `sim-runner --mavlink 127.0.0.1:14560`, or a board on `OXIDECK_TEST_PORT` | parameters, STATUSTEXT, `reported` flags, end to end |

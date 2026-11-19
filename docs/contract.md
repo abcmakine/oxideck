@@ -92,7 +92,8 @@ vehicle; unlisted params are 0.
 | `ForceDisarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 21196 (forced: the motors stop even in the air) | none; UI: offered only after a Disarm was DENIED, behind a `confirm()` |
 | `SetMode(m)` | `DO_SET_MODE` (176) | p1 1 (custom mode enabled), p2 = custom mode | not `SafetyOverride`, not `Disarmed`; parameter list complete; UI: Land only while armed and linked |
 | `Takeoff { height_m }` | `NAV_TAKEOFF` (22) | p7 the height above the ground the vehicle stands on, m | a positive number; parameter list complete; the commanded flight's gate (Hop panel) |
-| `Land` | `NAV_LAND` (21) | none | none (never waits for the parameters) |
+| `ThrustHop { ceiling, ramp_s, hold_s }` | `MAV_CMD_USER_3` (31012, Oxipilot's thrust hop, ADR-0024 6.7) | p1 the ceiling, the level motor command `(0, 1]`; p2 the ramp, s; p3 the hold, s | ceiling in (0, 1], ramp and hold numbers (the vehicle clamps ramp 0.2..5 s, hold 0..10 s, the ceiling to its bench cap); parameter list complete; the commanded flight's gate with the thrust hop (Hop panel) |
+| `Land` | `NAV_LAND` (21) | none (during a thrust hop: the vehicle ramps down; ACK ACCEPTED, the mode stays Stabilize) | none (never waits for the parameters) |
 | `RebootToBootloader` | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | p1 3 | none (UI asks for confirmation) |
 | `SaveParams` | `PREFLIGHT_STORAGE` (245) | p1 1 | parameter list complete; the bridge waits 400 ms after ACCEPTED for a second answer |
 | `CalibrateGyro` | `PREFLIGHT_CALIBRATION` (241) | p1 1 | UI: linked and disarmed |
@@ -178,6 +179,7 @@ in the last column):
 | `gyrocal` | `gyro calibration done`, `gyro calibration failed: vehicle moved` | `notices.rs` |
 | `accside` | `accel cal <k>/6: <side> done [<6 x/- flags>]`, flags in the order level, upside down, nose up, nose down, left, right | `notices.rs` |
 | `acccal` | `accel calibration done: Save to keep it`, `accel calibration failed: nothing changed` | `notices.rs` |
+| `hop` | `thrust hop: to <pct>%, ramp <s> s, hold <s> s` (started), `thrust hop: <hold done\|Land\|link lost\|battery critical\|attitude lost>, ramping down`, `thrust hop ended: <disarmed\|another mode took over>`; `TILT CUT-OFF: <deg> deg, motors stopped` (critical): read by the commanded flight's thrust hop (the start, the vehicle's reason for an early end) | `oxi_report` (`hop_started_text`, `hop_ended_text`, `tilt_cutoff_text`), sent by `notices.rs` and the SITL bridge |
 
 Severity: 0..3 (emergency..error) is logged as `Failsafe`, the rest as
 `Link`. A line of a kind already seen (kind = text without digits + an
@@ -220,7 +222,7 @@ to its item is the one for refusals, plus `arm switch` (switches) and
 | Level | ATTITUDE | tilt (from roll and pitch) at most 30 deg | no ATTITUDE, stale (1 s), NaN |
 | Motor outputs | `FRAME_TYPE`, `OUT1..8_FUNC` (-1 resolved as the vehicle does) | each motor of the frame has exactly one output | a parameter missing |
 | Estimator | SYS_STATUS bits `3D_GYRO` / `3D_ACCEL` (an unhealthy one is not ready), `MAV_SYS_STATUS_AHRS`, else the pre-arm bit | AHRS present, enabled, healthy; or the pre-arm bit healthy (the core's checks include it) | neither bit reported |
-| Compliance | SYS_STATUS pre-arm bit; `BENCH PROFILE` line (reason only) | pre-arm bit healthy | otherwise |
+| Compliance | SYS_STATUS pre-arm bit; `BENCH PROFILE` line (reason only: "the bench profile is on (no Remote ID, motors capped at 50 %, arm timed to 60 s)"; also the thrust hop's bench-cap warning) | pre-arm bit healthy | otherwise |
 | Battery | SYS_STATUS bit `MAV_SYS_STATUS_SENSOR_BATTERY`, voltage, remaining | battery bit present, enabled, healthy (fresh, 3 s) | no SYS_STATUS; a voltage without the battery bit |
 | Vehicle's own checks | SYS_STATUS bit `MAV_SYS_STATUS_PREARM_CHECK` | present, enabled, healthy | no SYS_STATUS or no pre-arm bit |
 
@@ -299,6 +301,7 @@ support it).
 | On link loss | parameter list dropped and read again; UI clears STATUSTEXT lines, pending and unsaved writes | `step`, `vehicle.js update` |
 | GCS heartbeat | 0.5 s (`HEARTBEAT_PERIOD_US`) | `mavlink_link.rs` |
 | Commanded flight: tries per command | 3 (`SEND_TRIES`), the next one after a NoAnswer | `flight.rs` |
+| Thrust hop defaults and bounds | ceiling 20 % (1..100), ramp 1.5 s (0.2..5), hold 1 s (0..10); bench cap 50 % (`BENCH_CAP_PCT`, the vehicle's value); overrun warning 5 s after the planned end (`HOP_OVERRUN_US`) | `flight.rs` |
 | COMMAND_ACK wait | 1.5 s (`ACK_TIMEOUT_US`), restarted by `IN_PROGRESS` | `mavlink_link.rs` |
 | Bridge gives up on a ticket | 4 s (`ANSWER_WAIT_MS`) | `bridge.js` |
 | Second answer after an accepted save / bootloader reboot | matched for 1 s (`SECOND_ACK_WINDOW_US`); the bridge waits 400 ms (`SECOND_ANSWER_MS`) | `mavlink_link.rs`, `bridge.js` |

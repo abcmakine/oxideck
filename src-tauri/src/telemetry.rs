@@ -396,8 +396,22 @@ pub enum Command {
         height_m: f32,
     },
     /// Land where it is (`MAV_CMD_NAV_LAND`; the position parameters are
-    /// unused); Oxipilot disarms on the ground by itself.
+    /// unused); Oxipilot disarms on the ground by itself. During Oxipilot's
+    /// thrust hop it ends the hop: the vehicle ramps down and disarms.
     Land,
+    /// Oxipilot's thrust hop (`COMMAND_LONG` 31012, `MAV_CMD_USER_3`;
+    /// Oxipilot ADR-0024 6.7): armed and landed in Stabilize, the vehicle
+    /// ramps its motors from idle to `ceiling` over `ramp_s`, holds for
+    /// `hold_s`, ramps down at the same rate and disarms; no height used.
+    ThrustHop {
+        /// Level motor command, a fraction of the motor range `(0, 1]`
+        /// (param1).
+        ceiling: f32,
+        /// Ramp time, s (param2; the vehicle keeps it within 0.2..5 s).
+        ramp_s: f32,
+        /// Hold time, s (param3; the vehicle keeps it within 0..10 s).
+        hold_s: f32,
+    },
     /// Reboot the flight controller into its USB DFU bootloader (for
     /// flashing firmware or a board image).
     RebootToBootloader,
