@@ -1091,6 +1091,21 @@ mod hub {
         assert_eq!(h.tick(0.033).0.source, "none");
         assert!(h.command(Command::RequestParams).is_err());
     }
+
+    #[test]
+    fn link_choice_follows_select_and_a_refused_select_keeps_it() {
+        let mut hub = Hub::new();
+        assert_eq!(hub.link_choice().kind, "none");
+        // A refused switch (no port name) leaves the old link as it was.
+        assert!(hub.select(SourceKind::MavlinkSerial, None).is_err());
+        assert_eq!(hub.link_choice().kind, "none");
+        hub.select(SourceKind::MavlinkUdp, Some("127.0.0.1:0"))
+            .unwrap();
+        let c = hub.link_choice();
+        assert_eq!((c.kind, c.target.as_str()), ("mavlink", "127.0.0.1:0"));
+        hub.select(SourceKind::Idle, None).unwrap();
+        assert_eq!(hub.link_choice().target, "");
+    }
 }
 
 mod webview_dir {

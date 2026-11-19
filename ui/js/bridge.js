@@ -197,6 +197,13 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("log_reveal"); return null; } catch (e) { return String(e); }
     },
 
+    // The link in use, {kind: "none" | "mavlink" | "serial" | "ble", target},
+    // however it was opened (by hand or by OXIDECK_SOURCE); null outside the app.
+    async linkInfo() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("link_info"); } catch (e) { return null; }
+    },
+
     // Bluetooth LE: devices advertising nearby that match a device profile
     // ([{id, name, rssi, profile, choice}]: profile is the display name,
     // choice is what selectSource takes); listens about 2.5 s, connects

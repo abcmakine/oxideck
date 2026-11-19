@@ -15,6 +15,10 @@
   // Same names as the back end's FlightMode::label.
   const MODE_LABEL = { Disarmed: "Disarmed", Manual: "Manual", Stabilize: "Stabilize", AltHold: "Altitude hold",
     PositionHold: "Position hold", Land: "Land", ReturnToLaunch: "Return", Mission: "Mission", SafetyOverride: "Safety override" };
+  const LINK_KIND = { mavlink: "UDP", serial: "serial", ble: "Bluetooth" };
+  // A Bluetooth choice is "<profile>:<device id>"; the bar shows the device.
+  const linkTarget = (i) => (i.kind === "ble" ? i.target.slice(i.target.indexOf(":") + 1) : i.target);
+  let linkInfo = null;
   const LINK_LABEL = { Connected: "Connected", Waiting: "Waiting for data", Disconnected: "No link" };
   const NOT_REPORTED = '<b class="na">not reported</b>';
 
@@ -216,7 +220,8 @@
     $("st-gnss").className = "dot" + (rep(f, "gnss") ? (f.gnss_sats >= 8 ? " ok" : " warn") : "");
     // status bar: always the latest frame
     const lf = history[history.length - 1];
-    $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + lf.source;
+    $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + (lf.source !== "none" && linkInfo && linkInfo.kind !== "none"
+      ? LINK_KIND[linkInfo.kind] + (linkInfo.target ? " " + linkTarget(linkInfo) : "") : lf.source);
     $("sb-link-dot").className = "dot " + (lf.link === "Connected" ? "ok" : lf.link === "Waiting" ? "warn" : "bad");
     const lon = isLive(lf);
     $("sb-mode").textContent = lon && rep(lf, "mode") ? MODE_LABEL[lf.mode] || lf.mode : "-";
@@ -242,12 +247,34 @@
   }
 
   let pending = false;
+  // The connection group follows the link in use, however it was opened:
+  // a connection made at start-up (OXIDECK_SOURCE) shows its kind and target
+  // in the pickers as one made by hand does. Asked when the source changes.
+  async function syncLink() {
+    const i = await window.OxiBridge.linkInfo();
+    if (!i) return;
+    linkInfo = i;
+    if (i.kind === "none") return;
+    const sel = $("source-select");
+    if (sel.value !== i.kind) { sel.value = i.kind; sel.dispatchEvent(new Event("change")); }
+    if (i.kind === "serial") {
+      const p = $("source-port");
+      if (![...p.options].some((o) => o.value === i.target)) p.add(new Option(i.target, i.target));
+      p.value = i.target;
+    } else if (i.kind === "ble") {
+      const b = $("source-ble");
+      if (![...b.options].some((o) => o.value === i.target)) b.add(new Option(linkTarget(i) + " (connected)", i.target));
+      b.value = i.target;
+    } else $("source-addr").value = i.target;
+  }
   function onFrame(f) {
     // Time can go back when the source changes: reset the history.
     if (lastFrame && (f.time_us < lastFrame.time_us || f.source !== lastFrame.source)) {
       history.length = 0; view.clearTrail(); setLive(true);
     }
+    const sourceChanged = !lastFrame || f.source !== lastFrame.source;
     lastFrame = f;
+    if (sourceChanged) syncLink();
     showLink(f);
     history.push(f);
     if (history.length > HISTORY_MAX) { history.shift(); if (cursor > 0) cursor--; }
@@ -505,7 +532,7 @@
     const thrust = $("hop-method").value === "thrust";
     const ask = thrust
       ? "Thrust hop?\n\n" +
-        "Arm, then the vehicle ramps its motors from idle to " + pct.toFixed(0) + " % over " + ramp.toFixed(1) + " s, holds " +
+        "Arm, then the vehicle ramps its motors from idle to a motor command of " + pct.toFixed(0) + " % over " + ramp.toFixed(1) + " s, holds " +
         th.toFixed(1) + " s, ramps down as fast and disarms by itself. No height is used: below the hover it stays on the ground, " +
         "above it it climbs until the ramp down.\n\n" +
         "Land makes the vehicle ramp down at once; Stop motors stops them at once. If the link drops the vehicle ramps down by itself after 3 s. " +

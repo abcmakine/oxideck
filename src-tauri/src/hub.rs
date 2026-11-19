@@ -27,6 +27,16 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
+    /// The name the front end uses for this kind (the inverse of `parse`).
+    pub fn name(self) -> &'static str {
+        match self {
+            SourceKind::MavlinkUdp => "mavlink",
+            SourceKind::MavlinkSerial => "serial",
+            SourceKind::MavlinkBle => "ble",
+            SourceKind::Idle => "none",
+        }
+    }
+
     /// Kind from the name the front end sends.
     pub fn parse(s: &str) -> Option<Self> {
         match s {
@@ -66,6 +76,19 @@ pub struct Hub {
     /// GCS-side events ([`note`](Hub::note)) not handed out by `tick` yet.
     notes: Vec<Event>,
     last: TelemetryFrame,
+    /// The link in use: kind and target as `select` got them. The one place
+    /// both a connection made by hand and one made at start-up
+    /// (`OXIDECK_SOURCE`) pass through, so the connection bar can show either.
+    link: LinkChoice,
+}
+
+/// Which link the hub opened (see [`Hub::link_choice`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LinkChoice {
+    /// `"none"`, `"mavlink"`, `"serial"` or `"ble"` (what `select` is given).
+    pub kind: &'static str,
+    /// Port name, listen address or Bluetooth choice; empty for none.
+    pub target: String,
 }
 
 impl Default for Hub {
@@ -82,7 +105,16 @@ impl Hub {
             backlog: Vec::new(),
             notes: Vec::new(),
             last: TelemetryFrame::grounded("none"),
+            link: LinkChoice {
+                kind: "none",
+                target: String::new(),
+            },
         }
+    }
+
+    /// The link in use: kind and target (`"none"` while closed).
+    pub fn link_choice(&self) -> LinkChoice {
+        self.link.clone()
     }
 
     fn remember(&mut self, events: &[Event]) {
@@ -219,6 +251,17 @@ impl Hub {
         // The old source is dropped here: its port, socket or Bluetooth
         // connection closes and its virtual sticks stop at once.
         self.source = new;
+        self.link = LinkChoice {
+            kind: kind.name(),
+            target: match kind {
+                SourceKind::Idle => String::new(),
+                SourceKind::MavlinkUdp => addr
+                    .filter(|a| !a.is_empty())
+                    .unwrap_or(DEFAULT_LISTEN)
+                    .to_string(),
+                _ => addr.unwrap_or_default().to_string(),
+            },
+        };
         Ok(())
     }
 

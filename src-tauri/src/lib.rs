@@ -104,6 +104,13 @@ fn select_source(
     })
 }
 
+/// The link in use (kind and target), however it was opened: by hand or by
+/// `OXIDECK_SOURCE`. The connection bar shows it.
+#[tauri::command]
+fn link_info(state: tauri::State<'_, AppState>) -> hub::LinkChoice {
+    state.hub().link_choice()
+}
+
 #[tauri::command]
 fn reboot_bootloader(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::RebootToBootloader)
@@ -758,6 +765,7 @@ pub fn run() {
             force_disarm,
             set_mode,
             select_source,
+            link_info,
             serial_ports,
             reboot_bootloader,
             request_params,
