@@ -107,7 +107,11 @@ screenshots.
     the vehicle clamps it), and lists the pre-flight items the thrust hop
     takes as warnings instead of blocks (an uncalibrated accelerometer;
     measured on the Crazyflie: about 0.3 deg of level error); the height
-    take-off still blocks on them.
+    take-off still blocks on them. **Open (2026-11-19, first free hops on
+    the Crazyflie):** the hop's tilt rule (`TILT_LIMIT_RAD`, 20 deg) ends
+    the hop by disarming, which on a 1.5 s hold dropped the vehicle from
+    the air (21 deg); it should send Land (the vehicle ramps down) instead
+    of disarming in the air.
   - **Height take-off**: Take off arms,
   sends the vehicle's own take-off (`NAV_TAKEOFF`, the height in param7),
   holds for the hold time while OxiDeck watches the height and the link,
@@ -295,7 +299,9 @@ armed.
 - `OUTn_FUNC` = -1 means the board file's motor order, which OxiDeck
   cannot read: `defaultOut(k)` is its guess for the picture (quad X follows
   Betaflight's numbering, others output n → motor n) and the card says so
-  while any output is -1. *Reversed* (`MOT_REV`) only acts on outputs that
+  while any output is -1. **Open:** with `OUTn_FUNC` -1 the picture cannot
+  know the board file's order (the Crazyflie's is 1, 4, 2, 3), so it can
+  show a wrong order until the outputs are set to explicit positions. *Reversed* (`MOT_REV`) only acts on outputs that
   carry digital ESC commands; on brushed outputs it does nothing (the board
   file states the spin), and the card says so.
   `assignMotor(k, pos)` gives output k the position and gives the output

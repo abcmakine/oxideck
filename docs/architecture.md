@@ -240,7 +240,7 @@ two ways off the ground (`FlightSettings::method`): the **thrust hop**
 LinkLost, StoppingMotors, and the ends Landed, Aborted (never took off),
 MotorsStopped. The thrust hop: after the arm, Oxipilot's thrust hop
 (`Command::ThrustHop`, `COMMAND_LONG` `MAV_CMD_USER_3` 31012, param1 the
-ceiling as a fraction, param2 ramp, param3 hold) until answered; its ACK,
+ceiling (the level motor command, a fraction of the motor range), param2 ramp, param3 hold) until answered; its ACK,
 the vehicle's `thrust hop: to` line or a repeat refused `already so`
 counts as started. In Hopping no height is read: the vehicle's own
 disarm (the end of its ramp down) ends it Landed, with the vehicle's
