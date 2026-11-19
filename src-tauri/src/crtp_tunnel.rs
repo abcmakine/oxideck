@@ -295,6 +295,12 @@ pub trait GattCarrier: Send {
     fn notifications(&mut self) -> Vec<Vec<u8>>;
     /// Whether the carrier holds a connection now.
     fn connected(&self) -> bool;
+    /// Values accepted by [`GattCarrier::write`] and not on the air yet.
+    /// The tunnel makes no new packets while some wait, so its pace is
+    /// what the link really carries (0: the carrier does not queue).
+    fn backlog(&self) -> usize {
+        0
+    }
     /// What happened to the connection since the last call (connected,
     /// lost, device not found...), for the event log.
     fn take_notes(&mut self) -> Vec<String> {
@@ -380,7 +386,7 @@ impl CarrierLink {
 
     /// Sends what is due at `now_us` (pieces, null packets).
     pub fn flush(&mut self, now_us: u64) {
-        if !self.carrier.connected() {
+        if !self.carrier.connected() || self.carrier.backlog() > 1 {
             return;
         }
         for packet in self.tunnel.take_uplink(now_us) {
