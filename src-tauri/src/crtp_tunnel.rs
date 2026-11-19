@@ -57,7 +57,8 @@ pub struct LinkStats {
     pub pieces_down: u64,
     /// BLE fragments that could not be used.
     pub lost_fragments: u32,
-    /// MAVLink frames refused because the uplink queue was full.
+    /// MAVLink frames refused because the uplink queue was full, or
+    /// dropped from it to make room for an urgent one.
     pub refused_frames: u32,
     /// MAVLink bytes waiting to go up.
     pub queued_bytes: usize,
@@ -123,9 +124,20 @@ impl CrtpTunnel {
 
     /// Queues one encoded MAVLink frame, whole or not at all: `false` when
     /// it does not fit in [`UPLINK_QUEUE_MAX`]. An `urgent` frame (virtual
-    /// sticks, commands) goes up before the waiting ordinary ones, so a
-    /// parameter burst never delays the sticks or a kill.
+    /// sticks, commands, the ground-station heartbeat) goes up before the
+    /// waiting ordinary ones, so a parameter burst never delays the sticks,
+    /// a kill or the heartbeat the vehicle supervises the link with; when
+    /// the queue is full it makes room by dropping the oldest waiting
+    /// ordinary frames (parameter and log requests are asked again), each
+    /// counted as refused.
     pub fn queue(&mut self, frame: &[u8], urgent: bool) -> bool {
+        while urgent && self.queued + frame.len() > UPLINK_QUEUE_MAX {
+            let Some(old) = self.normal.pop_front() else {
+                break;
+            };
+            self.queued -= old.len();
+            self.refused = self.refused.saturating_add(1);
+        }
         if self.queued + frame.len() > UPLINK_QUEUE_MAX {
             self.refused = self.refused.saturating_add(1);
             return false;
@@ -283,6 +295,12 @@ pub trait GattCarrier: Send {
     fn notifications(&mut self) -> Vec<Vec<u8>>;
     /// Whether the carrier holds a connection now.
     fn connected(&self) -> bool;
+    /// Values accepted by [`GattCarrier::write`] and not on the air yet.
+    /// The tunnel makes no new packets while some wait, so its pace is
+    /// what the link really carries (0: the carrier does not queue).
+    fn backlog(&self) -> usize {
+        0
+    }
     /// What happened to the connection since the last call (connected,
     /// lost, device not found...), for the event log.
     fn take_notes(&mut self) -> Vec<String> {
@@ -368,7 +386,7 @@ impl CarrierLink {
 
     /// Sends what is due at `now_us` (pieces, null packets).
     pub fn flush(&mut self, now_us: u64) {
-        if !self.carrier.connected() {
+        if !self.carrier.connected() || self.carrier.backlog() > 1 {
             return;
         }
         for packet in self.tunnel.take_uplink(now_us) {

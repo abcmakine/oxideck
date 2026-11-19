@@ -883,6 +883,138 @@ mod mavlink_link {
         assert!(e.contains("HEARTBEAT"), "{e}");
         assert_eq!(src.take_ticket(), None);
     }
+
+    /// The GCS frames the vehicle socket received, decoded.
+    fn received(vehicle: &UdpSocket) -> Vec<MavMessage> {
+        vehicle.set_nonblocking(true).unwrap();
+        let mut buf = [0u8; 2048];
+        let mut out = Vec::new();
+        while let Ok(n) = vehicle.recv(&mut buf) {
+            let mut r = MavlinkReader::new(&buf[..n]);
+            while let Ok((_, m)) = r.read_any_message::<MavMessage>() {
+                out.push(m);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_gcs_heartbeat_goes_out_twice_a_second_on_the_30_hz_pump_whatever_else_is_sent() {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        let to = src.local_addr().unwrap();
+        // A vehicle with a long parameter list that is still loading.
+        let mut pkt = vehicle_frame(&armed_heartbeat(2));
+        pkt.extend(vehicle_frame(&param_value(0, 900)));
+        vehicle.send_to(&pkt, to).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        // 10 s of the 30 Hz pump (33.3 ms ticks), the vehicle heard each second.
+        let mut beats = Vec::new();
+        for k in 0..300u32 {
+            if k % 30 == 0 {
+                vehicle
+                    .send_to(&vehicle_frame(&armed_heartbeat(2)), to)
+                    .unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            let f = src.step(0.033_333);
+            for m in received(&vehicle) {
+                if let MavMessage::HEARTBEAT(h) = m {
+                    assert_eq!(h.mavtype, MavType::MAV_TYPE_GCS);
+                    beats.push(f.time_us);
+                }
+            }
+        }
+        let f = src.step(0.0);
+        assert!(
+            f.params_received < f.params_total,
+            "the download was running"
+        );
+        let worst = beats.windows(2).map(|p| p[1] - p[0]).max().unwrap();
+        assert!(worst <= 600_000, "worst gap {worst} us");
+        assert!(beats.len() >= 19, "{} heartbeats in 10 s", beats.len());
+    }
+
+    #[test]
+    fn take_off_and_land_are_nav_commands_with_the_height_in_param7() {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        let mut pkt = vehicle_frame(&armed_heartbeat(2));
+        pkt.extend(vehicle_frame(&param_value(0, 1)));
+        vehicle.send_to(&pkt, src.local_addr().unwrap()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let _ = src.step(0.01);
+        let _ = received(&vehicle);
+        src.command(Command::Takeoff { height_m: 0.3 }).unwrap();
+        assert!(src.take_ticket().is_some(), "answered by a COMMAND_ACK");
+        src.command(Command::Land).unwrap();
+        assert!(src.take_ticket().is_some());
+        let cmds: Vec<_> = received(&vehicle)
+            .into_iter()
+            .filter_map(|m| match m {
+                MavMessage::COMMAND_LONG(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds[0].command, MavCmd::MAV_CMD_NAV_TAKEOFF);
+        assert_eq!(cmds[0].param7, 0.3);
+        assert_eq!([cmds[0].param1, cmds[0].param5, cmds[0].param6], [0.0; 3]);
+        assert_eq!(cmds[1].command, MavCmd::MAV_CMD_NAV_LAND);
+        assert_eq!((cmds[1].target_system, cmds[1].target_component), (1, 1));
+        // The vehicle refuses a height that is not positive; so does OxiDeck.
+        for bad in [0.0, -1.0, f32::NAN] {
+            assert!(src.command(Command::Takeoff { height_m: bad }).is_err());
+        }
+    }
+
+    #[test]
+    fn the_thrust_hop_is_user_command_3_with_ceiling_ramp_and_hold() {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        let mut pkt = vehicle_frame(&armed_heartbeat(2));
+        pkt.extend(vehicle_frame(&param_value(0, 1)));
+        vehicle.send_to(&pkt, src.local_addr().unwrap()).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let _ = src.step(0.01);
+        let _ = received(&vehicle);
+        src.command(Command::ThrustHop {
+            ceiling: 0.2,
+            ramp_s: 1.5,
+            hold_s: 1.0,
+        })
+        .unwrap();
+        assert!(src.take_ticket().is_some(), "answered by a COMMAND_ACK");
+        let cmds: Vec<_> = received(&vehicle)
+            .into_iter()
+            .filter_map(|m| match m {
+                MavMessage::COMMAND_LONG(c) => Some(c),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].command, MavCmd::MAV_CMD_USER_3);
+        assert_eq!(cmds[0].command as u32, 31_012);
+        assert_eq!(
+            [cmds[0].param1, cmds[0].param2, cmds[0].param3],
+            [0.2, 1.5, 1.0]
+        );
+        // What the vehicle would refuse never leaves OxiDeck.
+        for (c, r, h) in [
+            (0.0, 1.0, 1.0),
+            (1.5, 1.0, 1.0),
+            (f32::NAN, 1.0, 1.0),
+            (0.2, f32::NAN, 1.0),
+            (0.2, 1.0, f32::INFINITY),
+        ] {
+            let cmd = Command::ThrustHop {
+                ceiling: c,
+                ramp_s: r,
+                hold_s: h,
+            };
+            assert!(src.command(cmd).is_err(), "{c} {r} {h}");
+        }
+    }
 }
 
 mod hub {
@@ -958,6 +1090,21 @@ mod hub {
         h.select(SourceKind::Idle, None).unwrap();
         assert_eq!(h.tick(0.033).0.source, "none");
         assert!(h.command(Command::RequestParams).is_err());
+    }
+
+    #[test]
+    fn link_choice_follows_select_and_a_refused_select_keeps_it() {
+        let mut hub = Hub::new();
+        assert_eq!(hub.link_choice().kind, "none");
+        // A refused switch (no port name) leaves the old link as it was.
+        assert!(hub.select(SourceKind::MavlinkSerial, None).is_err());
+        assert_eq!(hub.link_choice().kind, "none");
+        hub.select(SourceKind::MavlinkUdp, Some("127.0.0.1:0"))
+            .unwrap();
+        let c = hub.link_choice();
+        assert_eq!((c.kind, c.target.as_str()), ("mavlink", "127.0.0.1:0"));
+        hub.select(SourceKind::Idle, None).unwrap();
+        assert_eq!(hub.link_choice().target, "");
     }
 }
 

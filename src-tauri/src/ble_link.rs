@@ -27,7 +27,7 @@ use btleplug::api::{
 use btleplug::platform::{Adapter, Manager, Peripheral};
 use futures_util::{FutureExt, StreamExt};
 use serde::Serialize;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -139,6 +139,8 @@ pub struct BleCarrier {
     down: mpsc::Receiver<Down>,
     connected: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    /// Values handed to the thread and not written yet.
+    pending: Arc<AtomicUsize>,
     values: Vec<Vec<u8>>,
     notes: Vec<String>,
 }
@@ -154,12 +156,14 @@ impl BleCarrier {
         let (down_tx, down_rx) = mpsc::channel();
         let connected = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
+        let pending = Arc::new(AtomicUsize::new(0));
         let (c, s, id) = (connected.clone(), stop.clone(), id.to_string());
+        let pend = pending.clone();
         let profile = profile.clone();
         std::thread::Builder::new()
             .name("ble".into())
             .spawn(move || match runtime() {
-                Ok(rt) => rt.block_on(run(profile, id, up_rx, down_tx, c, s)),
+                Ok(rt) => rt.block_on(run(profile, id, up_rx, down_tx, c, s, pend)),
                 Err(e) => {
                     let _ = down_tx.send(Down::Note(e));
                 }
@@ -170,6 +174,7 @@ impl BleCarrier {
             down: down_rx,
             connected,
             stop,
+            pending,
             values: Vec::new(),
             notes: Vec::new(),
         })
@@ -198,7 +203,13 @@ impl GattCarrier for BleCarrier {
         }
         self.up
             .send(value.to_vec())
-            .map_err(|_| "Bluetooth thread stopped".to_string())
+            .map_err(|_| "Bluetooth thread stopped".to_string())?;
+        let _ = self.pending.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn backlog(&self) -> usize {
+        self.pending.load(Ordering::Relaxed)
     }
 
     fn notifications(&mut self) -> Vec<Vec<u8>> {
@@ -279,16 +290,19 @@ async fn session(
     o: &Open,
     up_rx: &mut tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>,
     down_tx: &mpsc::Sender<Down>,
+    pending: &AtomicUsize,
     stop: &AtomicBool,
 ) -> String {
     let mut stream = match o.p.notifications().await {
         Ok(s) => s,
         Err(e) => return format!("Bluetooth notifications: {e}"),
     };
-    let write = if o
-        .up
-        .properties
-        .contains(CharPropFlags::WRITE_WITHOUT_RESPONSE)
+    let acknowledged =
+        profile.acknowledged_writes && o.up.properties.contains(CharPropFlags::WRITE);
+    let write = if !acknowledged
+        && o.up
+            .properties
+            .contains(CharPropFlags::WRITE_WITHOUT_RESPONSE)
     {
         WriteType::WithoutResponse
     } else {
@@ -318,7 +332,11 @@ async fn session(
         loop {
             match up_rx.try_recv() {
                 Ok(v) => {
-                    if let Err(e) = o.p.write(&o.up, &v, write).await {
+                    let r = o.p.write(&o.up, &v, write).await;
+                    let _ = pending.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                        Some(n.saturating_sub(1))
+                    });
+                    if let Err(e) = r {
                         return format!("Bluetooth write failed: {e}");
                     }
                 }
@@ -352,6 +370,7 @@ async fn run(
     down_tx: mpsc::Sender<Down>,
     connected: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
+    pending: Arc<AtomicUsize>,
 ) {
     let note = |t: String| down_tx.send(Down::Note(t)).is_ok();
     let a = match adapter().await {
@@ -367,7 +386,7 @@ async fn run(
             Ok(o) => {
                 connected.store(true, Ordering::Relaxed);
                 note(format!("Bluetooth connected: {}", o.name));
-                let why = session(&profile, &o, &mut up_rx, &down_tx, &stop).await;
+                let why = session(&profile, &o, &mut up_rx, &down_tx, &pending, &stop).await;
                 connected.store(false, Ordering::Relaxed);
                 let _ = o.p.disconnect().await;
                 last_note.clear();
@@ -386,6 +405,7 @@ async fn run(
         }
         // Writes queued for the lost connection are never sent later.
         while up_rx.try_recv().is_ok() {}
+        pending.store(0, Ordering::Relaxed);
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_micros(profile.timing.reconnect_period_us) {
             if stop.load(Ordering::Relaxed) {

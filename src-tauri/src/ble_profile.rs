@@ -96,6 +96,10 @@ pub struct BleProfile {
     pub down_uuid: u128,
     /// Largest write or notification, bytes.
     pub value_max: usize,
+    /// Write with a response (acknowledged, in order, paced by the
+    /// device) instead of without one. For a device whose link drops
+    /// unacknowledged writes sent faster than it carries them.
+    pub acknowledged_writes: bool,
     /// How packets are cut into values.
     pub framing: Framing,
     /// Pacing and supervision times.
@@ -111,6 +115,8 @@ struct RawProfile {
     up_uuid: String,
     down_uuid: String,
     value_max: u64,
+    #[serde(default)]
+    acknowledged_writes: bool,
     framing: RawFraming,
     timing: RawTiming,
 }
@@ -265,6 +271,7 @@ impl BleProfile {
             up_uuid: uuid(file, "up_uuid", &raw.up_uuid)?,
             down_uuid: uuid(file, "down_uuid", &raw.down_uuid)?,
             value_max,
+            acknowledged_writes: raw.acknowledged_writes,
             framing,
             timing,
         })

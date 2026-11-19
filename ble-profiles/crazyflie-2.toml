@@ -34,6 +34,17 @@ down_uuid = "00000204-1C7F-4F9E-947B-43B7C00A9A08"
 
 # Largest write or notification the device's BLE stack takes, bytes.
 value_max = 20
+# Writes with a response (acknowledged, in order) instead of without one.
+# Desk check 2026-11-19: with a response this device took under one value
+# a second and the link never came up, so it stays off. What that check
+# was after: written without a response at the first pacing (10 ms apart,
+# bursts of 4), about 26 values a second reached the vehicle and the rest
+# were dropped silently. Frames of one piece got through by being asked
+# again; the heartbeat and every command (two pieces or more) arrived cut
+# (4820 bytes up, 40 frames, 2 heartbeats in 75 s), so the vehicle could
+# not be armed or commanded over Bluetooth. The cure is the pacing under
+# [timing]: one value at a time, 45 ms apart.
+acknowledged_writes = false
 
 # How a packet of the device's own protocol is cut into BLE values, and how
 # MAVLink rides in it. "crtp" is implemented in code (src-tauri/src/
@@ -62,15 +73,21 @@ length_rule = "len-minus-one"
 [timing]
 # Send a packet (the null packet when nothing waits) at least once per this
 # period, us. The vehicle sends downlink only as an answer to what it
-# receives, so this is the floor of the downlink rate (50 slots/s).
-poll_period_us = 20000
-# Spacing of uplink packets, us: at most 100 packets/s on average.
-# UNVERIFIED: the writes per second the adapter and the device take are
-# unknown until the desk (plan section 5); the plan needs about 52.
-uplink_spacing_us = 10000
-# Packets that may go up back to back after a pause: the vehicle keeps at
-# most four answer credits; more in one burst would earn no downlink slot.
-uplink_burst = 4
+# receives, so this is the floor of the downlink rate. Measured
+# 2026-11-19 (writes without a response, heartbeats counted by the
+# vehicle of the 2 a second sent): 45 ms apart: 15 packets/s arrive,
+# heartbeats 1.8/s, the vehicle never without one for 3 s. 30 ms apart:
+# 26 packets/s but heartbeats 1.4/s and the vehicle reported "no ground
+# station heartbeat" three times in 95 s. 10 ms apart in bursts of 4:
+# almost none. OxiDeck calls the tunnel once per 33.3 ms pump tick, so
+# a period is in effect rounded up to a whole number of ticks: 45 ms
+# goes out every 66.7 ms (15 a second, which is what was measured).
+poll_period_us = 45000
+# Spacing of uplink packets, us (see the measurements above).
+uplink_spacing_us = 45000
+# Packets that may go up back to back after a pause. One: written back
+# to back they are the ones that get lost.
+uplink_burst = 1
 # No downlink packet for this long: the link is reported silent, us (the
 # vehicle's own radio timeout).
 silent_us = 1000000

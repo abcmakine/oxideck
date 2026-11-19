@@ -197,6 +197,13 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("log_reveal"); return null; } catch (e) { return String(e); }
     },
 
+    // The link in use, {kind: "none" | "mavlink" | "serial" | "ble", target},
+    // however it was opened (by hand or by OXIDECK_SOURCE); null outside the app.
+    async linkInfo() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("link_info"); } catch (e) { return null; }
+    },
+
     // Bluetooth LE: devices advertising nearby that match a device profile
     // ([{id, name, rssi, profile, choice}]: profile is the display name,
     // choice is what selectSource takes); listens about 2.5 s, connects
@@ -207,24 +214,37 @@ window.OxiBridge = (function () {
       catch (e) { return { error: String(e), devices: [] }; }
     },
 
-    // Hop panel. hopPing() tells the back end the page is alive (virtual
-    // sticks stop 300 ms after the last ping) and returns what the panel
-    // shows (null without a MAVLink source). The others resolve with null
-    // when done, else the reason.
+    // Hop panel. hopPing() tells the back end the page is alive (a running
+    // flight lands when the page stops answering; virtual sticks stop 300 ms
+    // after the last ping) and returns what the panel shows (null without a
+    // MAVLink source). The others resolve with null when done, else the
+    // reason. flightTakeoff starts the commanded flight; hopStart and
+    // sticks drive the kept stick hop (no control in the page).
     async hopPing() {
       if (!hasTauri) return null;
       try { return await tauri.core.invoke("hop_ping"); } catch (e) { return null; }
+    },
+    // s: { method: "thrust" | "height", heightM, holdS, thrustPct, rampS, thrustHoldS }.
+    async flightTakeoff(s) {
+      if (!hasTauri) return "Take off needs the OxiDeck app";
+      try {
+        await tauri.core.invoke("flight_takeoff", {
+          method: s.method, heightM: s.heightM, holdS: s.holdS,
+          thrustPct: s.thrustPct, rampS: s.rampS, thrustHoldS: s.thrustHoldS,
+        });
+        return null;
+      } catch (e) { return String(e); }
     },
     async hopStart(heightM, hoverS, climbS) {
       if (!hasTauri) return "The hop needs the OxiDeck app";
       try { await tauri.core.invoke("hop_start", { heightM, hoverS, climbS }); return null; } catch (e) { return String(e); }
     },
     async hopLand() {
-      if (!hasTauri) return "The hop needs the OxiDeck app";
+      if (!hasTauri) return "Land needs the OxiDeck app";
       try { await tauri.core.invoke("hop_land"); return null; } catch (e) { return String(e); }
     },
     async hopKill() {
-      if (!hasTauri) return "KILL needs the OxiDeck app";
+      if (!hasTauri) return "Stop motors needs the OxiDeck app";
       try { await tauri.core.invoke("hop_kill"); return null; } catch (e) { return String(e); }
     },
     async sticks(on) {

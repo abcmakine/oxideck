@@ -66,31 +66,91 @@ screenshots.
 ### FLIGHT
 
 - **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial` / `ble`,
+  which follow the link in use: `syncLink()` asks the back end
+  (`link_info`, `Hub::link_choice`) whenever the frame's source changes,
+  so a connection made at start-up with `OXIDECK_SOURCE` shows its kind
+  and target in the pickers and in the status bar ("Connected · serial
+  COM7") like one made by hand;
   `#source-port`, `#source-addr` or `#source-ble` (Bluetooth LE: the
   Device list; there is no Scan button), `#btn-connect`), MOTORS (`#btn-arm`
   with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
-  `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-sticks`,
-  `#btn-hop-start` with a `confirm()` naming height, hover and climb cap,
-  `#btn-hop-land`; the group `#hop-group` is hidden unless the page flies
-  the vehicle, see the hop panel), VIEW (`#btn-follow`,
-  `#btn-clear-trail`).
+  `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-hop-start`
+  "Take off" with a `confirm()` naming what the selected way does: the
+  thrust hop's ceiling, ramp and hold, or the height and hold time, and
+  that the vehicle drifts without a position sensor, `#btn-hop-land` "Land";
+  the group `#hop-group` is hidden unless the page flies the vehicle, see
+  the hop panel), VIEW (`#btn-follow`, `#btn-clear-trail`).
 - **Hop panel** (`#hop-panel`, right of the 3D view, under the view
-  cube): `hopTick()` calls `OxiBridge.hopPing()` every 100 ms, which keeps
-  the virtual sticks alive in the back end (they stop 300 ms after the
-  last ping) and returns the `HopPanel`; `showHop(p)` writes the phase,
-  step, height (`?` when older than 0.6 s), battery, link quality, stick
-  rate, the abort reason or warning (`#hop-why`) and why Take off is not
-  available (`#hop-blocked`), and enables the HOP buttons. The settings
-  inputs (`#hop-h`, `#hop-t`, `#hop-c`) are range-checked again in the
-  back end. The HOP group and the panel show only on a tunnel link
-  (a Bluetooth LE link), or while sticks or a hop are running: a
-  vehicle with its own RC on a serial or UDP link does not get them.
-  The stop control (`#hop-kill`, labelled "Stop motors", an ordinary
-  small button in the panel; no status-bar copy, nothing large or red)
-  shows only while sticks stream or a hop runs, and is one press
-  without a dialog. Nothing here has been tried
-  on a real vehicle.
+  cube): the **commanded flight** (back end `flight.rs`) in one of two
+  ways, chosen with the selector `#hop-method` ("Way"):
+  - **Thrust hop** (the default; for a vehicle without a trusted height
+    near the ground, Oxipilot ADR-0024 6.7): Take off arms, sends
+    Oxipilot's thrust hop (`COMMAND_LONG` 31012: param1 the ceiling, the
+    level motor command `(0, 1]`, param2 the ramp, param3 the hold) until it is answered (or
+    the vehicle's `thrust hop: to ...` line arrives), then only watches:
+    the armed flag, the link, the mode (it must stay Stabilize), the tilt
+    (20 deg) and the vehicle's `thrust hop ...` / `TILT CUT-OFF ...` lines.
+    No height is read. The vehicle ramps down and disarms by itself; the
+    phase ends Landed, with the vehicle's line as the reason when it ended
+    the hop for another reason than its plan (link lost, battery, tilt
+    cut-off). Land during the hop sends `NAV_LAND`: the vehicle ramps down
+    from where it is. With the link down nothing can be sent: the panel
+    says the vehicle ramps the hop down by itself 3 s after the last
+    heartbeat. Inputs: Motor command (`#hop-pct`, the ceiling, 1..100 % of the motor
+    range; it is the command every motor gets, not a thrust fraction, and
+    does not use `THR_HOVER`, default 20), Ramp
+    (`#hop-ramp`, 0.2..5 s, default 1.5), Hold (`#hop-th`, 0..10 s,
+    default 1). `#hop-capnote` warns before the press when the vehicle
+    reports its bench profile on and the ceiling is above its cap (50 %,
+    `flight::BENCH_CAP_PCT`, a mirror of the vehicle's `BENCH_MOTOR_MAX`:
+    the vehicle clamps it), and lists the pre-flight items the thrust hop
+    takes as warnings instead of blocks (an uncalibrated accelerometer;
+    measured on the Crazyflie: about 0.3 deg of level error); the height
+    take-off still blocks on them. **Open (2026-11-19, first free hops on
+    the Crazyflie):** the hop's tilt rule (`TILT_LIMIT_RAD`, 20 deg) ends
+    the hop by disarming, which on a 1.5 s hold dropped the vehicle from
+    the air (21 deg); it should send Land (the vehicle ramps down) instead
+    of disarming in the air.
+  - **Height take-off**: Take off arms,
+  sends the vehicle's own take-off (`NAV_TAKEOFF`, the height in param7),
+  holds for the hold time while OxiDeck watches the height and the link,
+  then sends Land (`NAV_LAND`) and waits for the vehicle to disarm; every
+  command is repeated until the vehicle answers (3 tries). No stick is
+  streamed. `hopTick()` calls `OxiBridge.hopPing()` every 100 ms (the back
+  end lands a running flight when the page stops pinging) and gets the
+  `HopPanel`; `showHop(p)` writes the phase (`#hop-phase`: Idle, Arming,
+  Hop sent, Hopping, Take-off, Climbing, Holding, Landing, Link lost,
+  Stopping, and the ends
+  Landed, Ended, Stopped), the step with the try number of a repeated
+  command, the reported height (`?` when older than 1 s), battery, link
+  quality, the reason or warning (`#hop-why`: the vehicle's refusal text
+  when it refuses, "link lost: ... lands by itself" when the transport is
+  down), why Take off is not available for the selected way
+  (`#hop-blocked`: `start_blocked` for the thrust hop, `height_start_blocked`
+  for the height take-off), and enables the
+  buttons. The height take-off's inputs are Height (`#hop-h`, 0.05..1.0 m, default 0.1) and
+  Hold (`#hop-t`, 1..10 s, default 3), range-checked again in the back
+  end. `#hop-rcneed` says plainly when the vehicle's `RC_NEED` is 1 (it
+  arms only with RC frames: a transmitter or virtual sticks are still
+  needed for arming; OxiDeck never changes the parameter), when the
+  vehicle has no `RC_NEED`, and when the height is over its `TKO_ALT_MAX`
+  (the vehicle clamps it). `#hop-drift`, always shown: the take-off holds
+  height, not position, so with no position sensor the vehicle drifts
+  sideways. **Land** works at any time while the vehicle is armed (also
+  with no flight running) and while a flight runs, except with the link
+  down or the motors being stopped. The HOP group and the panel show only
+  on a tunnel link (a Bluetooth LE link), for a vehicle whose `RC_NEED`
+  is 0, or while a flight, sticks or a stick hop run: a vehicle with its
+  own RC on a serial or UDP link does not get them. The stop control
+  (`#hop-kill`, labelled "Stop motors", an ordinary small button in the
+  panel; no status-bar copy, nothing large or red) shows while the
+  vehicle is armed or a flight runs, and is one press without a dialog
+  (a forced disarm repeated until the vehicle reports disarmed). The
+  stick-driven hop and the Sticks switch have no control in the page any
+  more (2026-11-19); their bridge calls (`hopStart`, `sticks`) and back
+  end stay, and the panel shows a stick hop's state if one runs. Nothing
+  here has been tried on a real vehicle.
 - **Device list** (`scanBle`, `#source-ble`): Bluetooth LE is one more
   entry of the Source list and its second field is the Device list, the
   way serial's is the Port list. A scan (about 2.5 s) starts when
@@ -236,14 +296,33 @@ armed.
   order as `[name, forward, right, spin]`. A self-check at load
   (`frameErrors`: unit arms, positions and spins summing to zero) disables
   the card if a table is wrong.
-- `OUTn_FUNC` = -1 means the board default: `defaultOut(k)` resolves it
-  (quad X follows Betaflight's numbering, others output n → motor n).
+- `OUTn_FUNC` = -1 means the board file's motor order, which OxiDeck
+  cannot read: `defaultOut(k)` is its guess for the picture (quad X follows
+  Betaflight's numbering, others output n → motor n) and the card says so
+  while any output is -1. **Open:** with `OUTn_FUNC` -1 the picture cannot
+  know the board file's order (the Crazyflie's is 1, 4, 2, 3), so it can
+  show a wrong order until the outputs are set to explicit positions. *Reversed* (`MOT_REV`) only acts on outputs that
+  carry digital ESC commands; on brushed outputs it does nothing (the board
+  file states the spin), and the card says so.
   `assignMotor(k, pos)` gives output k the position and gives the output
   that had it k's old position, writing both explicitly.
 - Motor test: `startSpin(k)` sends `motorTest(k, throttle, 0.5)` at once
   and every 250 ms; `stopSpin()` (pointer up or cancel, window blur,
   leaving the section, unticking the safety box, an error) sends throttle
   0. Leaving the Motors section always resets the safety box.
+
+### Tuning
+
+| Card | Shows | Uses |
+|---|---|---|
+| TUNING (`vh-tuning`, `tuning()`) | Number fields for the rate gains (`RATE_RP_P/I/D`, `RATE_Y_P/I`), the two gyro cut-offs (`GYRO_LPF_HZ`, `GYRO_DLPF_HZ`) and the hover thrust (`THR_HOVER`), introduced as "parameters to look at if the base values do not hold"; a line saying whether the hover thrust is still at the base value 0.5 (nothing learned yet) or has been set or learned; a symptom / parameter / direction table (`TUNING_HINTS`), as the autopilot's first flight and tuning page | Parameters above through `numField` (live write, `.livenum`) and `liveSave()`; a missing parameter drops its field, none at all shows "not reported" |
+
+The hints are generic: no vehicle, preset or per-vehicle value is in the
+page or the code. The same `hoverUnlearned()` check adds a note to the
+pre-flight checklist card: a new vehicle's first flight should be in
+Stabilize, a few seconds of hover above 1 m, so the hover thrust is
+learned before height hold or a commanded take-off (a thrust hop does not
+learn it). The note disappears once `THR_HOVER` differs from 0.5.
 
 ### Sensors
 

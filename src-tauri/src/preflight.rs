@@ -466,6 +466,13 @@ impl Preflight {
         }
     }
 
+    /// The vehicle says this boot runs its bench profile (its `BENCH
+    /// PROFILE` status line came lately): Remote ID not needed, the motors
+    /// capped at [`crate::flight::BENCH_CAP_PCT`], the arm timed.
+    pub fn bench_profile(&self, now_us: u64) -> bool {
+        self.line(now_us, "bench").is_ok()
+    }
+
     /// Fresh RC, or the reason (state, text) it cannot be used.
     fn fresh_rc(&self, now_us: u64) -> Result<RcSample, (CheckState, String)> {
         match self.rc {
@@ -578,7 +585,7 @@ impl Preflight {
         items.push(self.param_store(now));
         items.push(self.load(now));
         items.push(calibration(v.params));
-        items.push(self.rc_item(now));
+        items.push(self.rc_item(now, v.params));
         items.push(self.switches(now, v.params));
         items.push(self.throttle(now, v.params));
         items.push(self.level(now));
@@ -718,7 +725,27 @@ impl Preflight {
         }
     }
 
-    fn rc_item(&self, now: u64) -> CheckItem {
+    fn rc_item(&self, now: u64, params: Option<&BTreeMap<String, f32>>) -> CheckItem {
+        let mk = |s, r: String| item("rc", "RC receiver", "RC_CHANNELS", s, r);
+        let it = self.rc_frames(now);
+        // `RC_NEED` 0: the vehicle arms and flies without RC frames (the
+        // ground station's heartbeat supervises it), so none is not a
+        // fault; frames that do arrive are still shown.
+        let not_needed = params
+            .and_then(|p| p.get("RC_NEED"))
+            .is_some_and(|v| *v == 0.0);
+        if not_needed && it.state != Ready {
+            return mk(
+                Ready,
+                "no RC frames, not needed: RC_NEED 0 (the ground station's heartbeat supervises the flight)"
+                    .into(),
+            );
+        }
+        it
+    }
+
+    /// The RC item from the frames alone.
+    fn rc_frames(&self, now: u64) -> CheckItem {
         let mk = |s, r: String| item("rc", "RC receiver", "RC_CHANNELS", s, r);
         match self.fresh_rc(now) {
             // No RC_CHANNELS (the radio link sends none): the SYS_STATUS
@@ -986,7 +1013,7 @@ impl Preflight {
         mk(
             Unknown,
             if self.line(now, "bench").is_ok() {
-                "not reported over MAVLink; the vehicle says the bench profile is on (no Remote ID, motors capped)"
+                BENCH_ON_TEXT
             } else {
                 "not reported over MAVLink (Remote ID and fence state)"
             },
@@ -1061,6 +1088,10 @@ impl Preflight {
         }
     }
 }
+
+/// The compliance item's words while the vehicle's bench profile is on;
+/// the cap is [`crate::flight::BENCH_CAP_PCT`] (50 %, the vehicle's value).
+const BENCH_ON_TEXT: &str = "not reported over MAVLink; the vehicle says the bench profile is on (no Remote ID, motors capped at 50 %, arm timed to 60 s)";
 
 /// Items after `params` (shown as unknown without a link).
 const VEHICLE_ITEMS: [(&str, &str, &str); 15] = [

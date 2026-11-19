@@ -24,6 +24,25 @@ only their published protocol descriptions.
 > `crazyflie.rs` is now generic (`ble_profile.rs`, `crtp_tunnel.rs`). This
 > plan keeps its subject; the numbers it quotes are the file's.
 
+> **Note (2026-11-19, later): the take-off moved on board.** The vehicle
+> side changed its decision D2 from virtual sticks (option A) to the
+> commanded flight (option B; Oxipilot ADR-0024 section 6.6, book
+> `reference/mavlink.md` "Commanded flight without RC"): with `RC_NEED` 0
+> the vehicle arms without RC, takes off itself on `NAV_TAKEOFF` (param7
+> the height, clamped to `TKO_ALT_MAX`), holds in AltHold and lands on
+> `NAV_LAND`; the ground-station heartbeat supervises it (none within 3 s:
+> no arming; 3 s without one while armed: it lands by itself). OxiDeck
+> followed on branch `feat/commanded-flight`: the Hop panel's Take off is
+> now that sequence (`src-tauri/src/flight.rs`: arm, take-off, hold for
+> the chosen time, Land, each command repeated until answered), no sticks
+> are streamed, the GCS heartbeat goes out at 2 Hz on every link (urgent
+> on the tunnel), and the panel says when `RC_NEED` is 1. The
+> virtual-stick sequence below (sections 2a and 4) is kept in code
+> (`hop.rs`, `sticks.rs`) and tests, without a control in the page. Where
+> this plan describes the take-off as a stick sequence, read it as the
+> history of option A; the book's commanded-flight section is the
+> contract.
+
 ## Goal and order
 
 The first goal is a **take-off, a short hover and a landing started from
@@ -40,6 +59,17 @@ receiver port [V:mavlink]), not as a Crazyflie special. Only the transport
 (Bluetooth LE + CRTP) is Crazyflie-specific.
 
 ## Implementation status
+
+**Desk check, 2026-11-19 (Crazyflie 2.1+ running Oxipilot, USB power,
+propellers off, read-only):** `examples/ble_scan.rs` found the vehicle
+(-53 dBm); with `OXIDECK_SOURCE=ble:<choice>` the link connected at the
+first try, the vehicle was found, status texts and telemetry arrived, the
+93 parameters listed completely in about 135 s and the link stayed up for
+the 140 s watched. So the UUIDs, the fragmenting and the tunnel marked
+UNVERIFIED in the profile hold for the read direction. Measured from the
+`.tlog`: about 1.4 kB/s down, `ATTITUDE` 6.4 Hz, `LOCAL_POSITION_NED`
+3.0 Hz, many sequence gaps: the vehicle sends more than the tunnel
+carries. Not tried: commands, virtual sticks, the hop, reconnecting.
 
 Built on 2026-11-18 (OxiDeck, host only). **Nothing below has talked to a
 real Crazyflie or a real Bluetooth adapter, and no hop has flown.** The
@@ -94,9 +124,10 @@ pre-flight item not ready (unknown items do not block, see Q6), no
    never load (every frame fails its CRC). Switching is one constant.
 3. Whether the stock nRF51 advertises the service UUID: the scan also
    takes devices named `Crazyflie…` / `Bitcraze…`.
-4. Rates: 10 ms uplink spacing (100 packets/s ceiling) and the 20 ms poll
-   are within the plan's ~52 writes/s; what the owner's adapter and the
-   nRF51 really take is unknown until the desk.
+4. Rates: this was planned as 10 ms uplink spacing and a 20 ms poll; the
+   desk check showed the nRF51 drops most of that, and the profile now
+   sets 45 ms for both, one value at a time
+   (`ble-profiles/crazyflie-2.toml`, `[timing]`).
 5. The climb throttle 700 (≈1 m/s in the SITL nano plant), the hover
    throttle at centre and the barometer's offset near the floor are SITL
    values (ADR-0024 CF8, CF9).
@@ -212,7 +243,7 @@ set on a nano vehicle"; the SITL hop sets exactly these [V:sitl]):
 
 | Parameter | Value | Why |
 |---|---|---|
-| `VEH_PROP_IN` | **1.77** | the nano class vehicle model (45 mm propellers); takes effect at the next boot |
+| `THR_HOVER` | learned | since ADR-0030 (PX4's rate loop) there is no vehicle model to set: the hover thrust is learned in a first Stabilize flight above 1 m and stored at disarm (`VEH_PROP_IN` is gone) |
 | `FS_HOLD_T` | **0** | on a link loss land at once: no hold over a small indoor area |
 
 `RC_TIMEOUT_T` keeps its default 0.5 s; the loop rate (500 Hz) comes from
@@ -394,6 +425,10 @@ Crazyradio disabled its BLE").
 
 ## 4. Take-off / land UI (any vehicle), and later the gamepad
 
+> **2026-11-19:** superseded for the take-off by the vehicle's own
+> `NAV_TAKEOFF` (see the note at the top); what follows is option A, kept
+> in `hop.rs`.
+
 ### Commanded flight panel (Stages 3..4)
 
 A FLIGHT ribbon group **AUTO**, the same for every Oxipilot vehicle that
@@ -435,7 +470,7 @@ by command number, so both paths end the same way.
 
 Before: battery in, **USB cable out** (the vehicle refuses to arm on USB
 power or while charging), BLE connected, parameters loaded with
-`VEH_PROP_IN` 1.77 and `FS_HOLD_T` 0, checklist without a *not ready*
+`FS_HOLD_T` 0, checklist without a *not ready*
 item. From connect on, OxiDeck streams sticks at 25 Hz with `x = y = r =
 0`, `z = 0`.
 
@@ -594,7 +629,7 @@ Vehicle side, Oxipilot repository, branch `feat/crazyflie-board`
 - [V:mavlink]: `docs/book/src/reference/mavlink.md` (radio transport,
   messages by side, board SYS_STATUS bits, commands, flight modes).
 - [V:params]: `docs/book/src/reference/parameters.md` (`RC_TIMEOUT_T`
-  0.5 s, `FS_HOLD_T`, `VEH_PROP_IN`; 83 core parameters).
+  0.5 s, `FS_HOLD_T`; the count has changed since).
 - [V:control]: `docs/book/src/subsystems/control.md`, "Values to set on a
   nano vehicle".
 - [V:failsafe]: `docs/book/src/subsystems/modes-and-failsafe.md` (arm

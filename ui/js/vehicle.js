@@ -124,6 +124,10 @@ window.OxiVehicle = (function () {
       }
       h += '<div class="pnote">Green only when every item is ready. <i>Unknown</i> means the vehicle does not report it (yet), or the report is older than its rotation; it never counts as ready. ' +
         "An arming refusal from the vehicle (\"arm refused: ...\") marks its item for 10 s; its pre-arm reason (\"prearm: ...\", every 2 s while it would refuse) marks it until the lines stop. The vehicle's own checks decide when you arm.</div>";
+      if (hoverUnlearned()) {
+        h += '<div class="pnote">A new vehicle\'s first flight should be in Stabilize, a few seconds of hover above 1 m, so the hover thrust is learned (<i>THR_HOVER</i> is still at its base value) before height hold or a commanded take-off. ' +
+          "A thrust hop does not learn it.</div>";
+      }
       return h;
     }
 
@@ -280,10 +284,11 @@ window.OxiVehicle = (function () {
       const R = motors.length > 4 ? 105 : 95;
       return motors.map(([name, fwd, right, dir], i) => [i + 1, name, 160 + right * R, 150 - fwd * R, dir]);
     }
-    // OUTn_FUNC = -1 as the vehicle resolves it: quad X follows Betaflight's
-    // printed numbering (M1 rear right, M2 front right, M3 rear left, M4
-    // front left); the other frames list their motors in Betaflight's order,
-    // so output n drives motor n.
+    // OUTn_FUNC = -1 means the board file's motor order, which OxiDeck cannot
+    // read. The picture assumes Betaflight's printed numbering for quad X (M1
+    // rear right, M2 front right, M3 rear left, M4 front left) and output n
+    // = motor n for the other frames; a board whose file says otherwise is
+    // found out by the motor test, which writes explicit positions.
     const defaultOut = (k) => (frameCode() === 0 ? [4, 1, 2, 3][k - 1] || 0 : k <= FRAMES[frameCode()][1].length ? k : 0);
     let propsOff = false;     // the safety switch; reset when the section is left
     let throttlePct = 5;
@@ -352,8 +357,12 @@ window.OxiVehicle = (function () {
         (unsaved.has("FRAME_TYPE") ? "<span>applies after <i>Save to the vehicle</i> (the vehicle restarts)</span>" : "") + "</div>";
       h += '<ol class="msteps"><li>Hold an output\'s button below and watch which motor turns.</li>' +
         "<li>Click that motor in the picture" + (lastSpun ? " (now: <b>M" + lastSpun + "</b>)" : "") + ".</li>" +
-        "<li>If it turned against the arrow, tick <i>reversed</i>. Then save and reboot.</li></ol>";
+        "<li>If it turned against the arrow, tick <i>reversed</i>. Then save and reboot. <i>Reversed</i> only acts on outputs that carry digital ESC commands; on brushed outputs it does nothing and the board file states the spin.</li></ol>";
       h += frameSvg(byPos);
+      if (outs.some((k) => val("OUT" + k + "_FUNC") === -1)) {
+        h += '<div class="pnote">An output set to -1 follows the motor order in the board file, which OxiDeck cannot read: the picture shows its guess for those. ' +
+          "Hold an output's button and click the motor that turned; that writes the position explicitly.</div>";
+      }
       if (bad.length) h += '<div class="mbad">Arming is refused until each motor has exactly one output: ' + esc(bad.join(", ")) + ".</div>";
       // Live outputs as the ESCs get them (SERVO_OUTPUT_RAW), also while
       // armed: move the sticks and watch which motors answer.
@@ -792,6 +801,57 @@ window.OxiVehicle = (function () {
         "<span>" + esc(blocked || gyroMsg || (lines.gyrocal ? "Vehicle: " + lines.gyrocal : "")) + "</span></div>";
       return h;
     }
+    // Tuning: the rate loop's gains, the two gyro filter cut-offs and the
+    // hover thrust, shown as "parameters to look at if the base values do
+    // not hold" (the vehicle flies the autopilot's base values as they are).
+    // Organised like the autopilot's tuning page: symptom, parameter,
+    // direction. Nothing here knows a vehicle: the hints are generic.
+    const TUNING_FIELDS = [
+      ["RATE_RP_P", "Roll/pitch rate P", 0.01],
+      ["RATE_RP_I", "Roll/pitch rate I", 0.01],
+      ["RATE_RP_D", "Roll/pitch rate D", 0.0005],
+      ["RATE_Y_P", "Yaw rate P", 0.01],
+      ["RATE_Y_I", "Yaw rate I", 0.01],
+      ["GYRO_LPF_HZ", "Gyro cut-off, Hz", 5],
+      ["GYRO_DLPF_HZ", "D-term cut-off, Hz", 5],
+      ["THR_HOVER", "Hover thrust", 0.01],
+    ];
+    const TUNING_HINTS = [
+      ["Fast wobble or buzz on roll/pitch, motors hot", "RATE_RP_P, RATE_RP_D", "lower, in steps of about 20 %"],
+      ["The same, and the log shows the noise passing the filters", "GYRO_LPF_HZ, GYRO_DLPF_HZ", "a small, stiff frame wants higher cut-offs (less lag), a large or flexible one lower"],
+      ["Slow, mushy response, overshoot after a stick release", "RATE_RP_P, RATE_RP_I", "higher, in steps of about 20 %"],
+      ["Leans after lift-off and slides", "RATE_RP_I", "higher (balance the battery first)"],
+      ["Turns slowly in yaw, heading drifts", "RATE_Y_I, RATE_Y_P", "higher"],
+      ["Yaw oscillates", "RATE_Y_P", "lower"],
+      ["Height hold or a commanded take-off sits on the ground, then jumps", "THR_HOVER", "set it near the motor command that hovers, or fly a first Stabilize hover"],
+      ["Height hold climbs hard after take-off", "THR_HOVER", "lower"],
+    ];
+    // PX4's default hover thrust. Still at it after a flight means nothing
+    // was learned yet (the vehicle writes the learned value at disarm).
+    const HOVER_DEFAULT = 0.5;
+    const hoverUnlearned = () => typeof params.THR_HOVER === "number" && Math.abs(params.THR_HOVER - HOVER_DEFAULT) < 1e-4;
+    function tuning() {
+      const have = TUNING_FIELDS.filter(([n]) => n in params);
+      if (!have.length) return row("Tuning", NA("no rate-loop parameters from the vehicle (firmware before ADR-0030, or parameters still loading)"));
+      let h = '<div class="pnote">The vehicle flies the autopilot\'s base values as they are. These are the parameters to look at <b>if the base values do not hold</b>; ' +
+        "change one at a time, a step of about 20 %, and fly again.</div>";
+      h += '<div class="rates"><div class="rcol"><b>Rate loop</b>';
+      for (const [n, label, step] of have.slice(0, 5)) h += numField(n, label, step);
+      h += '</div><div class="rcol"><b>Filters and hover</b>';
+      for (const [n, label, step] of have.slice(5)) h += numField(n, label, step);
+      h += "</div></div>";
+      if ("THR_HOVER" in params) {
+        h += '<div class="pnote">Hover thrust is the motor command that holds the vehicle in a hover. The vehicle learns it in flight and writes it at disarm; ' +
+          (hoverUnlearned() ? "it is still at the base value (<b>" + HOVER_DEFAULT + "</b>), so nothing has been learned yet." : "now <b>" + fmt(params.THR_HOVER) + "</b>, not the base value, so it was set or learned.") + "</div>";
+      }
+      h += liveSave();
+      h += '<table class="thints"><thead><tr><th>Symptom</th><th>Parameter</th><th>Direction</th></tr></thead><tbody>';
+      for (const [sym, par, dir] of TUNING_HINTS) h += "<tr><td>" + esc(sym) + "</td><td>" + esc(par) + "</td><td>" + esc(dir) + "</td></tr>";
+      h += "</tbody></table>";
+      h += '<div class="pnote">The rate gains act at once; the filter cut-offs take effect at the next start and are refused while armed. A change is stored with <i>Save to the vehicle</i>. ' +
+        "The autopilot's tuning page lists typical values for several vehicle classes.</div>";
+      return h;
+    }
     function rates() {
       if (!("ACRO_RATE" in params)) return row("Rates", NA("no ACRO_RATE from the vehicle (yet)"));
       const live = linked() && frame.rc_count > 0;
@@ -817,7 +877,7 @@ window.OxiVehicle = (function () {
       const t = e.target;
       if (t.classList && t.classList.contains("livenum")) {
         const v = Number(t.value);
-        if (Number.isFinite(v)) { sendLive(t.dataset.name, v); key = ""; shownHtml["vh-rates"] = null; render(); }
+        if (Number.isFinite(v)) { sendLive(t.dataset.name, v); key = ""; shownHtml["vh-rates"] = null; shownHtml["vh-tuning"] = null; render(); }
       }
     });
 
@@ -1110,6 +1170,7 @@ window.OxiVehicle = (function () {
       put("vh-rc", rcInput());
       put("vh-modes", modes());
       put("vh-rates", rates());
+      put("vh-tuning", tuning());
       put("vh-gyro", gyro());
       put("vh-accel", accel());
       put("vh-motors", motors());

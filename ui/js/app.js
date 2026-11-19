@@ -15,6 +15,10 @@
   // Same names as the back end's FlightMode::label.
   const MODE_LABEL = { Disarmed: "Disarmed", Manual: "Manual", Stabilize: "Stabilize", AltHold: "Altitude hold",
     PositionHold: "Position hold", Land: "Land", ReturnToLaunch: "Return", Mission: "Mission", SafetyOverride: "Safety override" };
+  const LINK_KIND = { mavlink: "UDP", serial: "serial", ble: "Bluetooth" };
+  // A Bluetooth choice is "<profile>:<device id>"; the bar shows the device.
+  const linkTarget = (i) => (i.kind === "ble" ? i.target.slice(i.target.indexOf(":") + 1) : i.target);
+  let linkInfo = null;
   const LINK_LABEL = { Connected: "Connected", Waiting: "Waiting for data", Disconnected: "No link" };
   const NOT_REPORTED = '<b class="na">not reported</b>';
 
@@ -216,7 +220,8 @@
     $("st-gnss").className = "dot" + (rep(f, "gnss") ? (f.gnss_sats >= 8 ? " ok" : " warn") : "");
     // status bar: always the latest frame
     const lf = history[history.length - 1];
-    $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + lf.source;
+    $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + (lf.source !== "none" && linkInfo && linkInfo.kind !== "none"
+      ? LINK_KIND[linkInfo.kind] + (linkInfo.target ? " " + linkTarget(linkInfo) : "") : lf.source);
     $("sb-link-dot").className = "dot " + (lf.link === "Connected" ? "ok" : lf.link === "Waiting" ? "warn" : "bad");
     const lon = isLive(lf);
     $("sb-mode").textContent = lon && rep(lf, "mode") ? MODE_LABEL[lf.mode] || lf.mode : "-";
@@ -242,12 +247,34 @@
   }
 
   let pending = false;
+  // The connection group follows the link in use, however it was opened:
+  // a connection made at start-up (OXIDECK_SOURCE) shows its kind and target
+  // in the pickers as one made by hand does. Asked when the source changes.
+  async function syncLink() {
+    const i = await window.OxiBridge.linkInfo();
+    if (!i) return;
+    linkInfo = i;
+    if (i.kind === "none") return;
+    const sel = $("source-select");
+    if (sel.value !== i.kind) { sel.value = i.kind; sel.dispatchEvent(new Event("change")); }
+    if (i.kind === "serial") {
+      const p = $("source-port");
+      if (![...p.options].some((o) => o.value === i.target)) p.add(new Option(i.target, i.target));
+      p.value = i.target;
+    } else if (i.kind === "ble") {
+      const b = $("source-ble");
+      if (![...b.options].some((o) => o.value === i.target)) b.add(new Option(linkTarget(i) + " (connected)", i.target));
+      b.value = i.target;
+    } else $("source-addr").value = i.target;
+  }
   function onFrame(f) {
     // Time can go back when the source changes: reset the history.
     if (lastFrame && (f.time_us < lastFrame.time_us || f.source !== lastFrame.source)) {
       history.length = 0; view.clearTrail(); setLive(true);
     }
+    const sourceChanged = !lastFrame || f.source !== lastFrame.source;
     lastFrame = f;
+    if (sourceChanged) syncLink();
     showLink(f);
     history.push(f);
     if (history.length > HISTORY_MAX) { history.shift(); if (cursor > 0) cursor--; }
@@ -403,73 +430,124 @@
   $("source-ble").addEventListener("mousedown", scanBle);
   $("source-ble").addEventListener("focus", scanBle);
 
-  // ---------- hop panel ----------
-  // The page pings the back end every 100 ms: virtual sticks go out only
-  // while it does (300 ms), so a frozen or closed page stops them and the
-  // vehicle runs its RC-loss landing. The answer is what the panel shows.
+  // ---------- hop panel (the commanded flight) ----------
+  // The page pings the back end every 100 ms (the back end lands a running
+  // flight when the page stops answering; the kept stick hop also needs
+  // it). The answer is what the panel shows. Take off runs the commanded
+  // flight: arm, the vehicle's own take-off, hold, Land; no sticks.
+  const FLIGHT_PHASE = { Idle: "Idle", Arming: "Arming", HopStarting: "Hop sent", Hopping: "Hopping",
+    TakingOff: "Take-off", Climbing: "Climbing",
+    Holding: "Holding", Landing: "Landing", LinkLost: "Link lost", StoppingMotors: "Stopping",
+    Landed: "Landed", Aborted: "Ended", MotorsStopped: "Stopped" };
   const HOP_PHASE = { Idle: "Idle", Arming: "Arming", AltHold: "AltHold", Climb: "Climb", Hover: "Hover",
-    Land: "Landing", Done: "Done", Aborted: "Aborted", Kill: "KILL", Killed: "Killed" };
+    Land: "Landing", Done: "Done", Aborted: "Aborted", Kill: "Stopping", Killed: "Stopped" };
   let hop = null;
+  // What RC_NEED means for the commanded flight, in words (null: nothing to say).
+  function rcNeedNote(p) {
+    if (p.rc_need === 1) return "RC_NEED is 1 on the vehicle: it arms only with RC frames, so the commanded flight still needs a transmitter " +
+      "(or virtual sticks) for arming. OxiDeck does not change the parameter; set RC_NEED 0 yourself (VEHICLE → Parameters) to fly without RC.";
+    if (p.rc_need == null && p.params_complete) return "The vehicle has no RC_NEED parameter: its firmware may not know the commanded take-off.";
+    if (p.rc_need != null && p.rc_need !== 0) return "RC_NEED is " + p.rc_need + " on the vehicle.";
+    return null;
+  }
   function showHop(p) {
     hop = p;
-    // The hop controls belong to a vehicle flown from here: a tunnel link
-    // (p.link), or sticks or a hop already running. On a plain serial or
-    // UDP link to a vehicle with its own RC they stay out of the way, and
-    // KILL shows only while this page is the vehicle's RC.
-    const open = !!p && (!!p.link || p.sticks_on || p.hop.active);
-    const flying = open && (p.sticks_on || p.hop.active || p.hop.phase === "Kill");
+    // The panel belongs to a vehicle flown from here: a tunnel link
+    // (p.link), a vehicle that needs no RC (RC_NEED 0), or a flight, a stick
+    // hop or sticks already running. On a plain serial or UDP link to a
+    // vehicle with its own RC it stays out of the way.
+    const stick = !!p && p.hop.active;
+    const open = !!p && (!!p.link || p.rc_need === 0 || p.sticks_on || stick || p.flight.active);
     $("hop-panel").hidden = !open;
     $("hop-group").hidden = !open;
-    $("hop-kill").hidden = !flying;
-    $("btn-sticks").disabled = !open;
-    $("btn-hop-start").disabled = !open || !!p.start_blocked;
-    $("btn-hop-land").disabled = !open || !p.hop.active || p.hop.phase === "Land" || p.hop.phase === "Kill";
     if (!open) return;
-    $("btn-sticks").classList.toggle("active", p.sticks_on);
-    $("hop-panel").classList.toggle("active", p.hop.active);
-    $("hop-phase").textContent = HOP_PHASE[p.hop.phase] || p.hop.phase;
-    $("hop-step").textContent = p.hop.step;
-    $("hop-height").textContent = p.height_m == null ? "-" : p.height_m.toFixed(2) + (p.height_age_s > 0.6 ? "?" : "");
+    const st = stick ? p.hop : p.flight;
+    const ph = st.phase;
+    // Land: any time while armed, or while the flight runs and can send.
+    const landable = stick ? !["Land", "Kill"].includes(ph)
+      : (p.armed || p.flight.active) && !["LinkLost", "StoppingMotors"].includes(ph);
+    $("hop-kill").hidden = !(p.armed || st.active);
+    const thrust = $("hop-method").value === "thrust";
+    $("hop-thrust-set").hidden = !thrust;
+    $("hop-height-set").hidden = thrust;
+    $("hop-drift").textContent = thrust
+      ? "The thrust hop is open loop: no height, no position. Above the hover it keeps climbing until the ramp down; it drifts with its trim and the air. Tether or net, nobody near it."
+      : "The take-off holds height only (AltHold), not position: with no position sensor the vehicle drifts sideways. Tether or net, nobody near it.";
+    const startBlocked = thrust ? p.start_blocked : p.height_start_blocked;
+    $("btn-hop-start").disabled = !!startBlocked;
+    $("btn-hop-land").disabled = !landable;
+    $("hop-panel").classList.toggle("active", st.active);
+    $("hop-phase").textContent = stick ? "Stick hop: " + (HOP_PHASE[ph] || ph) : (FLIGHT_PHASE[ph] || ph);
+    let step = st.step;
+    if (!stick && st.tries > 1) step += " (try " + st.tries + ")";
+    $("hop-step").textContent = step;
+    $("hop-height").textContent = p.height_m == null ? "-" : p.height_m.toFixed(2) + (p.height_age_s > 1.0 ? "?" : "");
     $("hop-batt").textContent = p.battery_v == null ? "-" : p.battery_v.toFixed(2);
     $("hop-link").textContent = p.link ? (p.link.connected ? (p.link.quality_pct == null ? "-" : String(p.link.quality_pct)) : "off") : "n/a";
-    $("hop-sticks").textContent = p.sticks_streaming ? String(p.sticks_hz) : "off";
-    const why = [p.hop.reason, p.hop.warning].filter(Boolean).join(" · ");
+    const why = [st.reason, st.warning].filter(Boolean).join(" · ");
     $("hop-why").hidden = !why;
     $("hop-why").textContent = why;
-    $("hop-why").classList.toggle("bad", ["Aborted", "Kill", "Killed"].includes(p.hop.phase) || !!p.hop.warning);
-    const blocked = !p.hop.active && p.start_blocked;
+    $("hop-why").classList.toggle("bad", ["Aborted", "LinkLost", "StoppingMotors", "MotorsStopped", "Kill", "Killed"].includes(ph) || !!st.warning);
+    const blocked = !st.active && startBlocked;
     $("hop-blocked").hidden = !blocked;
-    $("hop-blocked").textContent = blocked ? "Take off not available: " + p.start_blocked : "";
+    $("hop-blocked").textContent = blocked ? "Take off not available: " + startBlocked : "";
+    // The thrust hop's warnings before the press: waived pre-flight items,
+    // a ceiling over the vehicle's bench cap (BENCH_CAP_PCT in the back
+    // end mirrors the vehicle's 50 %).
+    const pct = Number($("hop-pct").value);
+    const cap = [];
+    if (thrust && !st.active && (p.start_warnings || []).length) cap.push("Warning, not a block for the thrust hop: " + p.start_warnings.join("; ") + ".");
+    if (thrust && p.bench_profile && pct > p.bench_cap_pct) {
+      cap.push("The vehicle reports its bench profile on: it caps the motors at " + p.bench_cap_pct.toFixed(0) + " %, so the " + pct.toFixed(0) + " % ceiling is clamped to it.");
+    }
+    $("hop-capnote").hidden = !cap.length;
+    $("hop-capnote").textContent = cap.join(" ");
+    const h = Number($("hop-h").value);
+    let note = rcNeedNote(p);
+    if (!thrust && p.tko_alt_max_m != null && h > p.tko_alt_max_m) {
+      note = [note, "The vehicle clamps the take-off to TKO_ALT_MAX " + p.tko_alt_max_m.toFixed(2) + " m."].filter(Boolean).join(" ");
+    }
+    $("hop-rcneed").hidden = !note;
+    $("hop-rcneed").textContent = note || "";
   }
   async function hopTick() {
     showHop(await window.OxiBridge.hopPing());
   }
   setInterval(hopTick, 100);
-  async function kill() {
-    // An emergency: one press, no dialog.
+  async function stopMotors() {
+    // One press, no dialog: the motors stop at once.
     const err = await window.OxiBridge.hopKill();
-    if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "KILL: " + err }]);
+    if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "Stop motors: " + err }]);
     hopTick();
   }
-  $("hop-kill").addEventListener("click", kill);
-  $("btn-sticks").addEventListener("click", async () => {
-    if (!hop) return;
-    await window.OxiBridge.sticks(!hop.sticks_on);
-    hopTick();
-  });
+  $("hop-kill").addEventListener("click", stopMotors);
   $("btn-hop-land").addEventListener("click", async () => {
     const err = await window.OxiBridge.hopLand();
-    if (err) console.warn(err);
+    if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "Land: " + err }]);
     hopTick();
   });
   $("btn-hop-start").addEventListener("click", async () => {
-    const h = Number($("hop-h").value), t = Number($("hop-t").value), c = Number($("hop-c").value);
-    if (!confirm("Take off, hover, land?\n\n" +
-      "Climb to " + h.toFixed(2) + " m on the reported height (at most " + c.toFixed(1) + " s of climb; timed when no height arrives), " +
-      "hover " + t.toFixed(0) + " s, then Land.\n\n" +
-      "Nothing in OxiDeck's hop has been tried on a real vehicle. Net or tether, nobody near the propellers, USB cable out. KILL stops the motors at once.")) return;
-    const err = await window.OxiBridge.hopStart(h, t, c);
-    if (err) console.warn(err);
+    const h = Number($("hop-h").value), t = Number($("hop-t").value);
+    const pct = Number($("hop-pct").value), ramp = Number($("hop-ramp").value), th = Number($("hop-th").value);
+    const thrust = $("hop-method").value === "thrust";
+    const ask = thrust
+      ? "Thrust hop?\n\n" +
+        "Arm, then the vehicle ramps its motors from idle to a motor command of " + pct.toFixed(0) + " % over " + ramp.toFixed(1) + " s, holds " +
+        th.toFixed(1) + " s, ramps down as fast and disarms by itself. No height is used: below the hover it stays on the ground, " +
+        "above it it climbs until the ramp down.\n\n" +
+        "Land makes the vehicle ramp down at once; Stop motors stops them at once. If the link drops the vehicle ramps down by itself after 3 s. " +
+        "Nothing in OxiDeck's thrust hop has been tried on a real vehicle. Net or tether, nobody near the propellers."
+      : "Take off, hold, land?\n\n" +
+        "Arm, then the vehicle takes off by itself to " + h.toFixed(2) + " m above the ground it stands on, " +
+        "holds " + t.toFixed(0) + " s, then OxiDeck sends Land and waits for the disarm.\n\n" +
+        "It holds height, not position: with no position sensor it drifts sideways. " +
+        "Nothing in OxiDeck's commanded flight has been tried on a real vehicle. Net or tether, nobody near the propellers, USB cable out. " +
+        "Land works at any time; Stop motors stops them at once.";
+    if (!confirm(ask)) return;
+    const err = await window.OxiBridge.flightTakeoff({
+      method: thrust ? "thrust" : "height", heightM: h, holdS: t, thrustPct: pct, rampS: ramp, thrustHoldS: th,
+    });
+    if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "Take off: " + err }]);
     hopTick();
   });
 

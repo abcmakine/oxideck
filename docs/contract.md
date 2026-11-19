@@ -20,7 +20,7 @@ Code: `src-tauri/src/mavlink_link.rs` (back end), `ui/js/vehicle.js`
 | Our ids | system 255 (`GCS_SYSTEM_ID`), component 190 |
 | UDP | listens on `0.0.0.0:14550` by default (`DEFAULT_LISTEN`); sends only to the address the vehicle's own messages come from |
 | Serial | 115 200 baud (irrelevant for USB CDC), DTR raised, 1 ms read timeout; reopened by name every second while no data arrives |
-| GCS heartbeat | 1 Hz, `MAV_TYPE_GCS`, `MAV_AUTOPILOT_INVALID`, `MAV_STATE_ACTIVE` |
+| GCS heartbeat | 2 Hz, `MAV_TYPE_GCS`, `MAV_AUTOPILOT_INVALID`, `MAV_STATE_ACTIVE` (a vehicle with `RC_NEED` 0 needs one within 3 s to arm, and lands after 3 s without one) |
 | Vehicle | the sender of the first HEARTBEAT that is not `MAV_TYPE_GCS` and not `MAV_AUTOPILOT_INVALID`; from then on only that system id is accepted; commands target its `(system, component)` |
 
 ## Messages consumed
@@ -51,7 +51,7 @@ Everything else is decoded, written to the `.tlog` and otherwise ignored.
 
 | Message | When |
 |---|---|
-| `HEARTBEAT` | 1 Hz once a peer (UDP) or port (serial) exists |
+| `HEARTBEAT` | 2 Hz while a peer (UDP), port (serial) or tunnel (Bluetooth; an urgent frame there) exists, whatever else is being sent |
 | `PARAM_REQUEST_LIST` | When the vehicle is first seen, and again whenever 1.5 s pass without progress and no index is known to be missing; on *Reload* (`request_params`); after an accelerometer calibration |
 | `PARAM_REQUEST_READ` | Up to 16 missing indices (by index, empty `param_id`) after 1.5 s without progress |
 | `PARAM_SET` | `set_param`; `param_type` is the one the vehicle reported for that name (`REAL32` if unknown). To component 157: a drop, a checkbox or a selector on VEHICLE → Video / OSD (`osd_place`, `osd_set`), `param_type` from its table |
@@ -91,6 +91,9 @@ vehicle; unlisted params are 0.
 | `Disarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 0 | none |
 | `ForceDisarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 21196 (forced: the motors stop even in the air) | none; UI: offered only after a Disarm was DENIED, behind a `confirm()` |
 | `SetMode(m)` | `DO_SET_MODE` (176) | p1 1 (custom mode enabled), p2 = custom mode | not `SafetyOverride`, not `Disarmed`; parameter list complete; UI: Land only while armed and linked |
+| `Takeoff { height_m }` | `NAV_TAKEOFF` (22) | p7 the height above the ground the vehicle stands on, m | a positive number; parameter list complete; the commanded flight's gate (Hop panel) |
+| `ThrustHop { ceiling, ramp_s, hold_s }` | `MAV_CMD_USER_3` (31012, Oxipilot's thrust hop, ADR-0024 6.7) | p1 the ceiling, the level motor command `(0, 1]`; p2 the ramp, s; p3 the hold, s | ceiling in (0, 1], ramp and hold numbers (the vehicle clamps ramp 0.2..5 s, hold 0..10 s, the ceiling to its bench cap); parameter list complete; the commanded flight's gate with the thrust hop (Hop panel) |
+| `Land` | `NAV_LAND` (21) | none (during a thrust hop: the vehicle ramps down; ACK ACCEPTED, the mode stays Stabilize) | none (never waits for the parameters) |
 | `RebootToBootloader` | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | p1 3 | none (UI asks for confirmation) |
 | `SaveParams` | `PREFLIGHT_STORAGE` (245) | p1 1 | parameter list complete; the bridge waits 400 ms after ACCEPTED for a second answer |
 | `CalibrateGyro` | `PREFLIGHT_CALIBRATION` (241) | p1 1 | UI: linked and disarmed |
@@ -121,7 +124,8 @@ missing):
 | Switches and modes | `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH` (0 none, 1..16), `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`, `RC_MAP_YAW` (1..16), `RC_MODE1`..`RC_MODE6` (1..6) |
 | Rates | `ACRO_RATE`, `ACRO_EXPO`, `ACRO_YAW_RATE`, `ACRO_EXPO_Y` |
 | Accelerometer | `ACC_OFF_X/Y/Z`, `ACC_SCALE_X/Y/Z` |
-| Motors | `OUT1_FUNC` .. `OUT8_FUNC` (-1 board default, 0 none, 1..8 position), `FRAME_TYPE` (0..5), `MOT_REV` (bit per output) |
+| Motors | `OUT1_FUNC` .. `OUT8_FUNC` (-1 the board file's motor order, 0 none, 1..8 position), `FRAME_TYPE` (0..5), `MOT_REV` (bit per output; digital ESC outputs only, no effect on brushed ones) |
+| Tuning | `RATE_RP_P`, `RATE_RP_I`, `RATE_RP_D`, `RATE_Y_P`, `RATE_Y_I` (the rate loop, live writes), `GYRO_LPF_HZ`, `GYRO_DLPF_HZ` (cut-offs, disarmed only, from the next boot), `THR_HOVER` (hover thrust, 0.1..0.8, default 0.5: still at 0.5 means nothing was learned yet; the vehicle writes the learned value at disarm). The page has no value of its own for any of them |
 | VTX | `VTX_POWER`, `VTX_PROTO` (0..2), `VTX_BAND` (0 leave, 1..5 A B E F R), `VTX_CHANNEL`, `VTX_FREQ` (0 = use band/channel), `VTX_LEVEL` (0 = by power), `VTX_LOW_DISARM`, `VTX_PIT` |
 
 Expectations: the vehicle answers every `PARAM_SET` with a `PARAM_VALUE`
@@ -176,6 +180,7 @@ in the last column):
 | `gyrocal` | `gyro calibration done`, `gyro calibration failed: vehicle moved` | `notices.rs` |
 | `accside` | `accel cal <k>/6: <side> done [<6 x/- flags>]`, flags in the order level, upside down, nose up, nose down, left, right | `notices.rs` |
 | `acccal` | `accel calibration done: Save to keep it`, `accel calibration failed: nothing changed` | `notices.rs` |
+| `hop` | `thrust hop: to <pct>%, ramp <s> s, hold <s> s` (started), `thrust hop: <hold done\|Land\|link lost\|battery critical\|attitude lost>, ramping down`, `thrust hop ended: <disarmed\|another mode took over>`; `TILT CUT-OFF: <deg> deg, motors stopped` (critical): read by the commanded flight's thrust hop (the start, the vehicle's reason for an early end) | `oxi_report` (`hop_started_text`, `hop_ended_text`, `tilt_cutoff_text`), sent by `notices.rs` and the SITL bridge |
 
 Severity: 0..3 (emergency..error) is logged as `Failsafe`, the rest as
 `Link`. A line of a kind already seen (kind = text without digits + an
@@ -218,7 +223,7 @@ to its item is the one for refusals, plus `arm switch` (switches) and
 | Level | ATTITUDE | tilt (from roll and pitch) at most 30 deg | no ATTITUDE, stale (1 s), NaN |
 | Motor outputs | `FRAME_TYPE`, `OUT1..8_FUNC` (-1 resolved as the vehicle does) | each motor of the frame has exactly one output | a parameter missing |
 | Estimator | SYS_STATUS bits `3D_GYRO` / `3D_ACCEL` (an unhealthy one is not ready), `MAV_SYS_STATUS_AHRS`, else the pre-arm bit | AHRS present, enabled, healthy; or the pre-arm bit healthy (the core's checks include it) | neither bit reported |
-| Compliance | SYS_STATUS pre-arm bit; `BENCH PROFILE` line (reason only) | pre-arm bit healthy | otherwise |
+| Compliance | SYS_STATUS pre-arm bit; `BENCH PROFILE` line (reason only: "the bench profile is on (no Remote ID, motors capped at 50 %, arm timed to 60 s)"; also the thrust hop's bench-cap warning) | pre-arm bit healthy | otherwise |
 | Battery | SYS_STATUS bit `MAV_SYS_STATUS_SENSOR_BATTERY`, voltage, remaining | battery bit present, enabled, healthy (fresh, 3 s) | no SYS_STATUS; a voltage without the battery bit |
 | Vehicle's own checks | SYS_STATUS bit `MAV_SYS_STATUS_PREARM_CHECK` | present, enabled, healthy | no SYS_STATUS or no pre-arm bit |
 
@@ -295,7 +300,9 @@ support it).
 |---|---|---|
 | Link counts as lost | 2 s without a vehicle message (`LINK_TIMEOUT_US`) | `mavlink_link.rs` |
 | On link loss | parameter list dropped and read again; UI clears STATUSTEXT lines, pending and unsaved writes | `step`, `vehicle.js update` |
-| GCS heartbeat | 1 s (`HEARTBEAT_PERIOD_US`) | `mavlink_link.rs` |
+| GCS heartbeat | 0.5 s (`HEARTBEAT_PERIOD_US`) | `mavlink_link.rs` |
+| Commanded flight: tries per command | 3 (`SEND_TRIES`), the next one after a NoAnswer | `flight.rs` |
+| Thrust hop defaults and bounds | ceiling 20 % (1..100), ramp 1.5 s (0.2..5), hold 1 s (0..10); bench cap 50 % (`BENCH_CAP_PCT`, the vehicle's value); overrun warning 5 s after the planned end (`HOP_OVERRUN_US`) | `flight.rs` |
 | COMMAND_ACK wait | 1.5 s (`ACK_TIMEOUT_US`), restarted by `IN_PROGRESS` | `mavlink_link.rs` |
 | Bridge gives up on a ticket | 4 s (`ANSWER_WAIT_MS`) | `bridge.js` |
 | Second answer after an accepted save / bootloader reboot | matched for 1 s (`SECOND_ACK_WINDOW_US`); the bridge waits 400 ms (`SECOND_ANSWER_MS`) | `mavlink_link.rs`, `bridge.js` |
@@ -344,8 +351,10 @@ and the roadmap statements once listed here have been corrected.
    OxiDeck also matches a `no SmartAudio answer` wording the firmware does
    not send.
 5. **Not used by OxiDeck** although in the contract: `SET_MODE`,
-   `MANUAL_CONTROL`, `NAV_TAKEOFF`, `NAV_LAND`, `MISSION_START`,
-   `USER_1` (ESC beep), the mission protocol.
+   `MISSION_START`, `USER_1` (ESC beep), the mission protocol;
+   `MANUAL_CONTROL` only by the stick-driven hop, which has no control in
+   the page since 2026-11-19 (the commanded flight uses `NAV_TAKEOFF` and
+   `NAV_LAND`).
 6. **Unknown parameter names get no answer** (contract). OxiDeck's live
    writes report "no answer" after 2.5 s; the Parameters page and
    *Save and reboot* send without waiting for an echo, so a write to an

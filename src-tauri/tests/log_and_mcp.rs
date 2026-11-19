@@ -151,7 +151,8 @@ fn mcp_initialize_and_tools_are_read_only() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names.len(), 6);
+    assert_eq!(names.len(), 7);
+    assert!(names.contains(&"get_flight_status"));
     for n in &names {
         for verb in [
             "arm",
