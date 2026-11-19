@@ -66,6 +66,11 @@ screenshots.
 ### FLIGHT
 
 - **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial` / `ble`,
+  which follow the link in use: `syncLink()` asks the back end
+  (`link_info`, `Hub::link_choice`) whenever the frame's source changes,
+  so a connection made at start-up with `OXIDECK_SOURCE` shows its kind
+  and target in the pickers and in the status bar ("Connected · serial
+  COM7") like one made by hand;
   `#source-port`, `#source-addr` or `#source-ble` (Bluetooth LE: the
   Device list; there is no Scan button), `#btn-connect`), MOTORS (`#btn-arm`
   with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
@@ -81,8 +86,8 @@ screenshots.
   ways, chosen with the selector `#hop-method` ("Way"):
   - **Thrust hop** (the default; for a vehicle without a trusted height
     near the ground, Oxipilot ADR-0024 6.7): Take off arms, sends
-    Oxipilot's thrust hop (`COMMAND_LONG` 31012: param1 the ceiling as a
-    fraction, param2 the ramp, param3 the hold) until it is answered (or
+    Oxipilot's thrust hop (`COMMAND_LONG` 31012: param1 the ceiling, the
+    level motor command `(0, 1]`, param2 the ramp, param3 the hold) until it is answered (or
     the vehicle's `thrust hop: to ...` line arrives), then only watches:
     the armed flag, the link, the mode (it must stay Stabilize), the tilt
     (20 deg) and the vehicle's `thrust hop ...` / `TILT CUT-OFF ...` lines.
@@ -92,7 +97,9 @@ screenshots.
     cut-off). Land during the hop sends `NAV_LAND`: the vehicle ramps down
     from where it is. With the link down nothing can be sent: the panel
     says the vehicle ramps the hop down by itself 3 s after the last
-    heartbeat. Inputs: Ceiling (`#hop-pct`, 1..100 %, default 20), Ramp
+    heartbeat. Inputs: Motor command (`#hop-pct`, the ceiling, 1..100 % of the motor
+    range; it is the command every motor gets, not a thrust fraction, and
+    does not use `THR_HOVER`, default 20), Ramp
     (`#hop-ramp`, 0.2..5 s, default 1.5), Hold (`#hop-th`, 0..10 s,
     default 1). `#hop-capnote` warns before the press when the vehicle
     reports its bench profile on and the ceiling is above its cap (50 %,
@@ -285,14 +292,31 @@ armed.
   order as `[name, forward, right, spin]`. A self-check at load
   (`frameErrors`: unit arms, positions and spins summing to zero) disables
   the card if a table is wrong.
-- `OUTn_FUNC` = -1 means the board default: `defaultOut(k)` resolves it
-  (quad X follows Betaflight's numbering, others output n → motor n).
+- `OUTn_FUNC` = -1 means the board file's motor order, which OxiDeck
+  cannot read: `defaultOut(k)` is its guess for the picture (quad X follows
+  Betaflight's numbering, others output n → motor n) and the card says so
+  while any output is -1. *Reversed* (`MOT_REV`) only acts on outputs that
+  carry digital ESC commands; on brushed outputs it does nothing (the board
+  file states the spin), and the card says so.
   `assignMotor(k, pos)` gives output k the position and gives the output
   that had it k's old position, writing both explicitly.
 - Motor test: `startSpin(k)` sends `motorTest(k, throttle, 0.5)` at once
   and every 250 ms; `stopSpin()` (pointer up or cancel, window blur,
   leaving the section, unticking the safety box, an error) sends throttle
   0. Leaving the Motors section always resets the safety box.
+
+### Tuning
+
+| Card | Shows | Uses |
+|---|---|---|
+| TUNING (`vh-tuning`, `tuning()`) | Number fields for the rate gains (`RATE_RP_P/I/D`, `RATE_Y_P/I`), the two gyro cut-offs (`GYRO_LPF_HZ`, `GYRO_DLPF_HZ`) and the hover thrust (`THR_HOVER`), introduced as "parameters to look at if the base values do not hold"; a line saying whether the hover thrust is still at the base value 0.5 (nothing learned yet) or has been set or learned; a symptom / parameter / direction table (`TUNING_HINTS`), as the autopilot's first flight and tuning page | Parameters above through `numField` (live write, `.livenum`) and `liveSave()`; a missing parameter drops its field, none at all shows "not reported" |
+
+The hints are generic: no vehicle, preset or per-vehicle value is in the
+page or the code. The same `hoverUnlearned()` check adds a note to the
+pre-flight checklist card: a new vehicle's first flight should be in
+Stabilize, a few seconds of hover above 1 m, so the hover thrust is
+learned before height hold or a commanded take-off (a thrust hop does not
+learn it). The note disappears once `THR_HOVER` differs from 0.5.
 
 ### Sensors
 

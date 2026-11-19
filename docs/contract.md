@@ -124,7 +124,8 @@ missing):
 | Switches and modes | `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH` (0 none, 1..16), `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`, `RC_MAP_YAW` (1..16), `RC_MODE1`..`RC_MODE6` (1..6) |
 | Rates | `ACRO_RATE`, `ACRO_EXPO`, `ACRO_YAW_RATE`, `ACRO_EXPO_Y` |
 | Accelerometer | `ACC_OFF_X/Y/Z`, `ACC_SCALE_X/Y/Z` |
-| Motors | `OUT1_FUNC` .. `OUT8_FUNC` (-1 board default, 0 none, 1..8 position), `FRAME_TYPE` (0..5), `MOT_REV` (bit per output) |
+| Motors | `OUT1_FUNC` .. `OUT8_FUNC` (-1 the board file's motor order, 0 none, 1..8 position), `FRAME_TYPE` (0..5), `MOT_REV` (bit per output; digital ESC outputs only, no effect on brushed ones) |
+| Tuning | `RATE_RP_P`, `RATE_RP_I`, `RATE_RP_D`, `RATE_Y_P`, `RATE_Y_I` (the rate loop, live writes), `GYRO_LPF_HZ`, `GYRO_DLPF_HZ` (cut-offs, disarmed only, from the next boot), `THR_HOVER` (hover thrust, 0.1..0.8, default 0.5: still at 0.5 means nothing was learned yet; the vehicle writes the learned value at disarm). The page has no value of its own for any of them |
 | VTX | `VTX_POWER`, `VTX_PROTO` (0..2), `VTX_BAND` (0 leave, 1..5 A B E F R), `VTX_CHANNEL`, `VTX_FREQ` (0 = use band/channel), `VTX_LEVEL` (0 = by power), `VTX_LOW_DISARM`, `VTX_PIT` |
 
 Expectations: the vehicle answers every `PARAM_SET` with a `PARAM_VALUE`

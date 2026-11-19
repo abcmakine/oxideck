@@ -564,3 +564,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .osd-lhead { font-size: 10px; letter-spacing: .06em; color: var(--text-faint); cursor: default; border-bottom: 1px solid var(--line-soft); }
 .osd-lhead:hover { background: none; }
 .osd-empty { padding: 14px 12px; }
+
+/* Vehicle > Tuning: symptom, parameter, direction. */
+.thints { width: 100%; border-collapse: collapse; margin: 6px 0; font-size: 12px; }
+.thints th { text-align: left; font-weight: 400; font-size: 10px; letter-spacing: .1em; color: var(--text-faint); padding: 4px 12px; }
+.thints td { padding: 3px 12px; vertical-align: top; color: var(--text-dim); border-top: 1px solid var(--line-soft); }
+.thints td:nth-child(2) { font-family: var(--mono); color: var(--text); white-space: nowrap; }

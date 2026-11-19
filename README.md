@@ -169,7 +169,8 @@ installed or changed on the system. With real MinGW binutils (`as`,
 - **Take off** (HOP group) has two ways, chosen in the Hop panel
   ("Way"). The **thrust hop** is the default (for a vehicle without a
   trusted height near the ground, Oxipilot ADR-0024 6.7): a confirmation
-  with the ceiling (percent of the motor range, default 20, 1..100), the
+  with the motor command it ramps to (the ceiling: percent of the motor
+  range, default 20, 1..100; not a thrust fraction), the
   ramp (1.5 s, 0.2..5) and the hold (1 s, 0..10), then OxiDeck arms and
   sends the vehicle's thrust hop (`COMMAND_LONG` 31012) until answered;
   the vehicle ramps its motors up, holds, ramps down and disarms by
@@ -348,12 +349,25 @@ end stay as they are.
      repeated every 250 ms with a 0.5 s timeout, so a lost link stops the
      motor) and click the motor that turned in the picture: that output
      gets that motor (`OUTn_FUNC`), swapping with the output that had it;
-  4. tick *reversed* (`MOT_REV`) when it turned against the arrow.
+  4. tick *reversed* (`MOT_REV`) when it turned against the arrow (digital
+     ESC outputs only: on brushed outputs it does nothing, and the board
+     file states the spin).
 
   Changes go to the vehicle at once; *Save to the vehicle* stores them.
   The frame tables are a copy of the vehicle's
   (`core_vehicle::Frame::geometry`); a self-check at start disables the
   section if a table is not a balanced frame.
+- **Tuning** (Oxipilot ADR-0030), VEHICLE → *Tuning*: the autopilot flies
+  PX4's base values as they are; this section shows the parameters to look
+  at if they do not hold: the rate gains (`RATE_RP_P/I/D`, `RATE_Y_P/I`),
+  the two gyro cut-offs (`GYRO_LPF_HZ`, `GYRO_DLPF_HZ`) and the hover
+  thrust (`THR_HOVER`, learned in flight and stored at disarm; the page
+  says whether it is still at the base value), with a symptom, parameter,
+  direction table. Nothing in it is specific to a vehicle: no presets, no
+  per-vehicle values. While `THR_HOVER` is still at the base value the
+  pre-flight card adds a note: a new vehicle's first flight should be in
+  Stabilize, a few seconds of hover above 1 m, so the hover thrust is
+  learned before height hold or a commanded take-off.
 - **Switches and flight modes** (Oxipilot ADR-0015, ADR-0017), VEHICLE →
   *Radio*, as in QGroundControl: each function (Arm, Flight mode, Return,
   Kill) and each stick has a channel; press *Detect* and move the switch
@@ -466,8 +480,9 @@ end stay as they are.
   no motor test and no mission upload. Without the variable the interface
   is read-only, as before.
 - **Source at start-up:** `OXIDECK_SOURCE=serial:COM7` (or
-  `mavlink:0.0.0.0:14550`) connects without a click, for unattended bench
-  runs.
+  `ble:<choice>`, `mavlink:0.0.0.0:14550`) connects without a click, for
+  unattended bench runs. The connection bar then shows the link's kind and
+  target (pickers and status bar) as for a connection made by hand.
 - **WebView2 data folder:** `OXIDECK_WEBVIEW_DIR` forces one; otherwise
   the first writable candidate is used (`webview_dir.rs`).
 - **End-to-end test** against Oxipilot's SITL (other repository):

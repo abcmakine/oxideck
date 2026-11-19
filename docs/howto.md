@@ -334,7 +334,10 @@ window.__TAURI__ = (function () {
     P("RC_MODE1", 2), P("RC_MODE2", 3), P("RC_MODE3", 4), P("RC_MODE4", 1), P("RC_MODE5", 5), P("RC_MODE6", 6),
     P("ACRO_RATE", 200), P("ACRO_EXPO", 0.3), P("FRAME_TYPE", 0), P("MOT_REV", 0),
     P("OUT1_FUNC", -1), P("OUT2_FUNC", -1), P("OUT3_FUNC", -1), P("OUT4_FUNC", -1),
+    P("RATE_RP_P", 0.15), P("RATE_RP_I", 0.2), P("RATE_RP_D", 0.003), P("RATE_Y_P", 0.2), P("RATE_Y_I", 0.1),
+    P("GYRO_LPF_HZ", 60), P("GYRO_DLPF_HZ", 30), P("THR_HOVER", 0.5), // the Tuning section
   ];
+  let linkTarget = "";
   params.forEach((p, i) => { p.index = i; p.count = params.length; });
   const frame = () => ({
     time_us: Math.round(performance.now() * 1000), source, link: source === "none" ? "Disconnected" : "Connected",
@@ -366,7 +369,10 @@ window.__TAURI__ = (function () {
       case "serial_ports": return ["COM7"];
       case "params": return params.map((p) => ({ ...p }));
       case "request_params": return null;
-      case "select_source": source = args.kind === "none" ? "none" : args.kind === "serial" ? "mavlink-serial" : "mavlink-udp"; return null;
+      case "select_source":
+        source = args.kind === "none" ? "none" : args.kind === "serial" ? "mavlink-serial" : "mavlink-udp";
+        linkTarget = { kind: args.kind, target: args.addr || "" }; return null;
+      case "link_info": return linkTarget || { kind: "none", target: "" }; // the connection bar's kind and target
       case "set_param": {
         const p = params.find((x) => x.name === args.name);
         if (!p) throw "unknown parameter " + args.name;
