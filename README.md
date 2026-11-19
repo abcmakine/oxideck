@@ -31,7 +31,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
 | [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
-| [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan: Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with kill and keep-alive, later gamepad flight (the device's numbers are in `ble-profiles/crazyflie-2.toml`) |
+| [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan: Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with Stop motors and the heartbeat as keep-alive (take-off on board since 2026-11-19), later gamepad flight (the device's numbers are in `ble-profiles/crazyflie-2.toml`) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
 
 ## Screen layout
@@ -138,9 +138,9 @@ installed or changed on the system. With real MinGW binutils (`as`,
 ### Bluetooth LE and the hop
 
 > **Warning: nothing in this section has been tried on a real vehicle.**
-> The Bluetooth link, the virtual sticks and the take-off / hover / land
-> sequence are built and tested only against a fake carrier and a fake
-> vehicle on the host. Several protocol details are assumptions until a
+> The Bluetooth link reads a real vehicle on the desk; commands, the
+> take-off / hold / land sequence and Stop motors are built and tested
+> only against a fake carrier and a fake vehicle on the host. Several protocol details are assumptions until a
 > device is on the desk ([docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md#implementation-status)).
 > Do the desk checks below **with the propellers off** before any hop,
 > and fly the first hops tethered or over a net, at 0.3 m, with nobody
@@ -159,34 +159,48 @@ installed or changed on the system. With real MinGW binutils (`as`,
   while charging); the stock radio firmware's BLE stops working after
   some other radio traffic until the device is power-cycled. The link is
   unauthenticated: fly only where nobody else can connect.
-- **Virtual sticks** (*Sticks* in the HOP group, on by default for this
-  source): `MANUAL_CONTROL` at 25 Hz, centred with the throttle down,
-  only while the OxiDeck page is open and responsive. They are the
-  vehicle's RC: when they stop (Sticks off, window closed or frozen,
-  Bluetooth lost) the vehicle declares RC lost after 0.5 s and lands by
-  itself (set `FS_HOLD_T` 0 and `VEH_PROP_IN` 1.77 on the vehicle).
+- **The vehicle flies itself** (since 2026-11-19, Oxipilot ADR-0024 D2
+  option B): with the vehicle parameter `RC_NEED` 0 it arms without any
+  RC, takes off on `NAV_TAKEOFF` and lands on `NAV_LAND`; OxiDeck's
+  ground-station heartbeat (2 Hz, on every link, from connect to close)
+  is what keeps it flying: 3 s without one and it lands by itself. With
+  `RC_NEED` 1 it still arms only with RC frames; the Hop panel says so and
+  OxiDeck never changes the parameter.
 - **Take off** (HOP group) asks for a confirmation with the height
-  (default 0.3 m), the hover time (3 s) and the climb cap (0.3 s), then
-  arms, switches to AltHold, climbs on the reported height (the timed
-  climb when none arrives), hovers, lands and waits for the vehicle to
-  disarm. It is enabled only when the vehicle reports its arming checks
-  passed, no pre-flight item is not ready (items the link cannot report
-  stay "unknown" and do not block), no `prearm:` reason, streaming sticks and the vehicle disarmed; it never repeats
-  itself. Any refusal, lost telemetry, stale height, tilt over 20 deg,
-  lost link or timeout lands the vehicle (or ends before arming). The Hop
-  panel in the 3D view shows the phase, height, battery, link quality,
-  stick rate and the reason of any abort.
-- **KILL** (HOP group, Hop panel and status bar, in every tab): one
-  press, no dialog: a forced disarm repeated every 100 ms until the
-  vehicle reports disarmed (2 s at most). The motors stop at once; a
-  flying vehicle falls.
+  (default 0.3 m, 0.2..1.0) and the hold time (3 s, 1..10), then arms,
+  sends the take-off, watches the reported height while the vehicle
+  climbs and holds, sends Land and waits for the vehicle to disarm. Every
+  command is repeated until the vehicle answers (3 tries). It is enabled
+  only with a live link, the vehicle disarmed, its arming checks passed,
+  no pre-flight item not ready (items the link cannot report stay
+  "unknown" and do not block), no `prearm:` reason, the parameter list
+  complete and no virtual sticks (the vehicle would take them as its
+  transmitter); it never repeats itself. A refusal, no answer, lost
+  telemetry, a stale height, a tilt over 20 deg, a height 0.3 m over the
+  target or the vehicle leaving AltHold lands it; with the link down
+  nothing can be sent and the panel says the vehicle lands by itself.
+  **Land** works at any time while the vehicle is armed. The Hop panel in
+  the 3D view shows the phase, height, battery, link quality, the
+  vehicle's refusal text and a reminder that with no position sensor the
+  vehicle drifts sideways (it holds height only).
+- **Stop motors** (an ordinary button in the Hop panel, shown while the
+  vehicle is armed or a flight runs): one press, no dialog: a forced
+  disarm repeated every 100 ms until the vehicle reports disarmed (2 s at
+  most). The motors stop at once; a flying vehicle falls.
+- The **stick-driven hop** (virtual sticks, `MANUAL_CONTROL` at 25 Hz, the
+  ground station closing the height loop) is kept in the back end
+  (`hop.rs`, `sticks.rs`, the `hop_start` / `sticks_enable` commands) with
+  its tests, but has no control in the page; virtual sticks are off on
+  every link.
 - **Desk checks first (props off, USB out, battery in):** the Device list
   shows the vehicle with its profile name; telemetry and the status lines arrive; the parameter list
-  loads completely; link quality near 100 % and sticks at 25 Hz in the Hop
-  panel; the pre-flight card turns green; Arm and KILL work; Sticks off
-  makes the vehicle report RC lost and disarm on the ground; USB in makes
-  arming refuse with `charging or on USB power: unplug`; a power cycle
-  reconnects by itself.
+  loads completely; link quality near 100 % in the Hop panel; the
+  pre-flight card turns green; Take off with the propellers off runs
+  Arming, Take-off, Climbing (the height does not come: a warning after
+  6 s, then the hold), Holding, Landing, Landed; Land and Stop motors
+  work; closing OxiDeck while armed makes the vehicle land and disarm by
+  itself within about 3 s; USB in makes arming refuse with `charging or
+  on USB power: unplug`; a power cycle reconnects by itself.
 
 ## Architecture in brief
 
@@ -221,9 +235,11 @@ default, SITL) or a serial / USB port (Oxipilot firmware on a board). It:
   UDP, replies go to the address that vehicle sends from, never to another
   ground station on the network;
 - reassembles frames split across serial reads (`FrameBuffer`);
-- sends a 1 Hz GCS HEARTBEAT and reports "waiting" after 2 s without data;
-- gives every `COMMAND_LONG` (arm, disarm, forced disarm, mode, motor
-  test, save, calibration, bootloader reboot) a ticket and waits 1.5 s for
+- sends a 2 Hz GCS HEARTBEAT while a link is open and reports "waiting"
+  after 2 s without data;
+- gives every `COMMAND_LONG` (arm, disarm, forced disarm, mode, take-off,
+  land, motor test, save, calibration, bootloader reboot) a ticket and
+  waits 1.5 s for
   its `COMMAND_ACK`. The answer (accepted, denied, failed, unsupported, or
   no answer) goes to the event log and to the UI, which reports a command
   as done only when the vehicle accepted it; a second answer refusing an
@@ -248,12 +264,13 @@ end stay as they are.
 | `src-tauri/src/ble_profile.rs` | The profile type, TOML parsing with validation (errors name the file), the bundled profiles (`include_str!`, checked against the directory by a test) and matching a device to a profile. |
 | `src-tauri/src/crtp_tunnel.rs` | The `crtp` framing and MAVLink in a CRTP tunnel, numbers from the profile: BLE fragmentation, pieces, null-packet polling, urgent frames, link quality and silence (pure), the `GattCarrier` trait and `CarrierLink`. |
 | `src-tauri/src/ble_link.rs` | The Bluetooth LE carrier on `btleplug`: scan, connect, notifications, writes, reconnect. Talks to the vehicle; never run against hardware yet. |
-| `src-tauri/src/sticks.rs` | Virtual sticks timing (`MANUAL_CONTROL` at 25 Hz, the page-alive rule). |
-| `src-tauri/src/hop.rs` | The take-off / hover / land state machine with its limits and abort rules; pure, time as an argument. |
+| `src-tauri/src/flight.rs` | The commanded flight (the Hop panel's Take off): arm, the vehicle's own take-off, hold, land, each command repeated until answered, every failure ending in a defined way; pure, time as an argument. |
+| `src-tauri/src/sticks.rs` | Virtual sticks timing (`MANUAL_CONTROL` at 25 Hz, the page-alive rule); used by the stick-driven hop only. |
+| `src-tauri/src/hop.rs` | The stick-driven take-off / hover / land state machine with its limits and abort rules (kept, no control in the page); pure, time as an argument. |
 | `src-tauri/src/preflight.rs` | The pre-flight checklist: each readiness item (ready / not ready / unknown, with the reason) from HEARTBEAT, STATUSTEXT lines and arming refusals, RC_CHANNELS, ATTITUDE, SYS_STATUS and the parameters. Pure logic, time as an argument. |
 | `src-tauri/src/vehicle_logs.rs` | Listing and downloading the vehicle's flight logs with the MAVLink LOG_* protocol: retries of missing chunks, cancel, armed refusal. A state machine without I/O; the MAVLink source feeds it and writes the file. |
 | `src-tauri/src/recorder.rs` | The GCS log of each connection: `.tlog` (every MAVLink message received or sent) and `.events.txt`, under `Documents/OxiDeck/logs`. Arming is refused without it. |
-| `src-tauri/src/mcp.rs` | Read-only AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, logs. It cannot command the vehicle. |
+| `src-tauri/src/mcp.rs` | AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, the pre-flight card, the Hop panel, logs, read-only; bench commands only when OxiDeck is started with `OXIDECK_MCP_COMMANDS=1` (the list: [architecture.md](docs/architecture.md#mcp-server)). |
 | `src-tauri/src/webview_dir.rs` | Chooses a writable WebView2 data folder (probing candidates) so a locked default folder does not stop the window from opening. |
 | `src-tauri/build.rs` | Runs `tauri_build::build()` and links the Windows resource (manifest) into the test binaries. |
 | `src-tauri/tauri.conf.json` | Window (`main`, created by code: `create: false`), CSP, `frontendDist: ../ui`, `withGlobalTauri: true` (gives the UI `window.__TAURI__`). |
@@ -261,7 +278,8 @@ end stay as they are.
 | `src-tauri/tests/birim.rs` | Unit tests: telemetry types, MAVLink decoding, frames split across reads, COMMAND_ACK matching and timeouts, STATUSTEXT repeats, other GCS ignored, hub. |
 | `src-tauri/tests/log_and_mcp.rs` | The GCS log files, the arming interlock without a log, and the MCP server over a real socket. |
 | `src-tauri/tests/preflight_and_logs.rs` | The checklist logic (missing, stale and refused data never "ready") and the log download against a fake vehicle that drops and reorders chunks, also end to end over UDP. |
-| `src-tauri/tests/ble_and_hop.rs` | BLE fragmentation, the tunnel, sticks timing, every abort path of the hop, and end-to-end runs through a fake carrier against a fake vehicle (pre-arm report, charging refusal, height, landing, link loss, kill). |
+| `src-tauri/tests/ble_and_hop.rs` | BLE fragmentation, the tunnel, sticks timing, every abort path of the stick hop, and end-to-end runs through a fake carrier against a fake vehicle (pre-arm report, charging refusal, height, landing, link loss, kill; the commanded flight, the heartbeat during a parameter download, a lost ACK, `RC_NEED`). |
+| `src-tauri/tests/flight.rs` | The commanded flight state machine against a fake vehicle: answers, refusals, retries, the idle disarm, link loss, Land and Stop motors in every phase. |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
 | `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, VEHICLE sections, status bar. |
 | `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
@@ -523,9 +541,9 @@ built (VEHICLE → Logs); they are saved as the vehicle stores them.
 
 - MAVLink tested against Oxipilot's SITL (end-to-end test) and against
   Oxipilot firmware on a GEPRC F405 over USB (attitude, boot status).
-- Bluetooth LE, the virtual sticks and the hop are host-tested
-  only: never run against a real adapter or vehicle
-  ([Bluetooth LE and the hop](#bluetooth-le-and-the-hop)).
+- Bluetooth LE reads a real vehicle on the desk; commands over it, the
+  commanded flight and the kept stick hop are host-tested only: never
+  flown ([Bluetooth LE and the hop](#bluetooth-le-and-the-hop)).
 - No map (local NED grid); latitude/longitude are not shown.
 - MISSION tab is a local design: plans are not uploaded yet; parameters are
   editable.

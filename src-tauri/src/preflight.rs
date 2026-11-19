@@ -578,7 +578,7 @@ impl Preflight {
         items.push(self.param_store(now));
         items.push(self.load(now));
         items.push(calibration(v.params));
-        items.push(self.rc_item(now));
+        items.push(self.rc_item(now, v.params));
         items.push(self.switches(now, v.params));
         items.push(self.throttle(now, v.params));
         items.push(self.level(now));
@@ -718,7 +718,27 @@ impl Preflight {
         }
     }
 
-    fn rc_item(&self, now: u64) -> CheckItem {
+    fn rc_item(&self, now: u64, params: Option<&BTreeMap<String, f32>>) -> CheckItem {
+        let mk = |s, r: String| item("rc", "RC receiver", "RC_CHANNELS", s, r);
+        let it = self.rc_frames(now);
+        // `RC_NEED` 0: the vehicle arms and flies without RC frames (the
+        // ground station's heartbeat supervises it), so none is not a
+        // fault; frames that do arrive are still shown.
+        let not_needed = params
+            .and_then(|p| p.get("RC_NEED"))
+            .is_some_and(|v| *v == 0.0);
+        if not_needed && it.state != Ready {
+            return mk(
+                Ready,
+                "no RC frames, not needed: RC_NEED 0 (the ground station's heartbeat supervises the flight)"
+                    .into(),
+            );
+        }
+        it
+    }
+
+    /// The RC item from the frames alone.
+    fn rc_frames(&self, now: u64) -> CheckItem {
         let mk = |s, r: String| item("rc", "RC receiver", "RC_CHANNELS", s, r);
         match self.fresh_rc(now) {
             // No RC_CHANNELS (the radio link sends none): the SYS_STATUS

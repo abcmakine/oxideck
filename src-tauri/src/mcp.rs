@@ -8,14 +8,15 @@
 //!
 //! Bench commands are an opt-in of the operator: when OxiDeck is started
 //! with `OXIDECK_MCP_COMMANDS=1` one more tool, `send_command`, appears
-//! (arm, disarm, forced disarm, mode, parameter set, save, gyro and
-//! accelerometer calibration). It is meant for bench work with the
-//! propellers off; every use is written to the event log as "AI (MCP)".
-//! There is deliberately no motor test and no mission upload, and a
-//! command passes the same checks as one from the window (GCS log
-//! interlock, parameters loaded). Commanding a flying aircraft through an
-//! AI would need a per-command confirmation by the operator; that is not
-//! built.
+//! (arm, disarm, forced disarm, mode, take-off, land, the Hop panel's
+//! commanded flight and Stop motors, parameter set, save, parameter read,
+//! gyro and accelerometer calibration; the list is in the tool's
+//! description). It is meant for bench work with the propellers off; every
+//! use is written to the event log as "AI (MCP)". There is deliberately no
+//! motor test and no mission upload, and a command passes the same checks
+//! as one from the window (GCS log interlock, parameters loaded, the
+//! flight's gate). Commanding a flying aircraft through an AI would need a
+//! per-command confirmation by the operator; that is not built.
 //!
 //! Transport: MCP "Streamable HTTP" with plain JSON responses, on
 //! `127.0.0.1` only (default port 7845, `OXIDECK_MCP_PORT` overrides).
@@ -49,6 +50,11 @@ pub trait Context: Send + Sync {
     }
     /// The pre-flight checklist as JSON.
     fn preflight(&self) -> Value {
+        Value::Null
+    }
+    /// The Hop panel as JSON: the commanded flight's phase, step, reason
+    /// and warning, why Take off is blocked, the height, `RC_NEED`.
+    fn flight(&self) -> Value {
         Value::Null
     }
     /// Stored GCS logs as JSON.
@@ -100,6 +106,11 @@ fn tools(commands: bool) -> Value {
             "inputSchema": no_args
         },
         {
+            "name": "get_flight_status",
+            "description": "The Hop panel: the commanded flight (flight.phase Idle / Arming / TakingOff / Climbing / Holding / Landing / LinkLost / StoppingMotors / Landed / Aborted / MotorsStopped, step, reason, warning, tries of the waiting command, settings, target_m), why Take off is blocked (start_blocked), the reported height and its age, battery, armed, RC_NEED and TKO_ALT_MAX as the vehicle reports them, the Bluetooth link's measurements, and the stick-driven hop's state (hop). null without a MAVLink source. Read-only.",
+            "inputSchema": no_args
+        },
+        {
             "name": "list_logs",
             "description": "Stored ground-station logs (.tlog, one per connection), newest first. Read-only.",
             "inputSchema": no_args
@@ -117,11 +128,13 @@ fn tools(commands: bool) -> Value {
     if commands && let Some(a) = list.as_array_mut() {
         a.push(json!({
             "name": "send_command",
-            "description": "Bench only (propellers off), enabled by the operator with OXIDECK_MCP_COMMANDS=1. Sends one command to the vehicle; the vehicle's answer (accepted, denied and why) appears in get_events. Commands: arm, disarm, force_disarm, set_mode (mode), set_param (name, value; with component, a parameter of that component: for the OSD, component 157, either the packed value or column, row and shown), save_params (the board restarts; it stores the OSD settings too), request_params (with component: that component's list, e.g. 157), calibrate_gyro, calibrate_accel.",
+            "description": "Bench only (propellers off), enabled by the operator with OXIDECK_MCP_COMMANDS=1. Sends one command to the vehicle; the vehicle's answer (accepted, denied and why) appears in get_events. Commands: arm, disarm, force_disarm (one forced disarm: the motors stop even in the air), set_mode (mode), takeoff (height_m: NAV_TAKEOFF once; the vehicle must be armed and on the ground and clamps the height to TKO_ALT_MAX), land (NAV_LAND once), hop (height_m 0.2..1.0, default 0.3; hold_s 1..10, default 3: the Hop panel's Take off, the whole commanded flight with its gate and retries; follow it with get_flight_status), stop_motors (the Hop panel's Stop motors: forced disarm repeated until disarmed, at most 2 s), set_param (name, value; with component, a parameter of that component: for the OSD, component 157, either the packed value or column, row and shown), save_params (the board restarts; it stores the OSD settings too), request_params (with component: that component's list, e.g. 157), calibrate_gyro, calibrate_accel.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
+                    "height_m": {"type": "number", "description": "For takeoff and hop: height above the ground the vehicle stands on, m."},
+                    "hold_s": {"type": "number", "description": "For hop: time held at the height before Land, s."},
                     "mode": {"type": "string", "description": "For set_mode: Manual, Stabilize, AltHold, PositionHold, Mission, Return, Land."},
                     "name": {"type": "string", "description": "For set_param: parameter name."},
                     "value": {"type": "number", "description": "For set_param: new value (an OSD position packed as shown*1024 + row*32 + column)."},
@@ -161,6 +174,7 @@ fn call(ctx: &dyn Context, params: &Value) -> Value {
             Some(_) => Err("`component` must be 1..255".into()),
         },
         "get_preflight_checklist" => Ok(ctx.preflight()),
+        "get_flight_status" => Ok(ctx.flight()),
         "list_logs" => Ok(ctx.logs()),
         "summarize_log" => match args.get("name").and_then(Value::as_str) {
             Some(n) => ctx.log_summary(n),

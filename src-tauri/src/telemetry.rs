@@ -387,6 +387,17 @@ pub enum Command {
     ForceDisarm,
     /// Change mode.
     SetMode(FlightMode),
+    /// Take off by the vehicle's own command (`MAV_CMD_NAV_TAKEOFF`, param7
+    /// the height above the ground it stands on, m; params 1..6 unused).
+    /// Oxipilot: armed and landed, in Stabilize or AltHold; it climbs in
+    /// AltHold to the height, clamped to its `TKO_ALT_MAX`.
+    Takeoff {
+        /// Height above the ground the vehicle stands on, m (> 0).
+        height_m: f32,
+    },
+    /// Land where it is (`MAV_CMD_NAV_LAND`; the position parameters are
+    /// unused); Oxipilot disarms on the ground by itself.
+    Land,
     /// Reboot the flight controller into its USB DFU bootloader (for
     /// flashing firmware or a board image).
     RebootToBootloader,
@@ -445,16 +456,22 @@ pub enum Command {
     },
 }
 
-/// Operator controls of the Hop panel (`crate::hop`).
+/// Operator controls of the Hop panel: the commanded flight
+/// (`crate::flight`, the panel's Take off) and the stick-driven hop
+/// (`crate::hop`, kept without a control in the panel).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HopCommand {
-    /// Take off with these settings (a fresh press; never repeated by
+    /// The commanded flight with these settings: arm, take off by the
+    /// vehicle's command, hold, land (a fresh press; never repeated by
     /// OxiDeck itself).
+    Takeoff(crate::flight::FlightSettings),
+    /// The stick-driven hop with these settings (a fresh press).
     Start(crate::hop::HopSettings),
-    /// Land now.
+    /// Land now: ends the running stick hop or commanded flight, or lands
+    /// an armed vehicle when neither runs.
     Land,
-    /// Forced disarm, repeated until the heartbeat shows disarmed (any
-    /// phase, idle included).
+    /// Stop motors: the forced disarm, repeated until the vehicle reports
+    /// disarmed (any phase, idle included).
     Kill,
     /// The virtual sticks switch: stream neutral sticks while no hop runs.
     Sticks(bool),

@@ -490,7 +490,7 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .side.done svg .nose { fill: #4caf50; }
 .side.done span { color: #4caf50; }
 
-/* ---------- hop panel and kill (FLIGHT viewport, status bar) ---------- */
+/* ---------- hop panel: the commanded flight (FLIGHT viewport) ---------- */
 #hop-panel { position: absolute; right: 10px; top: 140px; width: 220px; font-family: var(--mono); color: var(--text-dim);
   background: rgba(27, 28, 31, .8); border: 1px solid var(--line-soft); padding: 6px 10px 8px; border-radius: 3px; z-index: 2; }
 #hop-panel[hidden] { display: none; }
@@ -507,8 +507,12 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
   background: rgba(224, 176, 48, .08); color: var(--text); max-height: 90px; overflow: auto; }
 .hop-why.bad { border-left-color: var(--bad); background: rgba(224, 80, 80, .1); }
 .hop-why[hidden], .hop-blocked[hidden] { display: none; }
+/* Standing notes (RC_NEED, the drift without a position sensor). */
+.hop-note { font-family: var(--font); font-size: 10px; margin: 4px 0; color: var(--text-dim); line-height: 1.35; }
+.hop-note[hidden] { display: none; }
 /* The stop control is an ordinary panel button: nothing large or red on
-   screen (owner, 2026-11-18). It shows only while this page is the RC. */
+   screen (owner, 2026-11-18). It shows only while the vehicle is armed or
+   a flight runs. */
 .hop-stop { width: 100%; height: 22px; margin-top: 4px; font-size: 11px; background: var(--bg-0); color: var(--text);
   border: 1px solid var(--line); border-radius: 2px; cursor: pointer; }
 .hop-stop:hover { border-color: var(--bad); }

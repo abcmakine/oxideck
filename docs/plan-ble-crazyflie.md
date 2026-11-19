@@ -24,6 +24,25 @@ only their published protocol descriptions.
 > `crazyflie.rs` is now generic (`ble_profile.rs`, `crtp_tunnel.rs`). This
 > plan keeps its subject; the numbers it quotes are the file's.
 
+> **Note (2026-11-19, later): the take-off moved on board.** The vehicle
+> side changed its decision D2 from virtual sticks (option A) to the
+> commanded flight (option B; Oxipilot ADR-0024 section 6.6, book
+> `reference/mavlink.md` "Commanded flight without RC"): with `RC_NEED` 0
+> the vehicle arms without RC, takes off itself on `NAV_TAKEOFF` (param7
+> the height, clamped to `TKO_ALT_MAX`), holds in AltHold and lands on
+> `NAV_LAND`; the ground-station heartbeat supervises it (none within 3 s:
+> no arming; 3 s without one while armed: it lands by itself). OxiDeck
+> followed on branch `feat/commanded-flight`: the Hop panel's Take off is
+> now that sequence (`src-tauri/src/flight.rs`: arm, take-off, hold for
+> the chosen time, Land, each command repeated until answered), no sticks
+> are streamed, the GCS heartbeat goes out at 2 Hz on every link (urgent
+> on the tunnel), and the panel says when `RC_NEED` is 1. The
+> virtual-stick sequence below (sections 2a and 4) is kept in code
+> (`hop.rs`, `sticks.rs`) and tests, without a control in the page. Where
+> this plan describes the take-off as a stick sequence, read it as the
+> history of option A; the book's commanded-flight section is the
+> contract.
+
 ## Goal and order
 
 The first goal is a **take-off, a short hover and a landing started from
@@ -404,6 +423,10 @@ Crazyradio disabled its BLE").
 3. The Crazyflie itself on the bench, propellers off (Stage 1).
 
 ## 4. Take-off / land UI (any vehicle), and later the gamepad
+
+> **2026-11-19:** superseded for the take-off by the vehicle's own
+> `NAV_TAKEOFF` (see the note at the top); what follows is option A, kept
+> in `hop.rs`.
 
 ### Commanded flight panel (Stages 3..4)
 

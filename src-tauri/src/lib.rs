@@ -9,8 +9,10 @@
 //! - [`ble_profile`]: the Bluetooth LE device profiles as data
 //!   (`ble-profiles/*.toml`: UUIDs, sizes, framing, timing),
 //!   [`crtp_tunnel`]: the `crtp` framing, MAVLink in CRTP over a carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
-//! - [`sticks`]: the virtual sticks stream, [`hop`]: the take-off / hover
-//!   / land state machine,
+//! - [`flight`]: the commanded flight (arm, the vehicle's own take-off,
+//!   hold, land; the Hop panel's Take off),
+//! - [`sticks`]: the virtual sticks stream, [`hop`]: the stick-driven
+//!   take-off / hover / land state machine (kept, no panel control),
 //! - [`hub`]: the active source and the event backlog,
 //! - [`recorder`]: the GCS log (`.tlog`) of every connection,
 //! - [`preflight`]: the pre-flight checklist built from what the vehicle
@@ -34,6 +36,7 @@
 pub mod ble_link;
 pub mod ble_profile;
 pub mod crtp_tunnel;
+pub mod flight;
 pub mod hop;
 pub mod hub;
 pub mod mavlink_link;
@@ -120,7 +123,21 @@ async fn ble_scan() -> Result<Vec<ble_link::BleDevice>, String> {
         .map_err(|e| format!("Bluetooth scan: {e}"))?
 }
 
-/// Take off: the operator's press with the confirmed settings.
+/// Take off (the Hop panel): the commanded flight with the confirmed
+/// height and hold time.
+#[tauri::command]
+fn flight_takeoff(
+    state: tauri::State<'_, AppState>,
+    height_m: f32,
+    hold_s: f32,
+) -> Result<(), String> {
+    state.hub().hop(HopCommand::Takeoff(flight::FlightSettings {
+        height_m,
+        hold_s,
+    }))
+}
+
+/// The stick-driven hop (no control in the panel; kept callable).
 #[tauri::command]
 fn hop_start(
     state: tauri::State<'_, AppState>,
@@ -135,13 +152,13 @@ fn hop_start(
     }))
 }
 
-/// Land the running hop.
+/// Land: ends the running flight (or stick hop), or lands an armed vehicle.
 #[tauri::command]
 fn hop_land(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().hop(HopCommand::Land)
 }
 
-/// KILL: forced disarm repeated until disarmed (no confirmation).
+/// Stop motors: forced disarm repeated until disarmed (no confirmation).
 #[tauri::command]
 fn hop_kill(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().hop(HopCommand::Kill)
@@ -461,6 +478,10 @@ impl mcp::Context for AppState {
         serde_json::to_value(self.hub().preflight()).unwrap_or_default()
     }
 
+    fn flight(&self) -> serde_json::Value {
+        serde_json::to_value(self.hub().hop_panel()).unwrap_or_default()
+    }
+
     fn logs(&self) -> serde_json::Value {
         let dir = recorder::log_dir();
         serde_json::json!({"directory": dir.display().to_string(), "logs": recorder::list_logs(&dir)})
@@ -492,7 +513,40 @@ impl mcp::Context for AppState {
                     .ok_or("`component` must be 1..255")?,
             ),
         };
+        let number = |k: &str| {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "MAVLink parameters are f32"
+            )]
+            args.get(k)
+                .and_then(serde_json::Value::as_f64)
+                .map(|v| v as f32)
+        };
+        // The Hop panel's controls: the same path as the buttons.
+        let panel = match name {
+            "hop" => Some(HopCommand::Takeoff(flight::FlightSettings {
+                height_m: number("height_m").unwrap_or(flight::HEIGHT_DEFAULT_M),
+                hold_s: number("hold_s").unwrap_or(flight::HOLD_DEFAULT_S),
+            })),
+            "stop_motors" => Some(HopCommand::Kill),
+            _ => None,
+        };
+        if let Some(p) = panel {
+            let mut hub = self.hub();
+            hub.note(telemetry::EventKind::Link, format!("AI (MCP): {name}"));
+            hub.hop(p).inspect_err(|e| {
+                hub.note_rejected(format!("AI (MCP) {name} refused: {e}"));
+            })?;
+            return Ok(serde_json::json!({
+                "sent": name,
+                "note": "follow it with get_flight_status; the vehicle's answers appear in get_events"
+            }));
+        }
         let cmd = match name {
+            "takeoff" => Command::Takeoff {
+                height_m: number("height_m").ok_or("takeoff needs a numeric `height_m`")?,
+            },
+            "land" => Command::Land,
             "arm" => Command::Arm,
             "disarm" => Command::Disarm,
             "force_disarm" => Command::ForceDisarm,
@@ -699,6 +753,7 @@ pub fn run() {
             log_status,
             log_reveal,
             ble_scan,
+            flight_takeoff,
             hop_start,
             hop_land,
             hop_kill,

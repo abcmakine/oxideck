@@ -5,7 +5,15 @@
 //! LOCAL_POSITION_NED, SYS_STATUS, GPS_RAW_INT, RC_CHANNELS,
 //! SERVO_OUTPUT_RAW, STATUSTEXT, PARAM_VALUE and COMMAND_ACK messages into a
 //! [`TelemetryFrame`], sends the operator's commands as `COMMAND_LONG` /
-//! `PARAM_SET` and a 1 Hz GCS HEARTBEAT.
+//! `PARAM_SET` and a GCS HEARTBEAT every [`HEARTBEAT_PERIOD_US`].
+//!
+//! **GCS heartbeat:** a vehicle with `RC_NEED` 0 refuses to arm without
+//! one in the last 3 s and, armed, takes 3 s without one as its link-loss
+//! failsafe (it lands). So it goes out at 2 Hz (the 30 Hz pump cannot keep
+//! an exact 1 s, which ends up just under 1 Hz) on every transport while
+//! one is open, from `step` alone, independent of parameter and log
+//! traffic; on the Bluetooth tunnel it is an urgent frame, ahead of the
+//! parameter requests and never refused for a full queue.
 //!
 //! Encoding and decoding use the `mavlink` crate (MIT/Apache-2.0), all of it
 //! in this file behind the [`TelemetrySource`] contract; moving to the
@@ -56,6 +64,7 @@
 //! written to the file the user chose.
 
 use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
+use crate::flight::{Flight, FlightSend};
 use crate::hop::{Height, Hop, HopInput, HopPanel, HopSend};
 use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::sticks::{StickClock, Sticks, UI_FRESH_US};
@@ -82,7 +91,10 @@ pub const LINK_TIMEOUT_US: u64 = 2_000_000;
 /// The GCS's MAVLink system id (the usual value for ground stations).
 pub const GCS_SYSTEM_ID: u8 = 255;
 const GCS_COMPONENT_ID: u8 = 190; // MAV_COMP_ID_MISSIONPLANNER range: generic GCS
-const HEARTBEAT_PERIOD_US: u64 = 1_000_000;
+/// The GCS HEARTBEAT is sent this often while a transport is open, us
+/// (2 Hz: twice the rate the vehicle's 3 s ground-station timeout counts
+/// on, see the module notes).
+pub const HEARTBEAT_PERIOD_US: u64 = 500_000;
 /// No new parameter for this long: ask again (list, or the missing ones).
 const PARAM_RETRY_US: u64 = 1_500_000;
 /// Missing parameters asked for at once.
@@ -1239,6 +1251,29 @@ pub fn force_disarm_command(target: (u8, u8)) -> MavMessage {
     })
 }
 
+/// `MAV_CMD_NAV_TAKEOFF`: param7 the height above the ground the vehicle
+/// stands on, m (a relative take-off, as ArduPilot and PX4 ground stations
+/// send it); params 1..6 are unused by Oxipilot and sent as 0.
+pub fn takeoff_command(target: (u8, u8), height_m: f32) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param7: height_m,
+        command: MavCmd::MAV_CMD_NAV_TAKEOFF,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
+/// `MAV_CMD_NAV_LAND`: land where it is (the position parameters 0).
+pub fn land_command(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        command: MavCmd::MAV_CMD_NAV_LAND,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
 /// The GCS HEARTBEAT.
 pub fn gcs_heartbeat() -> MavMessage {
     MavMessage::HEARTBEAT(HEARTBEAT_DATA {
@@ -1314,6 +1349,36 @@ enum Transport {
 /// and opened again this often.
 const SERIAL_REOPEN_US: u64 = 1_000_000;
 
+/// One step's observations, owned, for the hop and the commanded flight.
+struct Observed {
+    now_us: u64,
+    frame: TelemetryFrame,
+    height: Option<Height>,
+    results: Vec<CommandResult>,
+    refusal: Option<(u64, String)>,
+    telemetry_age_us: Option<u64>,
+    link_up: bool,
+    ui_alive: bool,
+}
+
+impl Observed {
+    fn input(&self) -> HopInput<'_> {
+        let f = &self.frame;
+        HopInput {
+            now_us: self.now_us,
+            telemetry_age_us: self.telemetry_age_us,
+            armed: f.armed,
+            mode: f.reported.mode.then_some(f.mode),
+            height: self.height,
+            tilt_rad: crate::hop::tilt_rad(f.roll_rad, f.pitch_rad),
+            results: &self.results,
+            refusal: self.refusal.as_ref().map(|(t, s)| (*t, s.as_str())),
+            link_up: self.link_up,
+            ui_alive: self.ui_alive,
+        }
+    }
+}
+
 fn open_port(name: &str) -> std::io::Result<serial2::SerialPort> {
     let mut p = serial2::SerialPort::open(name, 115_200)?;
     p.set_read_timeout(Duration::from_millis(1))?;
@@ -1339,13 +1404,17 @@ pub struct MavlinkSource {
     ticket: Option<u32>,
     /// Next ticket number.
     next_ticket: u32,
-    /// The take-off / hover / land state machine.
+    /// The stick-driven take-off / hover / land state machine (no panel
+    /// control; see `hop.rs`).
     hop: Hop,
+    /// The commanded flight: the Hop panel's Take off, Land and Stop
+    /// motors.
+    flight: Flight,
     /// Virtual sticks timing.
     sticks: StickClock,
-    /// The operator's virtual sticks switch (on by default for the tunnel:
-    /// the plan streams from connect on; off for UDP and serial, where a
-    /// receiver may be the RC input).
+    /// The operator's virtual sticks switch, off on every transport: the
+    /// vehicle takes streaming sticks as its RC transmitter, and in the
+    /// commanded flight their throttle at the bottom would be a descent.
     sticks_on: bool,
     /// Throttle of the last stick frame sent.
     last_throttle: Option<i16>,
@@ -1465,13 +1534,14 @@ impl MavlinkSource {
     }
 
     /// MAVLink in a profile's framing over any carrier (the Bluetooth one,
-    /// or a test's fake vehicle). Virtual sticks start switched on.
+    /// or a test's fake vehicle). Virtual sticks start switched off (the
+    /// commanded flight streams none).
     pub fn open_tunnel(
         carrier: Box<dyn GattCarrier>,
         profile: &crate::ble_profile::BleProfile,
         text: String,
     ) -> Self {
-        let mut s = Self::with(
+        Self::with(
             Transport::Tunnel {
                 link: Box::new(CarrierLink::new(carrier, profile)),
                 rx: FrameBuffer::default(),
@@ -1479,9 +1549,7 @@ impl MavlinkSource {
             },
             "mavlink-ble",
             text,
-        );
-        s.sticks_on = true;
-        s
+        )
     }
 
     fn with(transport: Transport, source: &'static str, text: String) -> Self {
@@ -1514,6 +1582,7 @@ impl MavlinkSource {
             ticket: None,
             next_ticket: 1,
             hop: Hop::new(),
+            flight: Flight::new(),
             sticks: StickClock::default(),
             sticks_on: false,
             last_throttle: None,
@@ -1665,10 +1734,13 @@ impl MavlinkSource {
                 None => Err(format!("{name} is not there (vehicle restarting?)")),
             },
             Transport::Tunnel { link, .. } => {
-                // Sticks and commands before parameter traffic.
+                // Sticks, commands and the heartbeat (the vehicle's
+                // supervision of the link) before parameter traffic.
                 let urgent = matches!(
                     msg,
-                    MavMessage::MANUAL_CONTROL(_) | MavMessage::COMMAND_LONG(_)
+                    MavMessage::MANUAL_CONTROL(_)
+                        | MavMessage::COMMAND_LONG(_)
+                        | MavMessage::HEARTBEAT(_)
                 );
                 link.send(&bytes, urgent)
             }
@@ -1863,8 +1935,50 @@ impl MavlinkSource {
         })
     }
 
-    /// Why Take off cannot start now (`Ok`: it can).
+    /// A parameter of the autopilot, once the whole list is known.
+    fn param(&self, name: &str) -> Option<f32> {
+        self.state
+            .params_by_name()
+            .and_then(|p| p.get(name).copied())
+    }
+
+    /// Why the stick-driven hop cannot start now (`Ok`: it can).
     fn hop_gate(&self) -> Result<(), String> {
+        if self.flight.phase().active() {
+            return Err("a commanded flight is running".into());
+        }
+        self.takeoff_gate()?;
+        if !self.sticks.running(self.time_us) {
+            return Err("virtual sticks are not streaming: switch Sticks on".into());
+        }
+        Ok(())
+    }
+
+    /// Why the commanded flight (the panel's Take off) cannot start now
+    /// (`Ok`: it can).
+    fn flight_gate(&self) -> Result<(), String> {
+        if self.hop.phase().active() {
+            return Err("the stick-driven hop is running".into());
+        }
+        if self.sticks_on || self.sticks.running(self.time_us) {
+            return Err(
+                "virtual sticks are on: the vehicle takes them as its transmitter (at the bottom their throttle is a descent); switch them off"
+                    .into(),
+            );
+        }
+        self.takeoff_gate()?;
+        if !self.state.params_complete() {
+            let (got, total) = self.state.param_progress();
+            return Err(format!("parameters still loading ({got}/{total})"));
+        }
+        Ok(())
+    }
+
+    /// The pre-flight gate both take-offs share: a live link, the
+    /// vehicle disarmed (so on the ground), the page alive, the vehicle's
+    /// own arming checks passed and no item of the pre-flight card not
+    /// ready.
+    fn takeoff_gate(&self) -> Result<(), String> {
         let now = self.time_us;
         if self.state.link_state(now) != LinkState::Connected {
             return Err("no link to the vehicle".into());
@@ -1873,13 +1987,10 @@ impl MavlinkSource {
             return Err("the transport is not connected".into());
         }
         if self.state.frame().armed {
-            return Err("the vehicle is armed: a hop starts on the ground, disarmed".into());
+            return Err("the vehicle is armed: a take-off starts on the ground, disarmed".into());
         }
         if !self.ui_alive() {
             return Err("the OxiDeck page is not pinging the back end".into());
-        }
-        if !self.sticks.running(now) {
-            return Err("virtual sticks are not streaming: switch Sticks on".into());
         }
         let c = self.preflight();
         if let Some(p) = &c.prearm {
@@ -1909,9 +2020,9 @@ impl MavlinkSource {
         Ok(())
     }
 
-    /// Runs the hop for this step and sends what it asks for.
-    fn run_hop(&mut self) -> crate::hop::HopOutput {
-        // The latest refusal line, before the UI drains the queue.
+    /// What both state machines read this step (the latest refusal line
+    /// is taken from the status queue before the UI drains it).
+    fn observe(&mut self) -> Observed {
         if let Some(s) = self
             .state
             .queued_status()
@@ -1921,26 +2032,70 @@ impl MavlinkSource {
         {
             self.refusal = Some((s.time_us, s.text.clone()));
         }
-        let f = *self.state.frame();
-        let height = self.height();
-        let results = self.state.pending_results().to_vec();
-        let input = HopInput {
+        Observed {
             now_us: self.time_us,
+            frame: *self.state.frame(),
+            height: self.height(),
+            results: self.state.pending_results().to_vec(),
+            refusal: self.refusal.clone(),
             telemetry_age_us: self
                 .state
                 .last_rx_us()
                 .map(|t| self.time_us.saturating_sub(t)),
-            armed: f.armed,
-            mode: f.reported.mode.then_some(f.mode),
-            height,
-            tilt_rad: crate::hop::tilt_rad(f.roll_rad, f.pitch_rad),
-            results: &results,
-            refusal: self.refusal.as_ref().map(|(t, s)| (*t, s.as_str())),
             link_up: self.connected(),
             ui_alive: self.ui_alive(),
-        };
+        }
+    }
+
+    /// The forced disarm: the first of a series through the ticketed
+    /// command path (logged, answered), the repeats quietly.
+    fn force_disarm_send(&mut self, first: bool) -> Result<Option<u32>, String> {
+        if first {
+            return self.hop_command(Command::ForceDisarm);
+        }
+        self.state
+            .target()
+            .ok_or_else(|| "no vehicle HEARTBEAT yet".to_string())
+            .and_then(|t| self.send(&force_disarm_command(t)))
+            .map(|()| None)
+    }
+
+    /// Runs the commanded flight for this step and sends what it asks for.
+    fn run_flight(&mut self) {
+        let obs = self.observe();
+        let before = self.flight.phase();
+        if let Some(send) = self.flight.update(&obs.input()) {
+            let r = match send {
+                FlightSend::Arm => self.hop_command(Command::Arm),
+                FlightSend::Takeoff(h) => self.hop_command(Command::Takeoff { height_m: h }),
+                FlightSend::Land => self.hop_command(Command::Land),
+                FlightSend::StopMotors => {
+                    let first = self.flight.first_stop();
+                    self.force_disarm_send(first)
+                }
+            };
+            self.flight.sent(self.time_us, r);
+        }
+        let after = self.flight.phase();
+        if after != before {
+            use crate::flight::FlightPhase as P;
+            let st = self.flight.status(self.time_us);
+            let kind = match after {
+                P::Aborted | P::MotorsStopped | P::LinkLost => EventKind::Failsafe,
+                _ => EventKind::ModeChange,
+            };
+            let why = st.reason.map(|r| format!(" ({r})")).unwrap_or_default();
+            self.state
+                .push(self.time_us, kind, format!("Flight: {}{why}", st.step));
+        }
+    }
+
+    /// Runs the hop for this step and sends what it asks for.
+    fn run_hop(&mut self) -> crate::hop::HopOutput {
+        let obs = self.observe();
+        let armed = obs.frame.armed;
         let before = self.hop.phase();
-        let out = self.hop.update(&input);
+        let out = self.hop.update(&obs.input());
         if let Some(send) = out.send {
             let r = match send {
                 HopSend::Arm => self.hop_command(Command::Arm),
@@ -1948,21 +2103,14 @@ impl MavlinkSource {
                 HopSend::Land => self.hop_command(Command::SetMode(FlightMode::Land)),
                 // The first forced disarm is logged and ticketed; the
                 // repeats every 100 ms go out quietly.
-                HopSend::Kill
-                    if self.hop.phase() == crate::hop::HopPhase::Kill && self.kill_repeat =>
-                {
-                    self.state
-                        .target()
-                        .ok_or_else(|| "no vehicle HEARTBEAT yet".to_string())
-                        .and_then(|t| self.send(&force_disarm_command(t)))
-                        .map(|()| None)
-                }
                 HopSend::Kill => {
+                    let first =
+                        !(self.hop.phase() == crate::hop::HopPhase::Kill && self.kill_repeat);
                     self.kill_repeat = true;
-                    self.hop_command(Command::ForceDisarm)
+                    self.force_disarm_send(first)
                 }
             };
-            self.hop.sent(self.time_us, f.armed, r);
+            self.hop.sent(self.time_us, armed, r);
         }
         let after = self.hop.phase();
         if after != before {
@@ -2021,6 +2169,8 @@ fn command_label(cmd: &Command) -> String {
         Command::Disarm => "Disarm".into(),
         Command::ForceDisarm => "Force disarm".into(),
         Command::SetMode(m) => format!("mode {}", m.label()),
+        Command::Takeoff { height_m } => format!("take off to {height_m:.2} m"),
+        Command::Land => "land".into(),
         Command::RebootToBootloader => "reboot to bootloader".into(),
         Command::RequestParams => "read parameters".into(),
         Command::SaveParams => "save parameters".into(),
@@ -2081,6 +2231,7 @@ impl TelemetrySource for MavlinkSource {
         self.pump_logs();
         let hop = self.run_hop();
         self.run_sticks(hop);
+        self.run_flight();
         self.flush();
         let mut f = *self.state.frame();
         f.time_us = self.time_us;
@@ -2200,7 +2351,18 @@ impl TelemetrySource for MavlinkSource {
 
     fn hop(&mut self, cmd: HopCommand) -> Result<(), String> {
         let now = self.time_us;
+        let stick_hop = self.hop.phase().active();
         let r = match cmd {
+            HopCommand::Takeoff(settings) => {
+                let gate = self.flight_gate();
+                let ceiling = self.param("TKO_ALT_MAX");
+                self.flight.start(now, settings, ceiling, gate).map(|()| {
+                    format!(
+                        "Flight: Take off pressed: {:.2} m, hold {:.0} s",
+                        settings.height_m, settings.hold_s
+                    )
+                })
+            }
             HopCommand::Start(settings) => {
                 let gate = self.hop_gate();
                 self.hop.start(now, settings, gate).map(|()| {
@@ -2210,11 +2372,27 @@ impl TelemetrySource for MavlinkSource {
                     )
                 })
             }
-            HopCommand::Land => self.hop.land(now).map(|()| "Hop: Land pressed".to_string()),
-            HopCommand::Kill => {
-                self.hop.kill(now);
-                Ok("Hop: KILL pressed: forced disarm repeating".to_string())
+            HopCommand::Land if stick_hop => {
+                self.hop.land(now).map(|()| "Hop: Land pressed".to_string())
             }
+            HopCommand::Land => {
+                let armed = self.state.frame().armed;
+                self.flight
+                    .land(now, armed)
+                    .map(|()| "Flight: Land pressed".to_string())
+            }
+            HopCommand::Kill if stick_hop => {
+                self.hop.kill(now);
+                Ok("Hop: Stop motors pressed: forced disarm repeating".to_string())
+            }
+            HopCommand::Kill => {
+                self.flight.stop_motors(now);
+                Ok("Stop motors pressed: forced disarm repeating".to_string())
+            }
+            HopCommand::Sticks(true) if self.flight.phase().active() => Err(
+                "a commanded flight is running: virtual sticks would become the vehicle's transmitter"
+                    .to_string(),
+            ),
             HopCommand::Sticks(on) => {
                 self.sticks_on = on;
                 Ok(format!(
@@ -2233,10 +2411,14 @@ impl TelemetrySource for MavlinkSource {
                 .state
                 .push(now, EventKind::Rejected, format!("Hop refused: {e}")),
         }
-        // A kill goes out now, not on the next tick.
-        if cmd == HopCommand::Kill {
+        // Stop motors, Land and Take off go out now, not on the next tick.
+        if matches!(
+            cmd,
+            HopCommand::Kill | HopCommand::Land | HopCommand::Takeoff(_)
+        ) {
             let out = self.run_hop();
             self.run_sticks(out);
+            self.run_flight();
             self.flush();
         }
         r.map(|_| ())
@@ -2249,8 +2431,17 @@ impl TelemetrySource for MavlinkSource {
         #[allow(clippy::cast_precision_loss, reason = "seconds")]
         let age = h.map(|h| h.age_us as f32 * 1e-6);
         Some(HopPanel {
+            flight: self.flight.status(now),
+            start_blocked: if self.flight.phase().startable() {
+                self.flight_gate().err()
+            } else {
+                Some("a flight is running".into())
+            },
+            rc_need: self.param("RC_NEED"),
+            tko_alt_max_m: self.param("TKO_ALT_MAX"),
+            params_complete: self.state.params_complete(),
             hop: self.hop.status(now),
-            start_blocked: if self.hop.phase().startable() {
+            stick_hop_blocked: if self.hop.phase().startable() {
                 self.hop_gate().err()
             } else {
                 Some("a hop is running".into())
@@ -2293,7 +2484,12 @@ impl TelemetrySource for MavlinkSource {
             // Like Mission Planner / QGroundControl: act on the vehicle only
             // once its parameters are known. Disarm (forced or not) and the
             // bootloader reboot never wait.
-            Command::Arm | Command::SetMode(_) | Command::SetParam { .. } | Command::SaveParams
+            // Land never waits either.
+            Command::Arm
+            | Command::SetMode(_)
+            | Command::Takeoff { .. }
+            | Command::SetParam { .. }
+            | Command::SaveParams
                 if target.is_some() && !self.state.params_complete() =>
             {
                 let (got, total) = self.state.param_progress();
@@ -2304,6 +2500,11 @@ impl TelemetrySource for MavlinkSource {
             Command::Arm | Command::Disarm => need().map(|t| arm_command(t, cmd == Command::Arm)),
             Command::ForceDisarm => need().map(force_disarm_command),
             Command::SetMode(m) => need().map(|t| mode_command(t, *m)),
+            Command::Takeoff { height_m } if !(height_m.is_finite() && *height_m > 0.0) => Err(
+                format!("take-off height must be a positive number of metres, not {height_m}"),
+            ),
+            Command::Takeoff { height_m } => need().map(|t| takeoff_command(t, *height_m)),
+            Command::Land => need().map(land_command),
             Command::RebootToBootloader => need().map(reboot_to_bootloader),
             Command::SaveParams => need().map(save_params),
             Command::CalibrateGyro => need().map(calibrate_gyro),

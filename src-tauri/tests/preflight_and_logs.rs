@@ -399,6 +399,29 @@ mod preflight {
     }
 
     #[test]
+    fn no_rc_is_ready_when_the_vehicle_does_not_need_it() {
+        let mut p = good_params();
+        p.insert("RC_NEED".into(), 0.0);
+        let mut pf = Preflight::new();
+        pf.status(S, "Oxipilot ready, reset: power-on");
+        pf.attitude(S, 0.0, 0.01);
+        // Over the radio: no RC_CHANNELS, the SYS_STATUS RC bit unhealthy.
+        let no_rc = B7A_BITS & !SENSOR_RC_RECEIVER;
+        pf.sys_status(S, B7A_BITS, B7A_BITS, no_rc, 16_200, -1);
+        let c = pf.evaluate(&view(S, Some(&p)));
+        assert_eq!(state(&c, "rc"), CheckState::Ready);
+        assert!(
+            reason(&c, "rc").contains("RC_NEED 0"),
+            "{}",
+            reason(&c, "rc")
+        );
+        // RC_NEED 1 (or missing): the same report is not ready.
+        p.insert("RC_NEED".into(), 1.0);
+        let c = pf.evaluate(&view(S, Some(&p)));
+        assert_eq!(state(&c, "rc"), CheckState::NotReady);
+    }
+
+    #[test]
     fn switch_problems_are_not_ready() {
         let mut p = good_params();
         let mut pf = Preflight::new();

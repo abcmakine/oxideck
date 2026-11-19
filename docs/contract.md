@@ -20,7 +20,7 @@ Code: `src-tauri/src/mavlink_link.rs` (back end), `ui/js/vehicle.js`
 | Our ids | system 255 (`GCS_SYSTEM_ID`), component 190 |
 | UDP | listens on `0.0.0.0:14550` by default (`DEFAULT_LISTEN`); sends only to the address the vehicle's own messages come from |
 | Serial | 115 200 baud (irrelevant for USB CDC), DTR raised, 1 ms read timeout; reopened by name every second while no data arrives |
-| GCS heartbeat | 1 Hz, `MAV_TYPE_GCS`, `MAV_AUTOPILOT_INVALID`, `MAV_STATE_ACTIVE` |
+| GCS heartbeat | 2 Hz, `MAV_TYPE_GCS`, `MAV_AUTOPILOT_INVALID`, `MAV_STATE_ACTIVE` (a vehicle with `RC_NEED` 0 needs one within 3 s to arm, and lands after 3 s without one) |
 | Vehicle | the sender of the first HEARTBEAT that is not `MAV_TYPE_GCS` and not `MAV_AUTOPILOT_INVALID`; from then on only that system id is accepted; commands target its `(system, component)` |
 
 ## Messages consumed
@@ -51,7 +51,7 @@ Everything else is decoded, written to the `.tlog` and otherwise ignored.
 
 | Message | When |
 |---|---|
-| `HEARTBEAT` | 1 Hz once a peer (UDP) or port (serial) exists |
+| `HEARTBEAT` | 2 Hz while a peer (UDP), port (serial) or tunnel (Bluetooth; an urgent frame there) exists, whatever else is being sent |
 | `PARAM_REQUEST_LIST` | When the vehicle is first seen, and again whenever 1.5 s pass without progress and no index is known to be missing; on *Reload* (`request_params`); after an accelerometer calibration |
 | `PARAM_REQUEST_READ` | Up to 16 missing indices (by index, empty `param_id`) after 1.5 s without progress |
 | `PARAM_SET` | `set_param`; `param_type` is the one the vehicle reported for that name (`REAL32` if unknown). To component 157: a drop, a checkbox or a selector on VEHICLE → Video / OSD (`osd_place`, `osd_set`), `param_type` from its table |
@@ -91,6 +91,8 @@ vehicle; unlisted params are 0.
 | `Disarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 0 | none |
 | `ForceDisarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 21196 (forced: the motors stop even in the air) | none; UI: offered only after a Disarm was DENIED, behind a `confirm()` |
 | `SetMode(m)` | `DO_SET_MODE` (176) | p1 1 (custom mode enabled), p2 = custom mode | not `SafetyOverride`, not `Disarmed`; parameter list complete; UI: Land only while armed and linked |
+| `Takeoff { height_m }` | `NAV_TAKEOFF` (22) | p7 the height above the ground the vehicle stands on, m | a positive number; parameter list complete; the commanded flight's gate (Hop panel) |
+| `Land` | `NAV_LAND` (21) | none | none (never waits for the parameters) |
 | `RebootToBootloader` | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | p1 3 | none (UI asks for confirmation) |
 | `SaveParams` | `PREFLIGHT_STORAGE` (245) | p1 1 | parameter list complete; the bridge waits 400 ms after ACCEPTED for a second answer |
 | `CalibrateGyro` | `PREFLIGHT_CALIBRATION` (241) | p1 1 | UI: linked and disarmed |
@@ -295,7 +297,8 @@ support it).
 |---|---|---|
 | Link counts as lost | 2 s without a vehicle message (`LINK_TIMEOUT_US`) | `mavlink_link.rs` |
 | On link loss | parameter list dropped and read again; UI clears STATUSTEXT lines, pending and unsaved writes | `step`, `vehicle.js update` |
-| GCS heartbeat | 1 s (`HEARTBEAT_PERIOD_US`) | `mavlink_link.rs` |
+| GCS heartbeat | 0.5 s (`HEARTBEAT_PERIOD_US`) | `mavlink_link.rs` |
+| Commanded flight: tries per command | 3 (`SEND_TRIES`), the next one after a NoAnswer | `flight.rs` |
 | COMMAND_ACK wait | 1.5 s (`ACK_TIMEOUT_US`), restarted by `IN_PROGRESS` | `mavlink_link.rs` |
 | Bridge gives up on a ticket | 4 s (`ANSWER_WAIT_MS`) | `bridge.js` |
 | Second answer after an accepted save / bootloader reboot | matched for 1 s (`SECOND_ACK_WINDOW_US`); the bridge waits 400 ms (`SECOND_ANSWER_MS`) | `mavlink_link.rs`, `bridge.js` |
@@ -344,8 +347,10 @@ and the roadmap statements once listed here have been corrected.
    OxiDeck also matches a `no SmartAudio answer` wording the firmware does
    not send.
 5. **Not used by OxiDeck** although in the contract: `SET_MODE`,
-   `MANUAL_CONTROL`, `NAV_TAKEOFF`, `NAV_LAND`, `MISSION_START`,
-   `USER_1` (ESC beep), the mission protocol.
+   `MISSION_START`, `USER_1` (ESC beep), the mission protocol;
+   `MANUAL_CONTROL` only by the stick-driven hop, which has no control in
+   the page since 2026-11-19 (the commanded flight uses `NAV_TAKEOFF` and
+   `NAV_LAND`).
 6. **Unknown parameter names get no answer** (contract). OxiDeck's live
    writes report "no answer" after 2.5 s; the Parameters page and
    *Save and reboot* send without waiting for an echo, so a write to an

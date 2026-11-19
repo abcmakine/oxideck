@@ -70,27 +70,48 @@ screenshots.
   Device list; there is no Scan button), `#btn-connect`), MOTORS (`#btn-arm`
   with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
-  `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-sticks`,
-  `#btn-hop-start` with a `confirm()` naming height, hover and climb cap,
-  `#btn-hop-land`; the group `#hop-group` is hidden unless the page flies
-  the vehicle, see the hop panel), VIEW (`#btn-follow`,
-  `#btn-clear-trail`).
+  `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-hop-start`
+  "Take off" with a `confirm()` naming the height and hold time and that
+  the vehicle drifts without a position sensor, `#btn-hop-land` "Land";
+  the group `#hop-group` is hidden unless the page flies the vehicle, see
+  the hop panel), VIEW (`#btn-follow`, `#btn-clear-trail`).
 - **Hop panel** (`#hop-panel`, right of the 3D view, under the view
-  cube): `hopTick()` calls `OxiBridge.hopPing()` every 100 ms, which keeps
-  the virtual sticks alive in the back end (they stop 300 ms after the
-  last ping) and returns the `HopPanel`; `showHop(p)` writes the phase,
-  step, height (`?` when older than 0.6 s), battery, link quality, stick
-  rate, the abort reason or warning (`#hop-why`) and why Take off is not
-  available (`#hop-blocked`), and enables the HOP buttons. The settings
-  inputs (`#hop-h`, `#hop-t`, `#hop-c`) are range-checked again in the
-  back end. The HOP group and the panel show only on a tunnel link
-  (a Bluetooth LE link), or while sticks or a hop are running: a
-  vehicle with its own RC on a serial or UDP link does not get them.
-  The stop control (`#hop-kill`, labelled "Stop motors", an ordinary
-  small button in the panel; no status-bar copy, nothing large or red)
-  shows only while sticks stream or a hop runs, and is one press
-  without a dialog. Nothing here has been tried
-  on a real vehicle.
+  cube): the **commanded flight** (back end `flight.rs`): Take off arms,
+  sends the vehicle's own take-off (`NAV_TAKEOFF`, the height in param7),
+  holds for the hold time while OxiDeck watches the height and the link,
+  then sends Land (`NAV_LAND`) and waits for the vehicle to disarm; every
+  command is repeated until the vehicle answers (3 tries). No stick is
+  streamed. `hopTick()` calls `OxiBridge.hopPing()` every 100 ms (the back
+  end lands a running flight when the page stops pinging) and gets the
+  `HopPanel`; `showHop(p)` writes the phase (`#hop-phase`: Idle, Arming,
+  Take-off, Climbing, Holding, Landing, Link lost, Stopping, and the ends
+  Landed, Ended, Stopped), the step with the try number of a repeated
+  command, the reported height (`?` when older than 1 s), battery, link
+  quality, the reason or warning (`#hop-why`: the vehicle's refusal text
+  when it refuses, "link lost: ... lands by itself" when the transport is
+  down), why Take off is not available (`#hop-blocked`), and enables the
+  buttons. The inputs are Height (`#hop-h`, 0.2..1.0 m, default 0.3) and
+  Hold (`#hop-t`, 1..10 s, default 3), range-checked again in the back
+  end. `#hop-rcneed` says plainly when the vehicle's `RC_NEED` is 1 (it
+  arms only with RC frames: a transmitter or virtual sticks are still
+  needed for arming; OxiDeck never changes the parameter), when the
+  vehicle has no `RC_NEED`, and when the height is over its `TKO_ALT_MAX`
+  (the vehicle clamps it). `#hop-drift`, always shown: the take-off holds
+  height, not position, so with no position sensor the vehicle drifts
+  sideways. **Land** works at any time while the vehicle is armed (also
+  with no flight running) and while a flight runs, except with the link
+  down or the motors being stopped. The HOP group and the panel show only
+  on a tunnel link (a Bluetooth LE link), for a vehicle whose `RC_NEED`
+  is 0, or while a flight, sticks or a stick hop run: a vehicle with its
+  own RC on a serial or UDP link does not get them. The stop control
+  (`#hop-kill`, labelled "Stop motors", an ordinary small button in the
+  panel; no status-bar copy, nothing large or red) shows while the
+  vehicle is armed or a flight runs, and is one press without a dialog
+  (a forced disarm repeated until the vehicle reports disarmed). The
+  stick-driven hop and the Sticks switch have no control in the page any
+  more (2026-11-19); their bridge calls (`hopStart`, `sticks`) and back
+  end stay, and the panel shows a stick hop's state if one runs. Nothing
+  here has been tried on a real vehicle.
 - **Device list** (`scanBle`, `#source-ble`): Bluetooth LE is one more
   entry of the Source list and its second field is the Device list, the
   way serial's is the Port list. A scan (about 2.5 s) starts when

@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! The hop: take off, hover, land, as a small explicit state machine
-//! (plan section 4, "Take-off and land procedure"). It works for any
-//! Oxipilot vehicle that takes ground-station sticks, over any link.
+//! The stick-driven hop: take off, hover, land on virtual sticks, as a
+//! small explicit state machine (plan section 4, "Take-off and land
+//! procedure"). It works for any Oxipilot vehicle that takes
+//! ground-station sticks, over any link.
+//!
+//! **Not the panel's Take off any more** (2026-11-19): the vehicle now
+//! takes off by its own command and the Hop panel runs the commanded
+//! flight ([`crate::flight`]). This module, its wiring in the MAVLink
+//! source (`HopCommand::Start`, `HopCommand::Sticks`, the `hop_start` and
+//! `sticks_enable` Tauri commands) and its tests stay: the vehicle still
+//! takes virtual sticks (ADR-0024 D2 option A). The two never run at once.
 //!
 //! Started **only** by the operator's button ([`Hop::start`]), never
 //! again by itself: every phase that ends (done, aborted, killed) waits for
@@ -274,10 +282,24 @@ pub struct HopStatus {
 /// Everything the Hop panel shows, from the source.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct HopPanel {
-    /// The state machine.
-    pub hop: HopStatus,
-    /// Why Take off cannot be pressed now (`None`: it can).
+    /// The commanded flight (the panel's Take off, `crate::flight`).
+    pub flight: crate::flight::FlightStatus,
+    /// Why the panel's Take off (the commanded flight) cannot be pressed
+    /// now (`None`: it can).
     pub start_blocked: Option<String>,
+    /// The vehicle's `RC_NEED` (`None`: not reported, or the list not
+    /// complete yet). 1: arming needs RC frames, a transmitter or virtual
+    /// sticks; 0: the ground station's heartbeat supervises.
+    pub rc_need: Option<f32>,
+    /// The vehicle's `TKO_ALT_MAX`, m: it clamps the take-off height.
+    pub tko_alt_max_m: Option<f32>,
+    /// The parameter list is complete (so a missing `RC_NEED` is missing).
+    pub params_complete: bool,
+    /// The stick-driven hop (no control in the panel; kept for its module
+    /// and tests).
+    pub hop: HopStatus,
+    /// Why the stick-driven hop cannot start now (`None`: it can).
+    pub stick_hop_blocked: Option<String>,
     /// The operator's virtual sticks switch.
     pub sticks_on: bool,
     /// Stick frames are going out now.

@@ -207,24 +207,30 @@ window.OxiBridge = (function () {
       catch (e) { return { error: String(e), devices: [] }; }
     },
 
-    // Hop panel. hopPing() tells the back end the page is alive (virtual
-    // sticks stop 300 ms after the last ping) and returns what the panel
-    // shows (null without a MAVLink source). The others resolve with null
-    // when done, else the reason.
+    // Hop panel. hopPing() tells the back end the page is alive (a running
+    // flight lands when the page stops answering; virtual sticks stop 300 ms
+    // after the last ping) and returns what the panel shows (null without a
+    // MAVLink source). The others resolve with null when done, else the
+    // reason. flightTakeoff starts the commanded flight; hopStart and
+    // sticks drive the kept stick hop (no control in the page).
     async hopPing() {
       if (!hasTauri) return null;
       try { return await tauri.core.invoke("hop_ping"); } catch (e) { return null; }
+    },
+    async flightTakeoff(heightM, holdS) {
+      if (!hasTauri) return "Take off needs the OxiDeck app";
+      try { await tauri.core.invoke("flight_takeoff", { heightM, holdS }); return null; } catch (e) { return String(e); }
     },
     async hopStart(heightM, hoverS, climbS) {
       if (!hasTauri) return "The hop needs the OxiDeck app";
       try { await tauri.core.invoke("hop_start", { heightM, hoverS, climbS }); return null; } catch (e) { return String(e); }
     },
     async hopLand() {
-      if (!hasTauri) return "The hop needs the OxiDeck app";
+      if (!hasTauri) return "Land needs the OxiDeck app";
       try { await tauri.core.invoke("hop_land"); return null; } catch (e) { return String(e); }
     },
     async hopKill() {
-      if (!hasTauri) return "KILL needs the OxiDeck app";
+      if (!hasTauri) return "Stop motors needs the OxiDeck app";
       try { await tauri.core.invoke("hop_kill"); return null; } catch (e) { return String(e); }
     },
     async sticks(on) {
