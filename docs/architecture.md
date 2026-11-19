@@ -323,7 +323,7 @@ work with the propellers off. Its `command` argument, all of them:
 | `set_mode` | `mode` (`Manual`, `Stabilize`, `AltHold`, `PositionHold`, `Mission`, `Return`, `Land`) | `DO_SET_MODE` |
 | `takeoff` | `height_m` (> 0) | `NAV_TAKEOFF` once, param7 the height; the vehicle must be armed and on the ground, it clamps to `TKO_ALT_MAX` |
 | `land` | - | `NAV_LAND` once |
-| `hop` | `height_m` (0.2..1.0, default 0.3), `hold_s` (1..10, default 3) | the Hop panel's Take off: the whole commanded flight, gate and retries included (`HopCommand::Takeoff`) |
+| `hop` | `height_m` (0.05..1.0, default 0.1), `hold_s` (1..10, default 3) | the Hop panel's Take off: the whole commanded flight, gate and retries included (`HopCommand::Takeoff`) |
 | `stop_motors` | - | the Hop panel's Stop motors (`HopCommand::Kill`): forced disarm repeated every 100 ms until disarmed, 2 s at most |
 | `set_param` | `name`, `value`; with `component` that component's parameter; for 157 `column`, `row`, `shown` instead of `value` (packed by `mcp_component_value`, not clamped) | `PARAM_SET` |
 | `save_params` | - | `PREFLIGHT_STORAGE` (the board restarts) |

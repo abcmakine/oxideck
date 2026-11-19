@@ -155,10 +155,10 @@ fn to_holding(s: &mut Sim, f: &mut Flight) {
 fn a_full_flight_arms_takes_off_holds_lands_and_ends_landed() {
     let (mut s, mut f) = (Sim::new(), Flight::new());
     to_climbing(&mut s, &mut f);
-    s.height = Some(0.1);
+    s.height = Some(0.03);
     s.run(&mut f, 400);
-    assert_eq!(f.phase(), FlightPhase::Climbing, "0.1 m is not 0.3 m");
-    s.height = Some(0.25);
+    assert_eq!(f.phase(), FlightPhase::Climbing, "0.03 m is not 0.1 m");
+    s.height = Some(0.09);
     s.tick(&mut f);
     assert_eq!(f.phase(), FlightPhase::Holding);
     s.height = Some(0.3);
@@ -620,10 +620,10 @@ fn the_start_is_refused_while_running_out_of_range_or_by_the_gate() {
             .is_err()
     );
     for (h, t) in [
-        (0.1, 3.0),
+        (0.02, 3.0),
         (1.5, 3.0),
-        (0.3, 0.5),
-        (0.3, 30.0),
+        (0.1, 0.5),
+        (0.1, 30.0),
         (f32::NAN, 3.0),
     ] {
         let set = FlightSettings {
@@ -641,7 +641,7 @@ fn the_start_is_refused_while_running_out_of_range_or_by_the_gate() {
 fn every_limit_is_in_its_documented_range() {
     assert!((HEIGHT_MIN_M..=HEIGHT_MAX_M).contains(&HEIGHT_DEFAULT_M));
     assert!((HOLD_MIN_S..=HOLD_MAX_S).contains(&HOLD_DEFAULT_S));
-    assert_eq!((HEIGHT_MIN_M, HEIGHT_MAX_M), (0.2, 1.0));
+    assert_eq!((HEIGHT_MIN_M, HEIGHT_MAX_M), (0.05, 1.0));
     // Three arm tries end before the vehicle's 5 s idle disarm.
     assert!(u64::from(SEND_TRIES) * ACK_US < 5_000_000);
     assert!(FlightSettings::default().validate().is_ok());

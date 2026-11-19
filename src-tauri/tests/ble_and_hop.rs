@@ -1965,7 +1965,8 @@ mod end_to_end {
                 FlightPhase::Landed
             ]
         );
-        assert!((0.25..0.45).contains(&top), "top {top:.2} m");
+        // The default target: a low hop (flight::HEIGHT_DEFAULT_M).
+        assert!((0.05..0.25).contains(&top), "top {top:.2} m");
         let w = b.world.lock().unwrap();
         assert!(!w.vehicle.armed);
         assert_eq!(
@@ -1978,7 +1979,7 @@ mod end_to_end {
         let (_, worst) = heartbeat_gaps(&b);
         assert!(worst <= 1_000_000, "worst heartbeat gap {worst} us");
         assert!(
-            b.events.iter().any(|e| e.contains("take off to 0.30 m")),
+            b.events.iter().any(|e| e.contains("take off to 0.10 m")),
             "{:?}",
             b.events
         );

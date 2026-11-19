@@ -90,7 +90,7 @@ screenshots.
   quality, the reason or warning (`#hop-why`: the vehicle's refusal text
   when it refuses, "link lost: ... lands by itself" when the transport is
   down), why Take off is not available (`#hop-blocked`), and enables the
-  buttons. The inputs are Height (`#hop-h`, 0.2..1.0 m, default 0.3) and
+  buttons. The inputs are Height (`#hop-h`, 0.05..1.0 m, default 0.1) and
   Hold (`#hop-t`, 1..10 s, default 3), range-checked again in the back
   end. `#hop-rcneed` says plainly when the vehicle's `RC_NEED` is 1 (it
   arms only with RC frames: a transmitter or virtual sticks are still

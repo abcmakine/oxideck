@@ -46,12 +46,14 @@ use crate::hop::{
 use crate::telemetry::{AckOutcome, CommandResult, FlightMode};
 use serde::Serialize;
 
-/// Default take-off height above the ground the vehicle stands on, m
-/// (ADR-0024 6.4: 0.3 m first).
-pub const HEIGHT_DEFAULT_M: f32 = 0.3;
-/// Lowest take-off height, m (the vehicle's own take-off request is held
-/// until it left the ground; under 0.2 m the climb is barely one).
-pub const HEIGHT_MIN_M: f32 = 0.2;
+/// Default take-off height above the ground the vehicle stands on, m.
+/// Low on purpose (owner, 2026-11-19): the first flights only have to
+/// leave the ground by a few centimetres and stay level.
+pub const HEIGHT_DEFAULT_M: f32 = 0.1;
+/// Lowest take-off height, m. The vehicle holds its take-off request
+/// until it has left the ground, so a few centimetres are a valid
+/// target; a barometer cannot hold that exactly, the height will wander.
+pub const HEIGHT_MIN_M: f32 = 0.05;
 /// Highest take-off height, m (ADR-0024 6.4: 0.5..1 m later; a short test
 /// with no position stays low).
 pub const HEIGHT_MAX_M: f32 = 1.0;

@@ -167,7 +167,7 @@ installed or changed on the system. With real MinGW binutils (`as`,
   `RC_NEED` 1 it still arms only with RC frames; the Hop panel says so and
   OxiDeck never changes the parameter.
 - **Take off** (HOP group) asks for a confirmation with the height
-  (default 0.3 m, 0.2..1.0) and the hold time (3 s, 1..10), then arms,
+  (default 0.1 m, 0.05..1.0) and the hold time (3 s, 1..10), then arms,
   sends the take-off, watches the reported height while the vehicle
   climbs and holds, sends Land and waits for the vehicle to disarm. Every
   command is repeated until the vehicle answers (3 tries). It is enabled
