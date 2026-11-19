@@ -41,6 +41,17 @@ receiver port [V:mavlink]), not as a Crazyflie special. Only the transport
 
 ## Implementation status
 
+**Desk check, 2026-11-19 (Crazyflie 2.1+ running Oxipilot, USB power,
+propellers off, read-only):** `examples/ble_scan.rs` found the vehicle
+(-53 dBm); with `OXIDECK_SOURCE=ble:<choice>` the link connected at the
+first try, the vehicle was found, status texts and telemetry arrived, the
+93 parameters listed completely in about 135 s and the link stayed up for
+the 140 s watched. So the UUIDs, the fragmenting and the tunnel marked
+UNVERIFIED in the profile hold for the read direction. Measured from the
+`.tlog`: about 1.4 kB/s down, `ATTITUDE` 6.4 Hz, `LOCAL_POSITION_NED`
+3.0 Hz, many sequence gaps: the vehicle sends more than the tunnel
+carries. Not tried: commands, virtual sticks, the hop, reconnecting.
+
 Built on 2026-11-18 (OxiDeck, host only). **Nothing below has talked to a
 real Crazyflie or a real Bluetooth adapter, and no hop has flown.** The
 tests run against a fake BLE carrier and a fake vehicle that answer like
