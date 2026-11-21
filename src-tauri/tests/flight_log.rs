@@ -333,12 +333,12 @@ fn steps_of_the_wrong_layout_are_skipped_not_misread() {
 
 #[test]
 fn an_unknown_schema_is_refused_with_its_number() {
-    for v in [23u16, 27, 0, 999] {
+    for v in [23u16, 28, 0, 999] {
         let err = FlightLog::from_bytes("x.oxl", &log_of(v, 25)).unwrap_err();
         assert_eq!(err, OpenError::UnknownSchema(v));
         let text = err.to_string();
         assert!(
-            text.contains(&v.to_string()) && text.contains("24, 25 and 26"),
+            text.contains(&v.to_string()) && text.contains("24, 25, 26 and 27"),
             "{text}"
         );
     }
@@ -387,7 +387,7 @@ fn a_second_header_of_another_known_schema_is_its_own_segment() {
 #[test]
 fn a_later_header_of_an_unknown_schema_is_not_guessed() {
     let mut b = log_of(25, 25);
-    b.extend(log_of(27, 25));
+    b.extend(log_of(28, 25));
     b.extend(log_of(25, 25));
     let log = FlightLog::from_bytes("three.oxl", &b).expect("the first part opens");
     let s = log.summary();
@@ -397,7 +397,7 @@ fn a_later_header_of_an_unknown_schema_is_not_guessed() {
     assert!(
         s.warnings
             .iter()
-            .any(|w| w.contains("segment 2 is not read") && w.contains("schema 27")),
+            .any(|w| w.contains("segment 2 is not read") && w.contains("schema 28")),
         "{:?}",
         s.warnings
     );
@@ -596,8 +596,8 @@ fn every_known_schema_has_a_layout_row() {
     for v in oxl::KNOWN_SCHEMAS {
         assert_eq!(oxl::layout(v).map(|l| l.schema), Some(v));
     }
-    assert_eq!(oxl::KNOWN_SCHEMAS, [24, 25, 26]);
-    assert!(oxl::layout(27).is_none(), "anything newer is refused");
+    assert_eq!(oxl::KNOWN_SCHEMAS, [24, 25, 26, 27]);
+    assert!(oxl::layout(28).is_none(), "anything newer is refused");
     assert!(oxl::layout(23).is_none(), "anything older is refused");
 }
 
@@ -982,4 +982,52 @@ fn a_real_schema_24_log_opens_with_multi_step_blocks() {
     assert!(s.modes.iter().any(|m| m.armed), "{:#?}", s.modes);
     let g: Vec<_> = s.groups.iter().map(|g| g.id).collect();
     assert!(g.contains(&"attitude") && g.contains(&"motors") && g.contains(&"gyro"));
+}
+
+/// Schema 27 (Oxipilot D7c) adds two events and nothing else: an `OUTPUTS`
+/// frame of the schema-26 fixture whose event 34 is re-coded as one of them
+/// is named under a schema-27 header and refused under 26.
+#[test]
+fn the_escalation_and_stalled_return_events_are_named_in_27_and_refused_before() {
+    let frames = frames_of(FIXTURE_26);
+    for (bytes, text) in [
+        (
+            vec![36u8, 0, 0],
+            "Geofence escalated (zone 0): forced landing",
+        ),
+        (vec![36, 1, 1], "Geofence escalated (zone 1): level descent"),
+        (
+            vec![37, 1],
+            "Return stalled (its climb gained nothing): landing here",
+        ),
+        (
+            vec![37, 0],
+            "Return stalled (no progress toward home): landing here",
+        ),
+    ] {
+        let recoded = frames
+            .iter()
+            .filter(|(k, _)| *k == oxl::kind::OUTPUTS)
+            .find_map(|(_, p)| {
+                (0..p.len()).find_map(|i| {
+                    if p[i] != 34 {
+                        return None;
+                    }
+                    let mut q = p[..i].to_vec();
+                    q.extend(&bytes);
+                    q.extend(&p[i + 1..]);
+                    let mut b = header_26_as(27);
+                    b.extend(frame(oxl::kind::OUTPUTS, &q));
+                    let log = FlightLog::from_bytes("x", &b).ok()?;
+                    let s = log.summary();
+                    (s.stats.undecodable_frames == 0 && s.events.iter().any(|e| e.text == text))
+                        .then_some(q)
+                })
+            })
+            .unwrap_or_else(|| panic!("no frame to re-code as: {text}"));
+        let mut b = header_26_as(26);
+        b.extend(frame(oxl::kind::OUTPUTS, &recoded));
+        let s = FlightLog::from_bytes("x", &b).unwrap();
+        assert_eq!(s.summary().stats.undecodable_frames, 1, "not in 26");
+    }
 }

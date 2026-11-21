@@ -66,13 +66,14 @@ pub struct Layout {
     /// The highest reject reason tag (27 `NoGroundStation`; 28
     /// `NoPosition` from 26).
     pub last_reason: u8,
-    /// The highest event tag (33 `TiltCutoff`; 35 `HomeSetInAir` from 26).
+    /// The highest event tag (33 `TiltCutoff`; 35 `HomeSetInAir` from 26;
+    /// 37 `ReturnStalled` from 27).
     pub last_event: u8,
 }
 
 /// The schema versions this reader understands, one row each (read from
 /// Oxipilot's `crates/log` and its book's schema history).
-pub const LAYOUTS: [Layout; 3] = [
+pub const LAYOUTS: [Layout; 4] = [
     Layout {
         schema: 24,
         step_imu_gyro_clipped: false,
@@ -96,6 +97,14 @@ pub const LAYOUTS: [Layout; 3] = [
         block_imu_flags: true,
         last_reason: 28,
         last_event: 35,
+    },
+    Layout {
+        schema: 27,
+        step_imu_gyro_clipped: true,
+        step_imu_accel_clipped: true,
+        block_imu_flags: true,
+        last_reason: 28,
+        last_event: 37,
     },
 ];
 
@@ -1196,6 +1205,26 @@ fn event(r: &mut Rd<'_>, lay: &Layout) -> R<(EventKind, String)> {
             Warning,
             "Home set in the air, not at the take-off point".into(),
         ),
+        36 => {
+            let zone = r.u8()?;
+            let what = if r.bool()? {
+                "level descent"
+            } else {
+                "forced landing"
+            };
+            (
+                Failsafe,
+                format!("Geofence escalated (zone {zone}): {what}"),
+            )
+        }
+        37 => {
+            let what = if r.bool()? {
+                "its climb gained nothing"
+            } else {
+                "no progress toward home"
+            };
+            (Failsafe, format!("Return stalled ({what}): landing here"))
+        }
         t => return Err(Bad::Tag(t)),
     })
 }
