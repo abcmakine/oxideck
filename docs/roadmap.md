@@ -147,12 +147,26 @@ first flight, first.
   heights, AGL, the plan's clearance check). Since 2026-11-21 the check
   measures the path the vehicle flies (Oxipilot's mission behaviour:
   climb and descent at their own rates, not the line between waypoints),
-  adds the provider's stated error at home and at the point to the
-  clearance, and takes the highest model pixel under the track (Oxipilot
+  fails a leg below the clearance and cautions (amber, not a failure)
+  inside clearance + the provider's stated error at home and at the
+  point, and takes the highest model pixel under the track (Oxipilot
   review T1-T4). Next: the vehicle's fence values over MAVLink instead of
   defaults (the path model uses the fence ceiling); editing the plan on the
   map; an open aerial source outside the US if one qualifies; vehicle-side
   terrain (MAVLink TERRAIN_*, [map.md](map.md#vehicle-side-terrain-not-built)).
+
+- **Open item: the core reporting its mission path constants.** The
+  flown-path model (`flown_path.rs`, [map.md](map.md#the-flown-path-and-the-clearance-check))
+  copies `ALT_P`, `ALT_HOLD_MAX_MPS`, `POS_P`, `POS_HOLD_MAX_MPS`, the
+  loop gains and the acceptance rules from Oxipilot's core as read on
+  2026-11-21; only `RTL_CLIMB_VEL` and `POS_TILT_MAX` come from the
+  vehicle. If the core changes them OxiDeck does not know. Needs the core
+  to report them over MAVLink (as parameters or a capability message).
+- **Open item: the geofence over MAVLink.** The MISSION tab and the path
+  model use the controller's default fence (radius, ceiling, margin)
+  because the vehicle's `FENCE_*` values are not readable yet; the path's
+  target ceiling is the default 115 m. Needs the core to report its fence
+  parameters.
 
 ## Known gaps found while checking
 

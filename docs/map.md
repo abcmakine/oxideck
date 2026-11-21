@@ -179,8 +179,8 @@ station side only; the vehicle knows nothing of it.
 |---|---|---|
 | FLIGHT → Map, bottom left | *Ground at cursor* (model height, m), *Ground under vehicle*, *Above ground*, and the terrain provider's name (its full attribution on hover, its link on click) | Cursor: map zoom 10 or more (each reading may cost a tile). Vehicle rows: a position fix |
 | HUD, all views | *AGL*: the vehicle's height above ground, about once a second; the tooltip says how it is made, or why there is none | See "Height above ground" below; otherwise `-` |
-| MISSION → height profile | The ground under the track (brown), clearance + model margin above it (dashed), the **path the vehicle flies** (solid; red where it comes below clearance + margin), the straight line between the points faint and dashed for reference, the rates the path was modelled with, each item's height above ground, a grey band where the ground is not known; *Clearance* (m) in the profile header; the provider's name and attribution | A home position (from the vehicle) and a terrain provider |
-| MISSION → CHECKS | One red line per leg whose flown path comes below clearance + margin (its lowest height above ground and where), one warning per leg with unknown terrain ("not checked there"), or "the flown path stays at least N m (clearance + margin) above the terrain model". Take-off, landing and Return's climb (climbs in place) are not checked | As above; otherwise a warning says why terrain is not checked |
+| MISSION → height profile | The ground under the track (brown), clearance + model margin above it (dashed), the **path the vehicle flies** (solid; red where it comes below the clearance, amber where it is above the clearance but inside clearance + model margin), the straight line between the points faint and dashed for reference, the rates the path was modelled with, each item's height above ground, a grey band where the ground is not known; *Clearance* (m) in the profile header; the provider's name and attribution | A home position (from the vehicle) and a terrain provider |
+| MISSION → CHECKS | Three levels per leg. **Red, a failure**: the flown path comes below the clearance (its lowest height above the terrain model and where). **Amber, a caution, not a failure**: above the clearance but inside clearance + model margin; the line says the terrain model may be wrong by up to that many metres there (the source's stated 90 % error at home plus at the point) and leaves the decision to the pilot. **Green**: "the flown path stays at least N m above the terrain model, with its M m error margin on top" (or, with cautions only, "above the N m clearance everywhere"). One warning per leg with unknown terrain ("not checked there"), unchanged. Take-off, landing and Return's climb (climbs in place) are not checked | As above; otherwise a warning says why terrain is not checked |
 | MISSION → item | *Above ground: N m (terrain +M m from home)*, or *not known* with the reason | As above |
 | SETTINGS → MAP | *Terrain*: the elevation provider, or *Off* (then no terrain request leaves the computer) | |
 | Layers → *Offline area…* | *Also terrain heights*: the area's terrain tiles at the provider's sample zoom, with their own count, size and time | A terrain provider |
@@ -279,14 +279,23 @@ its path. The rates are inputs (`map_terrain_profile`'s `model`, the
 fields of `flown_path::FlightModel`); anything not given takes Oxipilot's
 values.
 
-**The margin.** The required height above ground is the user's clearance
-plus a model margin: the provider's stated vertical error of one height
-(`vertical_error_m` in its file) at home plus the same at the point, since
-the heights are differences of two model heights whose errors add. For the
+**Clearance, margin and the three levels.** A leg **fails** (red) when the
+flown path, with the conservative path and the highest pixel above, comes
+below the user's clearance: the terrain model's own value, no margin
+added. It is a **caution** (amber, not a failure: the plan still counts as
+clear) when it stays above the clearance but comes inside clearance +
+model margin. The margin is the provider's stated vertical error of one
+height (`vertical_error_m` in its file) at home plus the same at the
+point, since the heights are differences of two model heights whose
+errors add; the caution says so with the number, and the pilot decides.
+The margin is a caution rather than part of the failure because it is a
+90 % bound for the worst source in the set: added to the failure it would
+mark nearly every leg of a 30 m mission as failed. For the
 bundled Terrain Tiles that is 16 m each, SRTM's specified absolute height
 error at 90 % (Farr et al. 2007, "The Shuttle Radar Topography Mission",
 Rev. Geophys. 45), taken for the whole set because a tile does not say
-which source a pixel came from: **32 m on top of the clearance**. 3DEP and
+which source a pixel came from: a **32 m** caution band above the
+clearance. 3DEP and
 several national models are much better; the GMTED2010 and ETOPO1 fill
 where neither exists is worse. A provider file without the field, and
 every user provider, get the same 16 m. Barometer drift of the vehicle's

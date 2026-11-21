@@ -119,21 +119,26 @@ window.OxiMission = (function () {
       const p = tans && tans.profile;
       if (!p) return; // asking
       if (p.home_why) { add("warn", "Terrain at home not known (" + whyText(p.home_why) + "): legs not checked", -1); return; }
-      const need = p.clearance_m + " m clearance + " + fmtM(p.margin_m) + " m model margin";
-      let bad = 0, unknown = 0;
+      const cl = fmtM(p.clearance_m), mg = fmtM(p.margin_m);
+      const why = "the terrain model may be wrong by up to " + mg + " m here (" + info.name + ": its stated 90 % error at home plus at the point)";
+      let bad = 0, unknown = 0, caution = 0;
       for (const leg of p.legs) {
         if (leg.vertical) continue;
         const n = leg.item != null ? "#" + (leg.item + 1) + " " : "";
         if (leg.below) {
           bad++;
-          add("bad", n + "the flown path comes to " + leg.min_agl_m.toFixed(0) + " m above ground, below the " + need + " (" + leg.min_at_m.toFixed(0) + " m along the track)", leg.item != null ? leg.item : -1);
+          add("bad", n + "the flown path comes to " + leg.min_agl_m.toFixed(0) + " m above the terrain model, below the " + cl + " m clearance (" + leg.min_at_m.toFixed(0) + " m along the track)", leg.item != null ? leg.item : -1);
+        } else if (leg.caution) {
+          caution++;
+          add("warn", n + "caution: the flown path comes to " + leg.min_agl_m.toFixed(0) + " m above the terrain model (" + leg.min_at_m.toFixed(0) + " m along the track): above the " + cl + " m clearance, but " + why + "; your call", leg.item != null ? leg.item : -1);
         }
         if (leg.unknown > 0) {
           unknown++;
           add("warn", n + "terrain not known along part of the leg: not checked there", leg.item != null ? leg.item : -1);
         }
       }
-      if (!bad && !unknown) add("ok", "The flown path stays at least " + fmtM(p.required_m) + " m (" + need + ") above the terrain model (" + info.name + ")", -1);
+      if (!bad && !unknown && !caution) add("ok", "The flown path stays at least " + cl + " m above the terrain model, with its " + mg + " m error margin on top (" + info.name + ")", -1);
+      else if (!bad && !unknown) add("ok", "The flown path stays above the " + cl + " m clearance everywhere (" + info.name + ")", -1);
     }
     const fmtM = (v) => (Math.round(v * 10) / 10).toString();
     // What the page knows of the flight model: the vehicle's parameters and
@@ -354,7 +359,7 @@ window.OxiMission = (function () {
       const gs = tp ? tp.samples.filter((s) => s.ground_m != null) : [];
       const gmax = gs.length ? Math.max(...gs.map((s) => s.ground_m)) : 0;
       const gmin = gs.length ? Math.min(0, ...gs.map((s) => s.ground_m)) : 0;
-      const top = Math.max(FENCE.ceiling_m * 0.25, gmax + (tp ? tp.required_m : 0), ...pts.map((p) => p.alt)) * 1.15;
+      const top = Math.max(FENCE.ceiling_m * 0.25, gmax + (tp ? tp.caution_m : 0), ...pts.map((p) => p.alt)) * 1.15;
       const lo = gmin < 0 ? gmin * 1.15 : 0;
       const L = 40, R = 14, T = 10, B = 20;
       const X = (m) => L + (m / total) * (rw - L - R), Y = (a) => rh - B - ((a - lo) / (top - lo)) * (rh - T - B);
@@ -387,12 +392,16 @@ window.OxiMission = (function () {
         c.strokeStyle = accent; c.lineWidth = 1.6; c.beginPath();
         tp.samples.forEach((q, k) => (k ? c.lineTo(X(q.d_m), Y(q.flown_m)) : c.moveTo(X(q.d_m), Y(q.flown_m))));
         c.stroke();
-        c.strokeStyle = "rgba(224, 80, 80, .95)"; c.lineWidth = 3;
+        // Red below the clearance (a failure), amber inside clearance +
+        // model margin (a caution).
+        c.lineWidth = 3;
         for (let k = 1; k < tp.samples.length; k++) {
           const a = tp.samples[k - 1], b = tp.samples[k];
-          if (a.agl_m != null && b.agl_m != null && Math.min(a.agl_m, b.agl_m) < tp.required_m && Math.abs(b.d_m - a.d_m) > 0) {
-            c.beginPath(); c.moveTo(X(a.d_m), Y(a.flown_m)); c.lineTo(X(b.d_m), Y(b.flown_m)); c.stroke();
-          }
+          if (a.agl_m == null || b.agl_m == null || !(Math.abs(b.d_m - a.d_m) > 0)) continue;
+          const low = Math.min(a.agl_m, b.agl_m);
+          if (low >= tp.caution_m) continue;
+          c.strokeStyle = low < tp.clearance_m ? "rgba(224, 80, 80, .95)" : "rgba(224, 176, 48, .95)";
+          c.beginPath(); c.moveTo(X(a.d_m), Y(a.flown_m)); c.lineTo(X(b.d_m), Y(b.flown_m)); c.stroke();
         }
         c.fillStyle = "#8d9199"; c.textAlign = "right"; c.textBaseline = "middle";
         c.fillText(modelText(tp), rw - R - 6, T + 6);
@@ -404,13 +413,14 @@ window.OxiMission = (function () {
         c.beginPath(); c.arc(X(dist[k]), Y(p.alt), 4, 0, Math.PI * 2); c.fill(); c.stroke();
         const tpt = tp && tp.points[k];
         if (tpt && tpt.agl_m != null && (items[p.i] || {}).type !== "land") {
-          c.fillStyle = tpt.agl_m < tp.required_m ? "rgba(224, 80, 80, .95)" : "#8d9199";
+          c.fillStyle = tpt.agl_m < tp.clearance_m ? "rgba(224, 80, 80, .95)" : tpt.agl_m < tp.caution_m ? "rgba(224, 176, 48, .95)" : "#8d9199";
           c.textAlign = "center";
           c.fillText(tpt.agl_m.toFixed(0) + " AGL", X(dist[k]), Y(p.alt) - 10);
         }
       });
     }
-    // The ground under the track (above home), clearance + margin above it.
+    // The ground under the track (above home), clearance + margin above it
+    // (dashed; the caution line).
     function drawGround(c, tp, X, Y, lo) {
       const s = tp.samples;
       c.fillStyle = "rgba(150, 120, 80, .28)"; c.strokeStyle = "rgba(190, 160, 110, .9)"; c.lineWidth = 1.2;
@@ -422,7 +432,7 @@ window.OxiMission = (function () {
           c.lineTo(X(run[run.length - 1].d_m), Y(lo)); c.closePath(); c.fill();
           c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m)) : c.moveTo(X(q.d_m), Y(q.ground_m)))); c.stroke();
           c.setLineDash([3, 4]); c.strokeStyle = "rgba(224, 176, 48, .55)";
-          c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m + tp.required_m)) : c.moveTo(X(q.d_m), Y(q.ground_m + tp.required_m)))); c.stroke();
+          c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m + tp.caution_m)) : c.moveTo(X(q.d_m), Y(q.ground_m + tp.caution_m)))); c.stroke();
           c.setLineDash([]); c.strokeStyle = "rgba(190, 160, 110, .9)";
         }
         run = [];

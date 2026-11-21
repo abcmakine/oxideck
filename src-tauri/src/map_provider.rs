@@ -189,8 +189,8 @@ pub struct Provider {
     /// Elevation: the zoom heights are read at (the deepest zoom for an
     /// image provider).
     pub sample_zoom: u8,
-    /// Elevation: the stated vertical error of one height, m (90 %); the
-    /// clearance check adds it twice (home and the point).
+    /// Elevation: the stated vertical error of one height, m (90 %); twice
+    /// it (home and the point) is the clearance check's caution band.
     pub vertical_error_m: f32,
     /// Attribution shown on the map, always.
     pub attribution: String,

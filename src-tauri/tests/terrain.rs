@@ -566,32 +566,42 @@ mod profiles {
     }
 
     #[test]
-    fn the_model_margin_is_added_to_the_clearance() {
+    fn a_leg_is_clear_a_caution_or_a_failure_by_clearance_and_margin() {
+        // Flat ground; three level legs at 60 m, 30 m and 15 m above it.
         let mut src = Procedural::new(Z, S, |_, _| 900.0);
         let r = [
             pt(0.0, 0.0, 0.0, None),
-            kind(pt(0.0, 0.0, 30.0, Some(0)), PointKind::Takeoff),
-            pt(500.0, 0.0, 30.0, Some(1)),
+            kind(pt(0.0, 0.0, 60.0, Some(0)), PointKind::Takeoff),
+            pt(500.0, 0.0, 60.0, Some(1)),
+            pt(500.0, 0.0, 30.0, Some(2)),
+            pt(0.0, 0.0, 30.0, Some(3)),
+            pt(0.0, 0.0, 15.0, Some(4)),
+            pt(500.0, 0.0, 15.0, Some(5)),
         ];
-        let p = profile(HOME, &r, &chk(20.0, 10.0, 3000), Z, S, &mut src);
-        assert!(p.clear && p.required_m == 20.0, "{p:?}");
-        // 20 m + twice SRTM's 16 m: a level leg at 30 m is not clear.
+        // 20 m clearance, twice SRTM's 16 m as the model margin.
         let c = Check {
             margin_m: 32.0,
             ..chk(20.0, 10.0, 3000)
         };
         let p = profile(HOME, &r, &c, Z, S, &mut src);
-        assert_eq!(
-            (p.clearance_m, p.margin_m, p.required_m),
-            (20.0, 32.0, 52.0)
-        );
-        assert!(!p.clear && p.legs[1].below);
+        assert_eq!((p.clearance_m, p.margin_m, p.caution_m), (20.0, 32.0, 52.0));
+        let state = |i: usize| (p.legs[i].below, p.legs[i].caution);
+        assert_eq!(state(1), (false, false), "60 m: clear of 20 + 32 m");
+        assert_eq!(state(3), (false, true), "30 m: above 20 m, inside 52 m");
+        assert_eq!(state(5), (true, false), "15 m: below the 20 m clearance");
+        assert!(!p.clear && p.caution);
+        // Without the failing leg the plan is clear, with a caution.
+        let p = profile(HOME, &r[..5], &c, Z, S, &mut src);
+        assert!(p.clear && p.caution, "a caution is not a failure");
+        // Without a margin a 30 m leg is plainly clear.
+        let p = profile(HOME, &r[..5], &chk(20.0, 10.0, 3000), Z, S, &mut src);
+        assert!(p.clear && !p.caution && p.caution_m == 20.0);
         // A bad margin counts as none, never as a negative one.
         let c = Check {
             margin_m: -5.0,
             ..chk(20.0, 10.0, 3000)
         };
-        assert_eq!(profile(HOME, &r, &c, Z, S, &mut src).required_m, 20.0);
+        assert_eq!(profile(HOME, &r, &c, Z, S, &mut src).caution_m, 20.0);
     }
 
     #[test]

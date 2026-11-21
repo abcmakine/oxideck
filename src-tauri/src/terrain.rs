@@ -23,9 +23,9 @@
 //! The ground is turned into the same reference with the model's height at
 //! home: `ground above home = model(point) - model(home)`, and
 //! `height above ground = height above home - ground above home`. The
-//! model's datum cancels out; its errors do not: the check adds the
-//! provider's stated error at home and at the point to the user's clearance
-//! (`docs/map.md`).
+//! model's datum cancels out; its errors do not: a leg below the user's
+//! clearance fails, one inside clearance + the provider's stated error at
+//! home and at the point is a caution (`docs/map.md`).
 //!
 //! The height a leg is checked at is the one the vehicle is modelled to fly
 //! ([`crate::flown_path`]), not the straight line between its ends.
@@ -443,8 +443,12 @@ pub struct LegReport {
     pub unknown: u32,
     /// Samples along the leg.
     pub samples: u32,
-    /// Comes below the clearance somewhere.
+    /// The flown path comes below the clearance somewhere: a failure.
     pub below: bool,
+    /// Not below the clearance, but inside clearance + model margin
+    /// somewhere: a caution (the terrain model may be wrong by that much),
+    /// not a failure.
+    pub caution: bool,
 }
 
 /// One route point.
@@ -467,8 +471,9 @@ pub struct PointReport {
 pub struct Check {
     /// The user's clearance, m.
     pub clearance_m: f32,
-    /// The terrain model's error margin added to it, m (the provider's
-    /// stated error at home plus the same at the point).
+    /// The terrain model's error margin, m (the provider's stated error at
+    /// home plus the same at the point): a leg inside clearance + margin is
+    /// a caution, not a failure.
     pub margin_m: f32,
     /// Sample spacing, m (wider when the route would need more than
     /// `max_samples`).
@@ -497,16 +502,20 @@ pub struct Profile {
     pub step_m: f32,
     /// The user's clearance, m.
     pub clearance_m: f32,
-    /// The model error margin added to it, m.
+    /// The terrain model's error margin, m.
     pub margin_m: f32,
-    /// What a leg is checked against: clearance plus margin, m.
-    pub required_m: f32,
+    /// Clearance plus margin: a flown path under this (and not under the
+    /// clearance) is a caution, m.
+    pub caution_m: f32,
     /// The flight model the path was computed with.
     pub model: FlightModel,
     /// Route length, horizontal, m.
     pub total_m: f32,
-    /// Every checked leg is known and above the required height.
+    /// Every checked leg is known and above the clearance (cautions do
+    /// not count against it).
     pub clear: bool,
+    /// Some checked leg is a caution.
+    pub caution: bool,
 }
 
 /// How the vehicle arrives at a route point.
@@ -533,7 +542,8 @@ fn arrival(p: &PlanPoint, m: &FlightModel) -> Arrival {
 /// Samples the ground along `route` every `check.step_m` (wider when the
 /// route would need more than `check.max_samples`), models the height the
 /// vehicle flies each leg at ([`fly_leg`]) and checks it against the
-/// clearance plus the model margin.
+/// clearance (a failure below it, a caution inside clearance + model
+/// margin).
 pub fn profile(
     home: Home,
     route: &[PlanPoint],
@@ -545,7 +555,7 @@ pub fn profile(
     let non_neg = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
     let clearance_m = non_neg(check.clearance_m);
     let margin_m = non_neg(check.margin_m);
-    let required_m = clearance_m + margin_m;
+    let caution_m = clearance_m + margin_m;
     let model = check.model.sanitized();
     let home_ground = ground_min_at(home.lat, home.lon, z, tile_size, src);
     let lengths: Vec<f64> = route
@@ -583,11 +593,12 @@ pub fn profile(
         step_m: step as f32,
         clearance_m,
         margin_m,
-        required_m,
+        caution_m,
         model,
         #[allow(clippy::cast_possible_truncation, reason = "metres")]
         total_m: total as f32,
         clear: true,
+        caution: false,
     };
     for p in route {
         let (g, why) = ground(p.n, p.e);
@@ -629,6 +640,7 @@ pub fn profile(
             unknown: 0,
             samples: 0,
             below: false,
+            caution: false,
         };
         let note = |leg: &mut LegReport, d: f32, v: Option<f32>| match v {
             None => leg.unknown += 1,
@@ -678,10 +690,12 @@ pub fn profile(
             leg.unknown += 1;
         }
         if !vertical {
-            leg.below = leg.min_agl_m.is_some_and(|m| m < required_m);
+            leg.below = leg.min_agl_m.is_some_and(|m| m < clearance_m);
+            leg.caution = !leg.below && leg.min_agl_m.is_some_and(|m| m < caution_m);
             if leg.below || leg.unknown > 0 {
                 out.clear = false;
             }
+            out.caution |= leg.caution;
         }
         // Where the next leg starts: the lower of this target and where
         // the model ended (a climb ends below its target).

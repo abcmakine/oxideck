@@ -297,8 +297,9 @@ impl TerrainService {
 
     /// The ground along a mission route from `home`, flown as `model`
     /// says, checked against the clearance in the settings (or
-    /// `clearance_m` when given) plus the provider's model margin (its
-    /// stated error at home plus the same at the point).
+    /// `clearance_m` when given): below it a failure, inside it plus the
+    /// provider's model margin (its stated error at home plus the same at
+    /// the point) a caution.
     pub fn profile(
         &self,
         home: Home,
