@@ -87,6 +87,13 @@ pub const GROUPS: &[Group] = &[
         default_on: false,
     },
     Group {
+        id: "clipping",
+        title: "IMU clipping",
+        unit: "flag",
+        note: "1 while a gyro or accelerometer axis reads its full scale; gyro from schema 25 (STEP records), both from 26 (STEP and BLOCK); empty where the log does not carry it",
+        default_on: false,
+    },
+    Group {
         id: "motors",
         title: "Motors",
         unit: "command",
@@ -480,7 +487,10 @@ struct Builder {
     modes: Vec<(f64, u8, usize)>,
     held: bool,
     overloaded: bool,
-    clipped: bool,
+    gyro_clip: bool,
+    accel_clip: bool,
+    gyro_clip_seen: bool,
+    accel_clip_seen: bool,
     dropped_events: u64,
     /// The latest time placed on the axis, s.
     last_t: f64,
@@ -655,13 +665,38 @@ impl Builder {
             }
             let t = self.place(i.t_us);
             let g = i.gyro_rps.map(|v| v * RAD2DEG);
-            self.streams[S_IMU].push(t, &g);
-            if i.gyro_clipped != self.clipped {
-                self.clipped = i.gyro_clipped;
-                let text = if i.gyro_clipped {
+            let flag = |c: Option<bool>| c.map_or(f32::NAN, |c| f32::from(u8::from(c)));
+            self.streams[S_IMU].push(
+                t,
+                &[
+                    g[0],
+                    g[1],
+                    g[2],
+                    flag(i.gyro_clipped),
+                    flag(i.accel_clipped),
+                ],
+            );
+            self.gyro_clip_seen |= i.gyro_clipped.is_some();
+            self.accel_clip_seen |= i.accel_clipped.is_some();
+            if let Some(c) = i.gyro_clipped
+                && c != self.gyro_clip
+            {
+                self.gyro_clip = c;
+                let text = if c {
                     "Gyro at full scale (clipped)"
                 } else {
                     "Gyro back within its range"
+                };
+                self.raw.push((t, EventKind::Warning, text.into()));
+            }
+            if let Some(c) = i.accel_clipped
+                && c != self.accel_clip
+            {
+                self.accel_clip = c;
+                let text = if c {
+                    "Accelerometer at full scale (clipped)"
+                } else {
+                    "Accelerometer back within its range"
                 };
                 self.raw.push((t, EventKind::Warning, text.into()));
             }
@@ -798,7 +833,7 @@ impl FlightLog {
             segs: Vec::new(),
             streams: vec![
                 Stream::with_cols(O_COLS),
-                Stream::with_cols(3),
+                Stream::with_cols(5),
                 Stream::with_cols(2),
                 Stream::with_cols(4),
                 Stream::with_cols(1),
@@ -811,7 +846,10 @@ impl FlightLog {
             modes: Vec::new(),
             held: false,
             overloaded: false,
-            clipped: false,
+            gyro_clip: false,
+            accel_clip: false,
+            gyro_clip_seen: false,
+            accel_clip_seen: false,
             dropped_events: 0,
             last_t: 0.0,
             last_step_us: 0,
@@ -911,6 +949,12 @@ impl FlightLog {
         }
         for (k, l) in ["x (roll)", "y (pitch)", "z (yaw)"].into_iter().enumerate() {
             add("gyro", l, S_IMU, k, false);
+        }
+        if b.gyro_clip_seen {
+            add("clipping", "gyro clipped", S_IMU, 3, false);
+        }
+        if b.accel_clip_seen {
+            add("clipping", "accel clipped", S_IMU, 4, false);
         }
         for m in 0..b.motor_max {
             add(

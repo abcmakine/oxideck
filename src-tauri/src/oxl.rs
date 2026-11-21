@@ -20,11 +20,15 @@
 //! Only the versions in [`LAYOUTS`] are decoded; any other version is
 //! refused with [`OpenError::UnknownSchema`], never read with a guessed
 //! layout. What differs between the known versions is one row of
-//! [`LAYOUTS`] each ([`Layout`]): 24 and 25 differ in one byte, schema 25
-//! adds `gyro_clipped` after `temp_c` in every IMU sample of a `STEP` record
-//! (a `BLOCK` does not carry it). A new version is a new row, a field for
-//! what it changed and the read keyed on that field (`docs/log-viewer.md`,
-//! "Adding a schema version").
+//! [`LAYOUTS`] each ([`Layout`]): schema 25 adds `gyro_clipped` after
+//! `temp_c` in every IMU sample of a `STEP` record (a `BLOCK` does not carry
+//! it); schema 26 adds `accel_clipped` after it in a `STEP` sample, a flags
+//! byte (bit 0 gyro, bit 1 accelerometer clipped, the other bits zero) after
+//! `temp_c` in a `BLOCK` IMU item, the events 34 and 35 and the reason 28
+//! (and `ARM_POS_REQ` in the header's parameter table, which needs no
+//! change here). A new version is a new row, a field for what it changed
+//! and the read keyed on that field (`docs/log-viewer.md`, "Adding a schema
+//! version").
 //!
 //! Frames before the first header cannot be placed in a schema and are
 //! counted, not read. **Every header starts a segment**
@@ -54,20 +58,44 @@ pub struct Layout {
     pub schema: u16,
     /// A `STEP` IMU sample ends with the `gyro_clipped` byte (25).
     pub step_imu_gyro_clipped: bool,
+    /// ... and then the `accel_clipped` byte (26).
+    pub step_imu_accel_clipped: bool,
+    /// A `BLOCK` IMU item ends with a flags byte: bit 0 `gyro_clipped`,
+    /// bit 1 `accel_clipped`, the other bits zero (26).
+    pub block_imu_flags: bool,
+    /// The highest reject reason tag (27 `NoGroundStation`; 28
+    /// `NoPosition` from 26).
+    pub last_reason: u8,
+    /// The highest event tag (33 `TiltCutoff`; 35 `HomeSetInAir` from 26).
+    pub last_event: u8,
 }
 
-/// The schema versions this reader understands, one row each. Schema 26
-/// (an `accel_clipped` flag in the IMU sample, its layout not final in
-/// Oxipilot yet) is not here: it is refused until its layout is read and
-/// added as a row.
-pub const LAYOUTS: [Layout; 2] = [
+/// The schema versions this reader understands, one row each (read from
+/// Oxipilot's `crates/log` and its book's schema history).
+pub const LAYOUTS: [Layout; 3] = [
     Layout {
         schema: 24,
         step_imu_gyro_clipped: false,
+        step_imu_accel_clipped: false,
+        block_imu_flags: false,
+        last_reason: 27,
+        last_event: 33,
     },
     Layout {
         schema: 25,
         step_imu_gyro_clipped: true,
+        step_imu_accel_clipped: false,
+        block_imu_flags: false,
+        last_reason: 27,
+        last_event: 33,
+    },
+    Layout {
+        schema: 26,
+        step_imu_gyro_clipped: true,
+        step_imu_accel_clipped: true,
+        block_imu_flags: true,
+        last_reason: 28,
+        last_event: 35,
     },
 ];
 
@@ -394,7 +422,7 @@ const SENSOR_KINDS: [&str; 6] = [
 ];
 const SOURCES: [&str; 5] = ["RC", "ground station", "onboard", "compliance", "failsafe"];
 /// Why the core refused an arm or a command (`RejectReason` wire tags).
-const REASONS: [&str; 28] = [
+const REASONS: [&str; 29] = [
     "estimator not ready",
     "mode not supported by the vehicle",
     "a sensor the mode needs is missing",
@@ -423,6 +451,7 @@ const REASONS: [&str; 28] = [
     "arm switch high",
     "no ESC rpm",
     "no ground station",
+    "no position (ARM_POS_REQ 1)",
 ];
 const HOP_ENDS: [&str; 7] = [
     "completed",
@@ -560,8 +589,12 @@ pub struct Imu {
     pub gyro_rps: [f32; 3],
     /// Specific force, m/s^2.
     pub accel_mps2: [f32; 3],
-    /// A gyro axis read its full scale (schema 25, `STEP` only).
-    pub gyro_clipped: bool,
+    /// A gyro axis read its full scale (`None`: the record does not carry
+    /// it; carried in `STEP` from schema 25, in `BLOCK` from 26).
+    pub gyro_clipped: Option<bool>,
+    /// An accelerometer axis read its full scale (`None`: not carried;
+    /// carried from schema 26).
+    pub accel_clipped: Option<bool>,
 }
 
 /// One battery sample.
@@ -795,9 +828,14 @@ fn imu_full(r: &mut Rd<'_>, lay: &Layout) -> R<Imu> {
     let accel_mps2 = r.vec3()?;
     r.f32()?; // temperature
     let gyro_clipped = if lay.step_imu_gyro_clipped {
-        r.bool()?
+        Some(r.bool()?)
     } else {
-        false
+        None
+    };
+    let accel_clipped = if lay.step_imu_accel_clipped {
+        Some(r.bool()?)
+    } else {
+        None
     };
     Ok(Imu {
         t_us,
@@ -805,6 +843,7 @@ fn imu_full(r: &mut Rd<'_>, lay: &Layout) -> R<Imu> {
         gyro_rps,
         accel_mps2,
         gyro_clipped,
+        accel_clipped,
     })
 }
 
@@ -896,8 +935,13 @@ const B_BATTERY: u16 = 1 << 13;
 const B_ESC_RPM: u16 = 1 << 14;
 const B_GCS_HEARTBEAT: u16 = 1 << 15;
 
-/// Decodes a `BLOCK` payload into its steps, in order.
-pub fn decode_block(payload: &[u8]) -> Result<Vec<Step>, Bad> {
+/// IMU item flags (schema 26): a gyro axis clipped.
+const IMU_GYRO_CLIPPED: u8 = 1 << 0;
+/// IMU item flags (schema 26): an accelerometer axis clipped.
+const IMU_ACCEL_CLIPPED: u8 = 1 << 1;
+
+/// Decodes a `BLOCK` payload laid out as `lay` into its steps, in order.
+pub fn decode_block(payload: &[u8], lay: &Layout) -> Result<Vec<Step>, Bad> {
     let mut r = Rd::new(payload);
     let mut t = r.u64()?;
     let mut steps = Vec::new();
@@ -917,12 +961,21 @@ pub fn decode_block(payload: &[u8]) -> Result<Vec<Step>, Bad> {
                 let gyro_rps = r.vec3()?;
                 let accel_mps2 = r.vec3()?;
                 r.f32()?;
+                let flags = if lay.block_imu_flags {
+                    Some(r.u8()?)
+                } else {
+                    None
+                };
+                if flags.is_some_and(|f| f & !(IMU_GYRO_CLIPPED | IMU_ACCEL_CLIPPED) != 0) {
+                    return Err(Bad::Tag(flags.unwrap_or(0)));
+                }
                 Ok(Imu {
                     t_us,
                     id,
                     gyro_rps,
                     accel_mps2,
-                    gyro_clipped: false,
+                    gyro_clipped: flags.map(|f| f & IMU_GYRO_CLIPPED != 0),
+                    accel_clipped: flags.map(|f| f & IMU_ACCEL_CLIPPED != 0),
                 })
             })?;
         }
@@ -1009,9 +1062,10 @@ pub struct CoreEvent {
     pub text: String,
 }
 
-fn event(r: &mut Rd<'_>) -> R<(EventKind, String)> {
+fn event(r: &mut Rd<'_>, lay: &Layout) -> R<(EventKind, String)> {
     use EventKind::*;
-    Ok(match r.u8()? {
+    let reason = lay.last_reason;
+    Ok(match r.tag(lay.last_event)? {
         0 => {
             let from = r.tag(8)?;
             let to = r.tag(8)?;
@@ -1028,11 +1082,11 @@ fn event(r: &mut Rd<'_>) -> R<(EventKind, String)> {
         }
         1 => (
             Rejected,
-            format!("Arm refused: {}", name(&REASONS, r.tag(27)?)),
+            format!("Arm refused: {}", name(&REASONS, r.tag(reason)?)),
         ),
         2 => (
             Rejected,
-            format!("Command refused: {}", name(&REASONS, r.tag(27)?)),
+            format!("Command refused: {}", name(&REASONS, r.tag(reason)?)),
         ),
         3 => {
             let id = r.u8()?;
@@ -1134,6 +1188,14 @@ fn event(r: &mut Rd<'_>) -> R<(EventKind, String)> {
             (k, format!("Thrust hop ended: {}", name(&HOP_ENDS, code)))
         }
         33 => (Failsafe, format!("Tilt cut-off at {} deg", r.u8()?)),
+        34 => (
+            Warning,
+            "Armed without a position: horizontal fence and Return off".into(),
+        ),
+        35 => (
+            Warning,
+            "Home set in the air, not at the take-off point".into(),
+        ),
         t => return Err(Bad::Tag(t)),
     })
 }
@@ -1177,8 +1239,8 @@ pub struct Outputs {
     pub height_m: f32,
 }
 
-/// Decodes an `OUTPUTS` payload.
-pub fn decode_outputs(payload: &[u8]) -> Result<Outputs, Bad> {
+/// Decodes an `OUTPUTS` payload laid out as `lay`.
+pub fn decode_outputs(payload: &[u8], lay: &Layout) -> Result<Outputs, Bad> {
     let mut r = Rd::new(payload);
     let mut motors = [0f32; MAX_MOTORS];
     for m in &mut motors {
@@ -1235,7 +1297,7 @@ pub fn decode_outputs(payload: &[u8]) -> Result<Outputs, Bad> {
     let mut events = Vec::with_capacity(n);
     for _ in 0..n {
         let t = r.u64()?;
-        let (kind, text) = event(&mut r)?;
+        let (kind, text) = event(&mut r, lay)?;
         events.push(CoreEvent {
             t_us: t,
             kind,
@@ -1305,7 +1367,13 @@ impl fmt::Display for OpenError {
                 "no Oxipilot log header in this file: it is not an .oxl flight log, or its start is missing",
             ),
             Self::UnknownSchema(v) => {
-                let known = KNOWN_SCHEMAS.map(|s| s.to_string()).join(" and ");
+                let all = KNOWN_SCHEMAS.map(|s| s.to_string());
+                let known = match all.split_last() {
+                    Some((last, rest)) if !rest.is_empty() => {
+                        format!("{} and {last}", rest.join(", "))
+                    }
+                    _ => all.join(""),
+                };
                 let hint = if KNOWN_SCHEMAS.iter().all(|k| v < k) {
                     "it is older than this OxiDeck reads: decode it with Oxipilot's logdec of the version that wrote it"
                 } else {
@@ -1461,7 +1529,7 @@ pub fn walk(
             }
             kind::BLOCK => {
                 stats.block_frames += 1;
-                decode_block(fr.payload).map(|steps| {
+                decode_block(fr.payload, &lay).map(|steps| {
                     stats.steps += steps.len() as u64;
                     for s in steps {
                         f(Record::Step(s));
@@ -1470,7 +1538,7 @@ pub fn walk(
             }
             kind::OUTPUTS => {
                 stats.output_frames += 1;
-                decode_outputs(fr.payload).map(|o| f(Record::Outputs(o)))
+                decode_outputs(fr.payload, &lay).map(|o| f(Record::Outputs(o)))
             }
             kind::NOTE => {
                 stats.note_frames += 1;
