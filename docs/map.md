@@ -179,8 +179,8 @@ station side only; the vehicle knows nothing of it.
 |---|---|---|
 | FLIGHT → Map, bottom left | *Ground at cursor* (model height, m), *Ground under vehicle*, *Above ground*, and the terrain provider's name (its full attribution on hover, its link on click) | Cursor: map zoom 10 or more (each reading may cost a tile). Vehicle rows: a position fix |
 | HUD, all views | *AGL*: the vehicle's height above ground, about once a second; the tooltip says how it is made, or why there is none | See "Height above ground" below; otherwise `-` |
-| MISSION → height profile | The ground under the track (brown), the clearance above it (dashed), each item's height above ground, the track in red where it comes below the clearance, a grey band where the ground is not known; *Clearance* (m) in the profile header; the provider's name and attribution | A home position (from the vehicle) and a terrain provider |
-| MISSION → CHECKS | One red line per leg below the clearance (its lowest height above ground and where), one warning per leg with unknown terrain ("not checked there"), or "every leg stays at least N m above the terrain model". Take-off and landing (climbs in place) are not checked | As above; otherwise a warning says why terrain is not checked |
+| MISSION → height profile | The ground under the track (brown), clearance + model margin above it (dashed), the **path the vehicle flies** (solid; red where it comes below the clearance, amber where it is above the clearance but inside clearance + model margin), the straight line between the points faint and dashed for reference, the rates the path was modelled with, each item's height above ground, a grey band where the ground is not known; *Clearance* (m) in the profile header; the provider's name and attribution | A home position (from the vehicle) and a terrain provider |
+| MISSION → CHECKS | Three levels per leg. **Red, a failure**: the flown path comes below the clearance (its lowest height above the terrain model and where). **Amber, a caution, not a failure**: above the clearance but inside clearance + model margin; the line says the terrain model may be wrong by up to that many metres there (the source's stated 90 % error at home plus at the point) and leaves the decision to the pilot. **Green**: "the flown path stays at least N m above the terrain model, with its M m error margin on top" (or, with cautions only, "above the N m clearance everywhere"). One warning per leg with unknown terrain ("not checked there"), unchanged. Take-off, landing and Return's climb (climbs in place) are not checked | As above; otherwise a warning says why terrain is not checked |
 | MISSION → item | *Above ground: N m (terrain +M m from home)*, or *not known* with the reason | As above |
 | SETTINGS → MAP | *Terrain*: the elevation provider, or *Off* (then no terrain request leaves the computer) | |
 | Layers → *Offline area…* | *Also terrain heights*: the area's terrain tiles at the provider's sample zoom, with their own count, size and time | A terrain provider |
@@ -190,8 +190,12 @@ station side only; the vehicle knows nothing of it.
 Everything is computed in the back end (`terrain.rs`); the page shows what
 comes back and **shows nothing rather than a number it cannot back**.
 
-- **Ground height** at a point: bilinear between the four model pixel
-  centres around it, at the provider's `sample_zoom`. Unknown (no number)
+- **Ground height** at a point (the cursor, the vehicle): bilinear between
+  the four model pixel centres around it, at the provider's `sample_zoom`.
+  The **mission check** does not use the bilinear value, which smooths a
+  ridge or a peak between two pixel centres down: it takes the highest of
+  the four pixels under each sample of the track and the lowest of the four
+  at home (`terrain::ground_max_at`, `ground_min_at`). Unknown (no number)
   when a tile needed is not cached and cannot be fetched, a pixel is a void
   (Terrarium fill values; anything outside -12 000..9 000 m; a transparent
   pixel) or the point is past 85.05° N/S (the Web Mercator edge). Points
@@ -200,17 +204,22 @@ comes back and **shows nothing rather than a number it cannot back**.
 - **Mission plan**: its heights are **above home**, as the MISSION tab plans
   them. The ground is put on the same axis with the model's height at home:
   `ground above home = model(point) - model(home)`, `height above ground =
-  planned height above home - ground above home`. The model's datum (EGM96
-  geoid for SRTM) cancels out. North/east are turned into latitude/longitude
-  with the map's constant (111 320 m per degree), as the map draws the plan.
-  The route is sampled about once per model pixel (at least 5 m apart, at
-  most 3 000 samples); both ends of a leg count.
+  flown height above home - ground above home`. The model's datum (EGM96
+  geoid for SRTM) cancels out; its errors do not (the margin below).
+  North/east are turned into latitude/longitude with the map's constant
+  (111 320 m per degree), as the map draws the plan. The route is sampled
+  about once per model pixel (at least 5 m apart, at most 3 000 samples);
+  both ends of a leg count.
 - **The vehicle's height above ground**: `AGL = the vehicle's height above
   home + model(home) - model(under the vehicle)`. The height above home is
   the frame's height, `-z` of `LOCAL_POSITION_NED` or
   `GLOBAL_POSITION_INT.relative_alt` (not the AMSL altitude: GPS altitude
   and the model's absolute heights each carry errors of metres to tens of
-  metres; the difference of two model heights near each other is better).
+  metres). The difference of two model heights is not free of error either:
+  the errors at the two points add, and only near home, where they are
+  largely the same error, do they cancel; no number for that is stated by
+  the sources, so the read-out gives none and the mission check adds the
+  full margin below.
   **Not shown** when: there is no fix, no height, no home, a model height
   is unknown, or the home may not be where the height counts from on the
   ground. The home is trusted when it is the vehicle's own `HOME_POSITION`,
@@ -218,10 +227,79 @@ comes back and **shows nothing rather than a number it cannot back**.
   zero height; a home taken in flight (OxiDeck connected to a flying
   vehicle without `HOME_POSITION`) gives no AGL. An autopilot whose local
   origin is not its home would make the value wrong by that difference.
-- **What the model is not**: bare-earth heights at 15-30 m resolution
-  (finer where national models exist), blended from several sources; no
-  trees, buildings or masts, narrow ridges are smoothed. The clearance has
-  to cover that. Not for landing or terrain following.
+- **What the model is**: heights at 15-30 m resolution (finer where
+  national models exist), blended from several sources, of the surface each
+  source saw: not bare earth everywhere. SRTM is a radar model whose
+  heights lie partly on the canopy and on buildings, some national models
+  are surface models, others bare earth, and a tile does not say which
+  source a pixel came from. Masts, wires and single trees are not in it;
+  features narrower than a pixel are smoothed. The clearance has to cover
+  that. Not for landing or terrain following.
+
+### The flown path and the clearance check
+
+**The check measures the path the vehicle flies, not the straight line
+between waypoints.** Oxipilot's Mission mode (its `core-autopilot`,
+`begin_item` and `advance_mission`, read 2026-11-21) takes the next
+item's height as its target at once and flies the vertical and the
+horizontal independently, so a descending leg comes down early and a steep
+climbing leg arrives at its waypoint before it has climbed and climbs the
+rest in place. `src-tauri/src/flown_path.rs` models that from these
+numbers:
+
+| What | Value (Oxipilot) | Where in the core | Taken from the vehicle |
+|---|---|---|---|
+| Height error to climb rate | 1.5 /s | `ALT_P` | no (a constant) |
+| Fastest climb | 2.5 m/s | parameter `RTL_CLIMB_VEL` | yes, when it reports it |
+| Fastest descent | 1 m/s | `ALT_HOLD_MAX_MPS` | no |
+| Climb-rate loop gain | 3 /s | `ClimbRateController` kp | no |
+| Distance to horizontal speed | 1 /s | `POS_P` | no |
+| Fastest horizontal speed | 3 m/s | `POS_HOLD_MAX_MPS` | no |
+| Velocity loop gain, its acceleration limit | 2 /s, 5 m/s² | `HorizontalVelocityController` | no |
+| Tilt limit (caps the acceleration at g tan(tilt)) | 25 degrees | parameter `POS_TILT_MAX` | yes, when it reports it |
+| Waypoint reached | inside its acceptance radius (1 m when the item gives 0) and within 1 m of its height | `advance_mission`, `core_mission::DEFAULT_ACCEPT_RADIUS_M` | the radius is the item's |
+| Take-off and Return's climb done | 0.5 m below the target | `advance_mission`, Return's climb phase | no |
+| Target ceiling | the geofence ceiling less its margin (115 m by default) | `core-compliance` `ceiling_m` | no (the fence is not readable yet; its default) |
+
+Each leg is flown twice as a point on the straight line between its ends:
+once with the horizontal speed at its target at once and the climb rate
+lagging (the lowest path on a climb), once with the horizontal speed
+building up from rest and the climb rate at its target at once (the lowest
+on a descent). The check uses the lower of the two at every distance, and
+a leg starts at the lower of the previous target and the height the
+previous leg ended at; when unsure, the lower path. Not modelled: overshoot
+of either loop, wind, the geofence's braking (only its ceiling), and the
+small offset of a leg that starts anywhere inside the previous acceptance
+radius.
+
+**Another autopilot flies differently.** ArduPilot and PX4 follow the line
+between waypoints within their own limits; for such a vehicle this path is
+a conservative guess (lower than the line where the line is shallow), not
+its path. The rates are inputs (`map_terrain_profile`'s `model`, the
+fields of `flown_path::FlightModel`); anything not given takes Oxipilot's
+values.
+
+**Clearance, margin and the three levels.** A leg **fails** (red) when the
+flown path, with the conservative path and the highest pixel above, comes
+below the user's clearance: the terrain model's own value, no margin
+added. It is a **caution** (amber, not a failure: the plan still counts as
+clear) when it stays above the clearance but comes inside clearance +
+model margin. The margin is the provider's stated vertical error of one
+height (`vertical_error_m` in its file) at home plus the same at the
+point, since the heights are differences of two model heights whose
+errors add; the caution says so with the number, and the pilot decides.
+The margin is a caution rather than part of the failure because it is a
+90 % bound for the worst source in the set: added to the failure it would
+mark nearly every leg of a 30 m mission as failed. For the
+bundled Terrain Tiles that is 16 m each, SRTM's specified absolute height
+error at 90 % (Farr et al. 2007, "The Shuttle Radar Topography Mission",
+Rev. Geophys. 45), taken for the whole set because a tile does not say
+which source a pixel came from: a **32 m** caution band above the
+clearance. 3DEP and
+several national models are much better; the GMTED2010 and ETOPO1 fill
+where neither exists is worse. A provider file without the field, and
+every user provider, get the same 16 m. Barometer drift of the vehicle's
+own height is not in the margin; the clearance has to cover it.
 
 ### Tiles: the same cache, the same rules
 
@@ -268,10 +346,12 @@ the providers dialog, and the link opens the attribution page.
 ### Adding an elevation provider
 
 **Bundled**: a provider file with `kind = "elevation"`, `format =
-"terrarium-png"` or `"mapbox-rgb-png"` and `sample_zoom` (the zoom heights
-are read at, within `min_zoom..max_zoom`); the rest as for a tile provider.
-The encoding must match the kind; an image provider must not have
-`sample_zoom`. Encodings: Terrarium `h = R*256 + G + B/256 - 32768`,
+"terrarium-png"` or `"mapbox-rgb-png"`, `sample_zoom` (the zoom heights
+are read at, within `min_zoom..max_zoom`) and `vertical_error_m` (the
+stated vertical error of one height in metres at 90 %, 0..500; 16 when
+left out); the rest as for a tile provider. The encoding must match the
+kind; an image provider must have neither `sample_zoom` nor
+`vertical_error_m`. Encodings: Terrarium `h = R*256 + G + B/256 - 32768`,
 Terrain-RGB `h = -10000 + (R*65536 + G*256 + B) * 0.1` (metres).
 
 **The user's own**: SETTINGS → MAP → *Providers*, format *terrain:
@@ -302,7 +382,8 @@ has no terrain database today; the controller would decide first.
 | `src-tauri/src/tile_cache.rs` | The on-disk cache: index, expiry, LRU eviction outside offline areas, areas list |
 | `src-tauri/src/tile_download.rs` | The offline planner (count, size, time, refusal) and the download state machine (pace, skip, cancel, stop after failures), without I/O |
 | `src-tauri/src/map_service.rs` | Settings, HTTPS fetch, serving tiles, the download thread |
-| `src-tauri/src/terrain.rs` | Elevation encodings, PNG tiles decoded, bilinear ground height, the mission profile and clearance check, the vehicle's height above ground; pure |
+| `src-tauri/src/terrain.rs` | Elevation encodings, PNG tiles decoded, bilinear ground height (and the highest/lowest pixel for the check), the mission profile and clearance check, the vehicle's height above ground; pure |
+| `src-tauri/src/flown_path.rs` | The height a vehicle flies a mission leg at, from Oxipilot's rates (the check's path); pure |
 | `src-tauri/src/terrain_service.rs` | The same from the chosen elevation provider through the cache: fetch budgets, retry pause, decoded tiles in memory |
 | `src-tauri/src/lib.rs` | The `tile:` protocol, its worker threads, the `map_*` commands (`map_terrain_*` off the UI thread) |
 | `ui/js/map.js` | The map view, the ground readout and the offline area panel |
@@ -311,7 +392,7 @@ has no terrain database today; the controller would decide first.
 | `ui/js/mapsettings.js` | SETTINGS → MAP (Terrain too) and the providers dialog |
 | `ui/vendor/leaflet/` | Leaflet 1.9.4 (BSD-2-Clause), unmodified, with its licence and source note |
 | `src-tauri/tests/map.rs` | Unit tests: tile math, provider parsing, cache, planner, download, the service offline; one ignored test against the real servers |
-| `src-tauri/tests/terrain.rs` | Unit tests: encodings, PNG fixtures (voids, broken files), tile edges, missing tiles, the antimeridian, high latitudes, profiles and clearance, AGL refusals, provider files, the service from its cache; one ignored test (Everest, one or two tiles) |
+| `src-tauri/tests/terrain.rs` | Unit tests: encodings, PNG fixtures (voids, broken files), tile edges, missing tiles, the antimeridian, high latitudes, profiles and clearance (a descending and a steep climbing leg the straight line passes and the flown path does not, the margin, a ridge between pixel centres), the flown-path model, AGL refusals, provider files, the service from its cache; one ignored test (Everest, one or two tiles) |
 
 ## Why Leaflet
 

@@ -12,10 +12,12 @@
 //! for again for [`RETRY_AFTER`]. Decoded tiles are kept in memory (the
 //! last [`DECODED_KEPT`]).
 
+use crate::flown_path::FlightModel;
 use crate::map_provider::Provider;
 use crate::map_service::MapService;
 use crate::terrain::{
-    self, ElevationTile, Home, PlanPoint, Profile, TileSource, Unknown, VehicleAgl, VehicleInput,
+    self, Check, ElevationTile, Home, PlanPoint, Profile, TileSource, Unknown, VehicleAgl,
+    VehicleInput,
 };
 use crate::tile_math::TileId;
 use serde::{Deserialize, Serialize};
@@ -139,6 +141,8 @@ pub struct TerrainInfo {
     pub zoom: u8,
     /// Pixel size there at the equator, m.
     pub pixel_m: f32,
+    /// Stated vertical error of one height, m (90 %).
+    pub vertical_error_m: f32,
 }
 
 impl TerrainInfo {
@@ -152,6 +156,7 @@ impl TerrainInfo {
             attribution_url: p.attribution_url.clone(),
             zoom: p.sample_zoom,
             pixel_m,
+            vertical_error_m: p.vertical_error_m,
         }
     }
 }
@@ -290,13 +295,17 @@ impl TerrainService {
         }
     }
 
-    /// The ground along a mission route from `home`, checked against the
-    /// clearance in the settings (or `clearance_m` when given).
+    /// The ground along a mission route from `home`, flown as `model`
+    /// says, checked against the clearance in the settings (or
+    /// `clearance_m` when given): below it a failure, inside it plus the
+    /// provider's model margin (its stated error at home plus the same at
+    /// the point) a caution.
     pub fn profile(
         &self,
         home: Home,
         route: &[PlanPoint],
         clearance_m: Option<f32>,
+        model: FlightModel,
     ) -> ProfileAnswer {
         let Some(p) = self.map.terrain_provider() else {
             return ProfileAnswer {
@@ -311,16 +320,14 @@ impl TerrainService {
         #[allow(clippy::cast_possible_truncation, reason = "metres")]
         let step = terrain::pixel_m(home.lat, p.sample_zoom, ts).max(5.0) as f32;
         let mut src = self.source(&p, Budget(PROFILE_FETCHES));
-        let profile = terrain::profile(
-            home,
-            route,
-            clearance,
-            step,
-            PROFILE_MAX_SAMPLES,
-            p.sample_zoom,
-            ts,
-            &mut src,
-        );
+        let check = Check {
+            clearance_m: clearance,
+            margin_m: 2.0 * p.vertical_error_m,
+            step_m: step,
+            max_samples: PROFILE_MAX_SAMPLES,
+            model,
+        };
+        let profile = terrain::profile(home, route, &check, p.sample_zoom, ts, &mut src);
         ProfileAnswer {
             provider: Some(TerrainInfo::of(&p)),
             profile: Some(profile),

@@ -370,22 +370,233 @@ fn frames_before_the_header_are_counted_and_not_read() {
 }
 
 #[test]
-fn a_repeated_header_continues_and_another_schema_ends_the_log() {
-    let mut b = log_of(25, 25);
-    b.extend(log_of(25, 25));
-    let log = FlightLog::from_bytes("again.oxl", &b).expect("opens");
-    assert_eq!(log.summary().stats.headers, 2);
-    assert_eq!(log.summary().stats.steps, 20);
-
+fn a_second_header_of_another_known_schema_is_its_own_segment() {
     let mut b = log_of(25, 25);
     b.extend(log_of(24, 24));
     let log = FlightLog::from_bytes("two.oxl", &b).expect("opens");
-    assert_eq!(log.summary().stats.steps, 10);
+    let s = log.summary();
+    assert_eq!(s.stats.steps, 20, "both read, each in its own schema");
+    assert_eq!(s.stats.undecodable_frames, 0);
+    let schemas: Vec<u16> = s.segments.iter().map(|g| g.header.schema).collect();
+    assert_eq!(schemas, [25, 24]);
+}
+
+#[test]
+fn a_later_header_of_an_unknown_schema_is_not_guessed() {
+    let mut b = log_of(25, 25);
+    b.extend(log_of(26, 25));
+    b.extend(log_of(25, 25));
+    let log = FlightLog::from_bytes("three.oxl", &b).expect("the first part opens");
+    let s = log.summary();
+    assert_eq!(s.segments.len(), 2, "the schema-26 part is not a segment");
+    assert_eq!(s.stats.steps, 20);
+    assert_eq!(s.stats.unread_frames, 10);
     assert!(
-        log.summary()
-            .warnings
+        s.warnings
             .iter()
-            .any(|w| w.contains("schema 24 follows"))
+            .any(|w| w.contains("segment 2 is not read") && w.contains("schema 26")),
+        "{:?}",
+        s.warnings
+    );
+}
+
+#[test]
+fn a_header_on_the_same_clock_continues_the_time_axis() {
+    // A capture that restarted: a new header, the steps' times go on.
+    let mut b = log_of(25, 25);
+    b.extend(frame(oxl::kind::HEADER, &header(25)));
+    for i in 20..30u64 {
+        b.extend(frame(oxl::kind::STEP, &step(1_000_000 + i * 1000, 0.0, 25)));
+    }
+    let log = FlightLog::from_bytes("again.oxl", &b).expect("opens");
+    let s = log.summary();
+    assert_eq!(s.stats.headers, 2);
+    assert_eq!(s.stats.steps, 20);
+    let r: Vec<_> = s.segments.iter().map(|g| g.restart).collect();
+    assert_eq!(r, [log_view::Restart::First, log_view::Restart::Continued]);
+    assert!(
+        (s.segments[1].t0 - 0.020).abs() < 1e-9,
+        "{}",
+        s.segments[1].t0
+    );
+    assert!(s.events.iter().all(|e| e.kind != EventKind::Reset));
+    // Nothing logged from 9 ms to 20 ms: a gap, and the line breaks.
+    assert!(
+        s.gaps
+            .iter()
+            .any(|g| g.kind == log_view::GapKind::Reset && g.t0 < 0.010 && g.t1 > 0.019)
+    );
+    let w = log.window(&ids(&["gyro.0"]), 0.0, 0.03, 400);
+    assert!(w[0].v.iter().any(|v| v.is_nan()), "{:?}", w[0]);
+}
+
+// ---------------------------------------------- resets and gaps, real data
+
+/// The fixture's frames, re-framed unchanged.
+fn fixture_frames() -> Vec<(u8, Vec<u8>)> {
+    oxl::Frames::new(FIXTURE)
+        .map(|f| (f.kind, f.payload.to_vec()))
+        .collect()
+}
+
+/// The fixture's header with another reset cause and `THR_HOVER` changed.
+fn rebooted_header() -> Vec<u8> {
+    let (_, mut h) = fixture_frames().swap_remove(0);
+    let n = h.len();
+    // reset cause, board outputs, 8 board positions, platform fault
+    h[n - 11] = 3; // watchdog
+    let at = h
+        .windows(9)
+        .position(|w| w == b"THR_HOVER")
+        .expect("THR_HOVER in the header");
+    assert_eq!(h[at + 16], 2, "a real");
+    h[at + 17..at + 21].copy_from_slice(&0.65f32.to_le_bytes());
+    h
+}
+
+/// The fixture, then the fixture again after a watchdog reset: whole frames,
+/// the second header changed (reset cause, one parameter).
+fn across_a_reset() -> Vec<u8> {
+    let mut b = FIXTURE.to_vec();
+    for (i, (k, p)) in fixture_frames().into_iter().enumerate() {
+        if i == 0 {
+            b.extend(frame(k, &rebooted_header()));
+        } else {
+            b.extend(frame(k, &p));
+        }
+    }
+    b
+}
+
+#[test]
+fn a_log_across_a_reset_is_two_segments_not_one_merged() {
+    let log = FlightLog::from_bytes("reset.oxl", &across_a_reset()).expect("opens");
+    let s = log.summary();
+    assert_eq!(s.stats.headers, 2);
+    assert_eq!(s.segments.len(), 2);
+    let (a, b) = (&s.segments[0], &s.segments[1]);
+    assert_eq!(a.restart, log_view::Restart::First);
+    assert_eq!(b.restart, log_view::Restart::Reset);
+    assert_eq!(a.header.reset_cause, "power-on");
+    assert_eq!(b.header.reset_cause, "watchdog");
+    assert_eq!(a.steps, 480);
+    assert_eq!(b.steps, 480);
+    assert_eq!(
+        b.params_changed,
+        [[
+            "THR_HOVER".to_string(),
+            "0.7".to_string(),
+            "0.65".to_string()
+        ]]
+    );
+    // Times are not folded onto each other: the second segment starts a
+    // second after the first one ends and is as long.
+    assert!((b.t0 - (a.t1 + log_view::RESET_GAP_S)).abs() < 1e-9);
+    assert!(((b.t1 - b.t0) - (a.t1 - a.t0)).abs() < 1e-9);
+    assert!((s.duration_s - b.t1).abs() < 1e-9);
+    // The reset is an event and a gap.
+    let reset: Vec<_> = s
+        .events
+        .iter()
+        .filter(|e| e.kind == EventKind::Reset)
+        .collect();
+    assert_eq!(reset.len(), 1);
+    assert!((reset[0].t - b.t0).abs() < 1e-9);
+    assert!(reset[0].text.contains("watchdog"), "{}", reset[0].text);
+    assert!(
+        s.gaps
+            .iter()
+            .any(|g| g.kind == log_view::GapKind::Reset && g.t0 == a.t1 && g.t1 == b.t0)
+    );
+    // Each flight's events at its own times.
+    let armed: Vec<f64> = s
+        .events
+        .iter()
+        .filter(|e| e.text == "Armed in Stabilize")
+        .map(|e| e.t)
+        .collect();
+    assert_eq!(armed.len(), 2);
+    assert!((armed[0] - 5.0).abs() < 1e-9 && (armed[1] - (b.t0 + 5.0)).abs() < 1e-9);
+    // Mode spans stay inside their segment.
+    assert!(s.modes.iter().all(|m| m.t1 <= a.t1 || m.t0 >= b.t0));
+    assert_eq!(s.modes.iter().filter(|m| m.mode == "Land").count(), 2);
+    // The cursor in the second flight reads the second flight, with its
+    // own time since boot.
+    let c = log.at(&ids(&["motors.13"]), b.t0 + 8.0);
+    assert_eq!(c.segment, Some(1));
+    assert_eq!(c.values[0].v, 0.636_927_66);
+    assert!((c.since_boot_s.unwrap() - (8.0 + b.boot_us as f64 / 1e6)).abs() < 1e-6);
+    let between = log.at(&[], a.t1 + 0.5);
+    assert_eq!((between.segment, between.mode), (None, None));
+    // A window across the reset does not join the two flights.
+    let w = log.window(&ids(&["motors.13"]), a.t1 - 1.0, b.t0 + 1.0, 400);
+    let k = w[0].v.iter().position(|v| v.is_nan()).expect("a break");
+    assert!(w[0].t[k] > a.t1 && w[0].t[k] < b.t0, "{}", w[0].t[k]);
+    assert!(s.warnings.is_empty(), "nothing unread: {:?}", s.warnings);
+}
+
+#[test]
+fn a_dropped_stretch_is_a_gap_in_time_and_in_the_lines() {
+    // Whole frames 400..520 left out (about 2 s of the thinned flight).
+    let mut b = Vec::new();
+    for (i, (k, p)) in fixture_frames().into_iter().enumerate() {
+        if !(400..520).contains(&i) {
+            b.extend(frame(k, &p));
+        }
+    }
+    let log = FlightLog::from_bytes("dropped.oxl", &b).expect("opens");
+    let s = log.summary();
+    let gap = s
+        .gaps
+        .iter()
+        .filter(|g| g.kind == log_view::GapKind::Time)
+        .max_by(|x, y| (x.t1 - x.t0).total_cmp(&(y.t1 - y.t0)))
+        .expect("a time gap");
+    assert!(gap.t1 - gap.t0 > 1.0, "{gap:?}");
+    for id in ["motors.13", "battery_v.0", "gyro.0"] {
+        let w = log.window(&ids(&[id]), gap.t0 - 0.5, gap.t1 + 0.5, 400);
+        let k = w[0]
+            .v
+            .iter()
+            .position(|v| v.is_nan())
+            .unwrap_or_else(|| panic!("{id}: no break"));
+        assert!(w[0].t[k] > gap.t0 && w[0].t[k] < gap.t1, "{id}");
+    }
+    // The whole log is not cut into pieces by its regular thinning.
+    let full = fixture();
+    assert!(full.summary().gaps.len() < 20, "{:?}", full.summary().gaps);
+}
+
+#[test]
+fn damaged_frames_are_placed_between_their_neighbours() {
+    let mut bytes = FIXTURE.to_vec();
+    let mid = bytes.len() / 2;
+    for b in &mut bytes[mid..mid + 4000] {
+        *b ^= 0x55;
+    }
+    let log = FlightLog::from_bytes("damaged.oxl", &bytes).expect("still opens");
+    let s = log.summary();
+    let g = s
+        .gaps
+        .iter()
+        .find(|g| g.kind == log_view::GapKind::Damaged)
+        .expect("a damaged gap");
+    assert!(g.t1 > g.t0 && g.t0 > 2.0 && g.t1 < 15.0, "{g:?}");
+    assert!(g.text.contains("bytes outside valid frames"), "{}", g.text);
+    let w = log.window(&ids(&["motors.13"]), g.t0 - 0.2, g.t1 + 0.2, 400);
+    let k = w[0].v.iter().position(|v| v.is_nan()).expect("a break");
+    assert!(w[0].t[k] >= g.t0 && w[0].t[k] <= g.t1);
+}
+
+#[test]
+fn every_known_schema_has_a_layout_row() {
+    for v in oxl::KNOWN_SCHEMAS {
+        assert_eq!(oxl::layout(v).map(|l| l.schema), Some(v));
+    }
+    assert_eq!(oxl::KNOWN_SCHEMAS, [24, 25]);
+    assert!(
+        oxl::layout(26).is_none(),
+        "26 is refused until its layout is known"
     );
 }
 

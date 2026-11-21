@@ -6,6 +6,7 @@
 //! working from the cache. No test touches the network except the one
 //! marked ignored.
 
+use oxideck::flown_path::FlightModel;
 use oxideck::map_provider::TileFormat;
 use oxideck::terrain::*;
 use oxideck::tile_math::{self, TileId};
@@ -308,29 +309,57 @@ mod profiles {
     }
 
     fn pt(n: f64, e: f64, alt: f32, item: Option<u32>) -> PlanPoint {
-        PlanPoint { n, e, alt, item }
+        PlanPoint {
+            n,
+            e,
+            alt,
+            item,
+            kind: if item.is_none() {
+                PointKind::Home
+            } else {
+                PointKind::Waypoint
+            },
+            accept_m: 0.0,
+        }
+    }
+
+    fn kind(mut p: PlanPoint, k: PointKind) -> PlanPoint {
+        p.kind = k;
+        p
+    }
+
+    /// The user's clearance, no model margin, Oxipilot's flight model.
+    fn chk(clearance_m: f32, step_m: f32, max_samples: usize) -> Check {
+        Check {
+            clearance_m,
+            margin_m: 0.0,
+            step_m,
+            max_samples,
+            model: FlightModel::default(),
+        }
     }
 
     /// Take-off to 30 m, 1000 m north, back home, land.
     fn route() -> Vec<PlanPoint> {
         vec![
             pt(0.0, 0.0, 0.0, None),
-            pt(0.0, 0.0, 30.0, Some(0)),
+            kind(pt(0.0, 0.0, 30.0, Some(0)), PointKind::Takeoff),
             pt(1000.0, 0.0, 30.0, Some(1)),
             pt(0.0, 0.0, 30.0, Some(2)),
-            pt(0.0, 0.0, 0.0, Some(3)),
+            kind(pt(0.0, 0.0, 0.0, Some(3)), PointKind::Land),
         ]
     }
 
     #[test]
     fn flat_ground_keeps_the_planned_height_above_ground() {
         let mut src = Procedural::new(Z, S, |_, _| 900.0);
-        let p = profile(HOME, &route(), 20.0, 20.0, 3000, Z, S, &mut src);
+        let p = profile(HOME, &route(), &chk(20.0, 20.0, 3000), Z, S, &mut src);
         assert_eq!(p.home_ground_m, Some(900.0));
         assert!(p.clear, "{p:?}");
         for s in &p.samples {
             assert_eq!(s.ground_m, Some(0.0));
-            assert_eq!(s.agl_m, Some(s.alt_m));
+            assert_eq!(s.agl_m, Some(s.flown_m));
+            assert!(s.flown_m <= s.alt_m + 1e-3, "never above the plan: {s:?}");
         }
         assert_eq!(p.points[2].agl_m, Some(30.0));
         // Take-off and landing are climbs in place: not checked.
@@ -348,13 +377,15 @@ mod profiles {
             S,
             move |_, y| if (y as f64) < ridge { 960.0 } else { 900.0 },
         );
-        let p = profile(HOME, &route(), 20.0, 10.0, 3000, Z, S, &mut src);
+        let p = profile(HOME, &route(), &chk(20.0, 10.0, 3000), Z, S, &mut src);
         assert!(!p.clear);
         let out = &p.legs[1];
         assert!(out.below);
         let min = out.min_agl_m.unwrap();
         assert!((min - -30.0).abs() < 0.01, "30 m below ground: {min}");
-        assert!((out.min_at_m - 500.0).abs() < 20.0, "{}", out.min_at_m);
+        // At the hill's first pixel: the highest of the four around a
+        // sample reaches up to one pixel (about 15 m here) before its edge.
+        assert!((470.0..=505.0).contains(&out.min_at_m), "{}", out.min_at_m);
         assert_eq!(p.points[2].agl_m, Some(-30.0));
         assert_eq!(p.points[2].ground_m, Some(60.0));
         // Above the hill, well clear: no warning at a lower clearance.
@@ -365,9 +396,7 @@ mod profiles {
                 pt(0.0, 0.0, 100.0, Some(0)),
                 pt(1000.0, 0.0, 100.0, Some(1)),
             ],
-            20.0,
-            10.0,
-            3000,
+            &chk(20.0, 10.0, 3000),
             Z,
             S,
             &mut src,
@@ -387,7 +416,7 @@ mod profiles {
             pt(0.0, 0.0, 50.0, Some(0)),
             pt(3000.0, 0.0, 50.0, Some(1)),
         ];
-        let p = profile(HOME, &r, 20.0, 20.0, 3000, Z, S, &mut src);
+        let p = profile(HOME, &r, &chk(20.0, 20.0, 3000), Z, S, &mut src);
         assert!(!p.clear);
         assert!(p.legs[1].unknown > 0 && !p.legs[1].below);
         assert_eq!(p.points[2].agl_m, None);
@@ -399,7 +428,7 @@ mod profiles {
         let mut src = Procedural::new(Z, S, |_, _| 900.0);
         src.missing
             .push(tile_math::tile_at(HOME.lat, HOME.lon, Z).unwrap());
-        let p = profile(HOME, &route(), 20.0, 20.0, 3000, Z, S, &mut src);
+        let p = profile(HOME, &route(), &chk(20.0, 20.0, 3000), Z, S, &mut src);
         assert_eq!(p.home_why, Some(Unknown::NoTile));
         assert!(p.samples.iter().all(|s| s.agl_m.is_none()));
         assert!(!p.clear);
@@ -409,7 +438,7 @@ mod profiles {
     fn a_long_route_is_sampled_within_the_budget() {
         let mut src = Procedural::new(Z, S, |_, _| 0.0);
         let r = [pt(0.0, 0.0, 10.0, None), pt(50_000.0, 0.0, 10.0, Some(0))];
-        let p = profile(HOME, &r, 5.0, 5.0, 500, Z, S, &mut src);
+        let p = profile(HOME, &r, &chk(5.0, 5.0, 500), Z, S, &mut src);
         assert!(p.samples.len() <= 502, "{}", p.samples.len());
         assert!(p.step_m >= 100.0);
     }
@@ -418,7 +447,7 @@ mod profiles {
     fn odd_input_does_not_panic() {
         let mut src = Procedural::new(Z, S, |_, _| 0.0);
         assert!(
-            profile(HOME, &[], 20.0, 20.0, 100, Z, S, &mut src)
+            profile(HOME, &[], &chk(20.0, 20.0, 100), Z, S, &mut src)
                 .legs
                 .is_empty()
         );
@@ -426,13 +455,186 @@ mod profiles {
             pt(0.0, 0.0, 10.0, None),
             pt(f64::NAN, 1e30, f32::NAN, Some(0)),
         ];
-        let _ = profile(HOME, &r, f32::NAN, 0.0, 0, Z, S, &mut src);
+        let _ = profile(HOME, &r, &chk(f32::NAN, 0.0, 0), Z, S, &mut src);
         let pole = Home {
             lat: 89.9,
             lon: 179.9,
         };
-        let p = profile(pole, &route(), 20.0, 20.0, 100, Z, S, &mut src);
+        let p = profile(pole, &route(), &chk(20.0, 20.0, 100), Z, S, &mut src);
         assert_eq!(p.home_why, Some(Unknown::Outside));
+    }
+
+    /// Ground `h` m above the rest (900 m) between `from_m` and `to_m` north
+    /// of home, by pixel rows.
+    fn band(from_m: f64, to_m: f64, h: f32) -> impl Fn(u64, u64) -> f32 {
+        let (south, north) = (
+            row(HOME.lat + from_m / M_PER_DEG),
+            row(HOME.lat + to_m / M_PER_DEG),
+        );
+        move |_, y| {
+            let y = y as f64 + 0.5;
+            if y > north && y < south {
+                900.0 + h
+            } else {
+                900.0
+            }
+        }
+    }
+
+    /// The straight line between the points clears the ground everywhere
+    /// past the take-off.
+    fn line_clears(p: &Profile, clearance: f32) -> bool {
+        p.samples
+            .iter()
+            .filter(|s| s.d_m > 0.0)
+            .all(|s| s.ground_m.is_some_and(|g| s.alt_m - g >= clearance))
+    }
+
+    #[test]
+    fn a_descending_leg_is_flown_low_early_and_the_check_sees_it() {
+        // Take-off to 60 m, then down to 20 m over 400 m north: the line
+        // sinks 1 m in 10, the vehicle 1 m/s at 3 m/s (1 in 3). A hill 25 m
+        // high 150..200 m north: the line passes it at 40..45 m, the vehicle
+        // is already near 20 m there.
+        let mut src = Procedural::new(Z, S, band(150.0, 200.0, 25.0));
+        let r = [
+            pt(0.0, 0.0, 0.0, None),
+            kind(pt(0.0, 0.0, 60.0, Some(0)), PointKind::Takeoff),
+            pt(400.0, 0.0, 20.0, Some(1)),
+        ];
+        let p = profile(HOME, &r, &chk(10.0, 5.0, 3000), Z, S, &mut src);
+        assert!(line_clears(&p, 10.0), "the straight line passes");
+        let leg = &p.legs[1];
+        assert!(leg.below && !p.clear, "{leg:?}");
+        let min = leg.min_agl_m.unwrap();
+        assert!(min < 0.0, "the flown path is below the hill top: {min}");
+        assert!((135.0..=215.0).contains(&leg.min_at_m), "{}", leg.min_at_m);
+        // Early on the leg the flown path is well below the line.
+        let s = p.samples.iter().find(|s| s.d_m >= 100.0).unwrap();
+        assert!(s.alt_m - s.flown_m > 15.0, "{s:?}");
+    }
+
+    #[test]
+    fn a_steep_climbing_leg_arrives_before_it_has_climbed() {
+        // From 10 m to 160 m over 90 m north: the vehicle crosses in about
+        // 30 s and climbs at 2.5 m/s, so it arrives near 85 m and climbs the
+        // rest in place. Ground 100 m high from 75 m north on.
+        let mut src = Procedural::new(Z, S, band(75.0, 400.0, 100.0));
+        let r = [
+            pt(0.0, 0.0, 0.0, None),
+            kind(pt(0.0, 0.0, 10.0, Some(0)), PointKind::Takeoff),
+            pt(90.0, 0.0, 160.0, Some(1)),
+        ];
+        let p = profile(HOME, &r, &chk(5.0, 2.0, 3000), Z, S, &mut src);
+        assert!(line_clears(&p, 5.0), "the straight line passes");
+        let leg = &p.legs[1];
+        assert!(leg.below && !p.clear, "{leg:?}");
+        let end = p.samples.last().unwrap();
+        assert!(
+            end.flown_m < 120.0,
+            "not yet climbed at the waypoint: {end:?}"
+        );
+        assert!(end.flown_m > 60.0, "{end:?}");
+    }
+
+    #[test]
+    fn the_vehicle_s_climb_rate_changes_the_path() {
+        let mut src = Procedural::new(Z, S, |_, _| 900.0);
+        let r = [
+            pt(0.0, 0.0, 0.0, None),
+            kind(pt(0.0, 0.0, 10.0, Some(0)), PointKind::Takeoff),
+            pt(90.0, 0.0, 160.0, Some(1)),
+        ];
+        let at_end = |model: FlightModel, src: &mut Procedural<_>| {
+            let c = Check {
+                model,
+                ..chk(5.0, 2.0, 3000)
+            };
+            let p = profile(HOME, &r, &c, Z, S, src);
+            assert_eq!(p.model.climb_max_mps, model.climb_max_mps);
+            p.samples.last().unwrap().flown_m
+        };
+        let slow = at_end(FlightModel::default(), &mut src);
+        let fast = at_end(
+            FlightModel {
+                climb_max_mps: 6.0,
+                ..FlightModel::default()
+            },
+            &mut src,
+        );
+        assert!(fast > slow + 20.0, "{fast} vs {slow}");
+    }
+
+    #[test]
+    fn a_leg_is_clear_a_caution_or_a_failure_by_clearance_and_margin() {
+        // Flat ground; three level legs at 60 m, 30 m and 15 m above it.
+        let mut src = Procedural::new(Z, S, |_, _| 900.0);
+        let r = [
+            pt(0.0, 0.0, 0.0, None),
+            kind(pt(0.0, 0.0, 60.0, Some(0)), PointKind::Takeoff),
+            pt(500.0, 0.0, 60.0, Some(1)),
+            pt(500.0, 0.0, 30.0, Some(2)),
+            pt(0.0, 0.0, 30.0, Some(3)),
+            pt(0.0, 0.0, 15.0, Some(4)),
+            pt(500.0, 0.0, 15.0, Some(5)),
+        ];
+        // 20 m clearance, twice SRTM's 16 m as the model margin.
+        let c = Check {
+            margin_m: 32.0,
+            ..chk(20.0, 10.0, 3000)
+        };
+        let p = profile(HOME, &r, &c, Z, S, &mut src);
+        assert_eq!((p.clearance_m, p.margin_m, p.caution_m), (20.0, 32.0, 52.0));
+        let state = |i: usize| (p.legs[i].below, p.legs[i].caution);
+        assert_eq!(state(1), (false, false), "60 m: clear of 20 + 32 m");
+        assert_eq!(state(3), (false, true), "30 m: above 20 m, inside 52 m");
+        assert_eq!(state(5), (true, false), "15 m: below the 20 m clearance");
+        assert!(!p.clear && p.caution);
+        // Without the failing leg the plan is clear, with a caution.
+        let p = profile(HOME, &r[..5], &c, Z, S, &mut src);
+        assert!(p.clear && p.caution, "a caution is not a failure");
+        // Without a margin a 30 m leg is plainly clear.
+        let p = profile(HOME, &r[..5], &chk(20.0, 10.0, 3000), Z, S, &mut src);
+        assert!(p.clear && !p.caution && p.caution_m == 20.0);
+        // A bad margin counts as none, never as a negative one.
+        let c = Check {
+            margin_m: -5.0,
+            ..chk(20.0, 10.0, 3000)
+        };
+        assert_eq!(profile(HOME, &r, &c, Z, S, &mut src).caution_m, 20.0);
+    }
+
+    #[test]
+    fn a_ridge_between_pixel_centres_is_checked_at_its_top() {
+        // One pixel row 50 m high; the leg runs east exactly between its
+        // centre and the next row's, where the bilinear value is half.
+        let ridge = row(HOME.lat + 300.0 / M_PER_DEG).floor();
+        let mut src = Procedural::new(
+            Z,
+            S,
+            move |_, y| if y as f64 == ridge { 950.0 } else { 900.0 },
+        );
+        let (lat, _) = pixel_centre(Z, S, 0.0, ridge + 0.5);
+        let n = (lat - HOME.lat) * M_PER_DEG;
+        let (_, lon) = ned_to_geo(HOME, n, 200.0);
+        let bilinear = ground_at(lat, lon, Z, S, &mut src).unwrap();
+        let top = ground_max_at(lat, lon, Z, S, &mut src).unwrap();
+        assert!((bilinear - 925.0).abs() < 0.5, "{bilinear}");
+        assert_eq!(top, 950.0);
+        assert_eq!(ground_min_at(lat, lon, Z, S, &mut src), Ok(900.0));
+        let r = [
+            pt(0.0, 0.0, 0.0, None),
+            kind(pt(0.0, 0.0, 40.0, Some(0)), PointKind::Takeoff),
+            pt(n - 50.0, 0.0, 40.0, Some(1)),
+            pt(n, 50.0, 40.0, Some(2)),
+            pt(n, 500.0, 40.0, Some(3)),
+        ];
+        let p = profile(HOME, &r, &chk(10.0, 10.0, 3000), Z, S, &mut src);
+        // Bilinear would put it 25 m above ground (clear of 10 m); the top
+        // of the ridge is 10 m under the leg.
+        let leg = &p.legs[3];
+        assert!(leg.below, "{leg:?}");
+        assert!((leg.min_agl_m.unwrap() - -10.0).abs() < 0.5, "{leg:?}");
     }
 }
 
@@ -524,6 +726,7 @@ mod providers {
         assert!(!p.needs_key);
         assert_eq!(p.offline.mode, OfflineMode::Limited);
         assert!(p.attribution.contains("U.S. Geological Survey"));
+        assert_eq!(p.vertical_error_m, 16.0, "SRTM's stated error");
         // Image providers read at their deepest zoom.
         assert!(
             bundled()
@@ -566,6 +769,30 @@ checked = "2026-11-21"
         assert!(Provider::parse("t.toml", &no_zoom).is_err());
         let past = BASE.replace("sample_zoom = 12", "sample_zoom = 16");
         assert!(Provider::parse("t.toml", &past).is_err());
+        // The stated error: the default when absent, refused out of range
+        // or on an image provider.
+        assert_eq!(
+            Provider::parse("t.toml", BASE).unwrap().vertical_error_m,
+            DEFAULT_VERTICAL_ERROR_M
+        );
+        let stated = BASE.replace(
+            "sample_zoom = 12",
+            "sample_zoom = 12\nvertical_error_m = 4.0",
+        );
+        assert_eq!(
+            Provider::parse("t.toml", &stated).unwrap().vertical_error_m,
+            4.0
+        );
+        let negative = BASE.replace(
+            "sample_zoom = 12",
+            "sample_zoom = 12\nvertical_error_m = -1.0",
+        );
+        assert!(Provider::parse("t.toml", &negative).is_err());
+        let image = stated
+            .replace("kind = \"elevation\"", "kind = \"image\"")
+            .replace("terrarium-png", "png")
+            .replace("sample_zoom = 12\n", "");
+        assert!(Provider::parse("t.toml", &image).is_err());
         let mapbox = BASE.replace("terrarium-png", "mapbox-rgb-png");
         assert_eq!(
             Provider::parse("t.toml", &mapbox).unwrap().format,
@@ -592,6 +819,7 @@ checked = "2026-11-21"
         let p = u.to_provider().unwrap();
         assert_eq!(p.kind, TileKind::Elevation);
         assert_eq!(p.sample_zoom, 14);
+        assert_eq!(p.vertical_error_m, DEFAULT_VERTICAL_ERROR_M);
         assert_eq!(p.offline.mode, OfflineMode::Forbidden);
     }
 }
@@ -671,18 +899,26 @@ mod service {
                     e: 0.0,
                     alt: 0.0,
                     item: None,
+                    kind: PointKind::Home,
+                    accept_m: 0.0,
                 },
                 PlanPoint {
                     n: 100.0,
                     e: 0.0,
                     alt: 20.0,
                     item: Some(0),
+                    kind: PointKind::Waypoint,
+                    accept_m: 0.0,
                 },
             ],
             None,
+            FlightModel::default(),
         );
         let p = a.profile.unwrap();
         assert_eq!(p.home_why, Some(Unknown::NoTile));
+        // The bundled provider's 16 m, at home and at the point.
+        assert_eq!(p.margin_m, 32.0);
+        assert_eq!(a.provider.unwrap().vertical_error_m, 16.0);
         assert!(!p.clear);
         assert!(a.missing_tiles > 0);
     }
@@ -759,5 +995,93 @@ mod network {
         let h = a.points[0].m.expect("a height");
         assert!((8600.0..8900.0).contains(&h), "{h}");
         assert!(m.cache_stats().tiles >= 1);
+    }
+}
+
+mod flown {
+    use oxideck::flown_path::*;
+
+    fn waypoint() -> Arrival {
+        Arrival {
+            accept_m: 1.0,
+            below_m: 1.0,
+            above_m: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_descent_follows_the_rate_limits_not_the_line() {
+        let m = FlightModel::default();
+        let leg = fly_leg(&m, 300.0, 60.0, 20.0, waypoint());
+        // 1 m/s down at up to 3 m/s across: no shallower than 1 in 3 once
+        // under way, so 40 m down within about 130 m.
+        assert!(leg.height_at(140.0) < 21.5, "{}", leg.height_at(140.0));
+        assert!(leg.height_at(30.0) < 60.0 - 8.0, "{}", leg.height_at(30.0));
+        // Never below the target.
+        for d in [0.0, 50.0, 150.0, 299.0, 300.0] {
+            assert!(leg.height_at(d) >= 20.0 - 0.01, "{d}: {}", leg.height_at(d));
+        }
+        assert!(!leg.timed_out);
+        assert_eq!(leg.end_m, 20.0);
+    }
+
+    #[test]
+    fn a_steep_climb_is_finished_in_place() {
+        let m = FlightModel::default();
+        let leg = fly_leg(&m, 30.0, 10.0, 110.0, waypoint());
+        // 30 m at up to 3 m/s takes about 11 s: about 25 m of climb.
+        let near_end = leg.height_at(28.0);
+        assert!(near_end < 45.0 && near_end > 20.0, "{near_end}");
+        // It arrives within the window below the target.
+        assert!(leg.end_m > 108.9 && leg.end_m < 110.0, "{}", leg.end_m);
+    }
+
+    #[test]
+    fn a_level_leg_stays_level() {
+        let leg = fly_leg(&FlightModel::default(), 1000.0, 30.0, 30.0, waypoint());
+        for d in [0.0, 1.0, 500.0, 999.0] {
+            assert!((leg.height_at(d) - 30.0).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn the_tilt_limit_caps_the_acceleration() {
+        let m = FlightModel::default();
+        assert!((m.horizontal_accel_mps2() - 9.806_65 * 25f32.to_radians().tan()).abs() < 1e-3);
+        let steep = FlightModel {
+            tilt_max_deg: 45.0,
+            ..m
+        };
+        assert_eq!(
+            steep.horizontal_accel_mps2(),
+            5.0,
+            "the controller's own limit"
+        );
+    }
+
+    #[test]
+    fn the_ceiling_caps_a_target() {
+        let m = FlightModel {
+            ceiling_m: Some(115.0),
+            ..FlightModel::default()
+        };
+        let leg = fly_leg(&m, 500.0, 100.0, 200.0, waypoint());
+        assert!(leg.end_m <= 115.0, "{}", leg.end_m);
+    }
+
+    #[test]
+    fn odd_numbers_take_the_defaults_and_do_not_panic() {
+        let m = FlightModel {
+            alt_p: f32::NAN,
+            climb_max_mps: -3.0,
+            speed_max_mps: 1e9,
+            ..FlightModel::default()
+        }
+        .sanitized();
+        assert_eq!(m, FlightModel::default());
+        let leg = fly_leg(&m, f32::NAN, f32::INFINITY, 10.0, waypoint());
+        assert!(leg.height_at(0.0).is_finite());
+        let leg = fly_leg(&m, 0.0, 10.0, 10.0, waypoint());
+        assert!(leg.height_at(5.0).is_finite());
     }
 }

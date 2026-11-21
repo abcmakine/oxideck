@@ -51,6 +51,7 @@ pub mod ble_link;
 pub mod ble_profile;
 pub mod crtp_tunnel;
 pub mod flight;
+pub mod flown_path;
 pub mod hop;
 pub mod hub;
 pub mod log_view;
@@ -521,9 +522,11 @@ async fn map_terrain_profile(
     terrain: tauri::State<'_, terrain_service::TerrainService>,
     home: terrain::Home,
     route: Vec<terrain::PlanPoint>,
+    model: Option<flown_path::FlightModel>,
 ) -> Result<terrain_service::ProfileAnswer, String> {
     let t = terrain.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || t.profile(home, &route, None))
+    let model = model.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || t.profile(home, &route, None, model))
         .await
         .map_err(|e| format!("terrain: {e}"))
 }

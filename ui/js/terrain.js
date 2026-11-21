@@ -95,9 +95,11 @@ window.OxiTerrain = (function () {
         if (r.value) info = r.value.provider || null;
         return r;
       },
-      // The ground along a route [{n, e, alt, item}] from home {lat, lon}.
-      async profile(h, route) {
-        const r = await B.mapCall("terrain_profile", { home: h, route });
+      // The ground along a route [{n, e, alt, item, kind, accept_m}] from
+      // home {lat, lon}; model: the flight model's fields the page knows
+      // (flown_path::FlightModel; missing ones take Oxipilot's defaults).
+      async profile(h, route, model) {
+        const r = await B.mapCall("terrain_profile", { home: h, route, model: model || null });
         if (r.value) info = r.value.provider || null;
         return r;
       },

@@ -47,7 +47,8 @@ and counted, never read as data. Kinds: `HEADER` 0, `STEP` 1, `OUTPUTS` 2,
 lists), `NOTE` 4 (logger: inputs off, frames dropped).
 
 **Schema versions.** The header payload starts with `OXIL` and the schema
-version. `oxl::KNOWN_SCHEMAS` lists what this reader knows: **24 and 25**.
+version. `oxl::LAYOUTS` holds one row per version this reader knows
+(`oxl::KNOWN_SCHEMAS` is made from it): **24 and 25**.
 Any other version is refused before a single record is read, with the
 version named: *log schema 26 is not supported (this OxiDeck reads schema
 24 and 25); it is not shown rather than read wrongly; it is newer than
@@ -63,12 +64,41 @@ and the board's ring are mostly blocks).
 | Header of an unknown schema | refuses, naming the version |
 | Header of a known schema that does not decode | refuses (`the log header does not decode: ...`) |
 | Frames before the first header | counted, not read (no schema for them) |
-| A second header of the same schema (a USB capture that restarted) | the log continues |
-| A header of another schema later in the file | the log ends there, with a warning |
+| A second header (a capture across a processor reset, or a USB capture that restarted) | a new **segment** with its own header (below) |
+| A later header of a known schema other than the first | a segment read in its own schema |
+| A later header of an unknown schema, or one that does not decode | not guessed: its frames up to the next readable header are counted as unread, with a warning |
 | A frame of a known kind whose payload does not fit the schema (an unknown enum tag, a count over its limit, bytes left over) | that frame is skipped whole and counted; never partly used |
 | A frame of an unknown kind | skipped and counted |
 
-Everything skipped is listed under *What was not read* in the left panel.
+Everything skipped is listed under *What was not read* in the left panel,
+and placed in time (below).
+
+**Segments (a log across a reset).** Every header starts a segment
+(`log_view::Segment`: its header with reset cause, schema and start-up
+parameters, the parameters that differ from the previous segment, its
+steps, where it lies on the viewer's axis). How a segment follows the one
+before it is read from its first record's time:
+
+| First record's time | Meaning | On the time axis |
+|---|---|---|
+| lower than or equal to the previous segment's last | the clock started again: **a processor reset** | laid out 1 s (`RESET_GAP_S`) after the previous segment, never on top of it; the real time without a log is not known and the gap says so. A `Reset` event (*Processor reset (watchdog): log segment 2, times since this boot*) and a red line on the overview and in every chart |
+| higher | the clock went on: a capture that restarted | on the same axis as the previous segment; a logger event and a gap for the stretch with nothing logged |
+
+Mode spans end at their segment's end; the cursor names the segment and
+gives the time since that segment's boot; the left panel lists the
+segments (cause, start and end, schema, steps, changed parameters) and
+shows the first segment's header in full.
+
+**Gaps.** `log_view::Gap` places in time what is missing, as grey bands on
+the overview and in the charts: `reset` (between segments), `damaged`
+(bytes outside valid frames and frames that did not decode, between the
+records before and after them), `dropped` (the logger's *frames lost*
+note) and `time` (records further apart than 3 times their median
+interval, as Oxipilot's `logdec --summary` counts gaps). The chart lines
+break at all of them: `flight_log_window` puts a `null` point between the
+two samples on either side of a break (each series also breaks where its
+own interval jumps past 3 medians), so a chart never draws a line across
+missing data. A thinned log whose interval is regular has no time gaps.
 
 **Records the viewer uses.** From `OUTPUTS` (timed by the estimator's
 `state.t`, like Oxipilot's `logdec`): attitude (Euler angles from the
@@ -126,10 +156,10 @@ ones replace those waiting. The viewer reads files up to 512 MB
 | Area | What it shows |
 |---|---|
 | Ribbon | FILE: *Open* (native dialog, `.oxl`; starts in `Documents/OxiDeck/vehicle-logs`), *Close*. TIME WINDOW: *Whole log*, *Armed part* (first arm to last disarm, the window a log opens with), *Zoom in*, *Zoom out* |
-| Left | The header and content (schema, length, start since boot, file size, `LOG_MODE`, loop rate, frame and mass, reset cause, bench profile, platform fault, steps, output records, events); *What was not read*; the CHARTS list (a check box per group with data; remembered in `localStorage` `oxideck.log.groups`) |
-| Centre, top | The overview of the whole log: modes as coloured stretches (legend in the head), the armed part, event ticks (arming, modes, failsafes, refusals, warnings), the visible window as a box and the cursor. Drag to choose a window, click to centre it |
-| Centre | A time axis, then one lane per chosen group on the shared window: y range from the data in view (motors always 0..1), setpoints dashed, dotted lines at arming, mode changes and failsafes, the armed part lightly shaded, the cursor |
-| Right | CURSOR: mode, armed, time since boot and every shown series' value (a sample older than 1 s says so in its tooltip); EVENTS: filtered (*Arming, modes, failsafes, refusals* by default, *All*, *Commands and parameters*, *Warnings and information*); a click centres the window on the event and puts the cursor there; the event at or before the cursor is highlighted |
+| Left | The header and content (schema, length, segments, gaps by kind, start since boot, file size, `LOG_MODE`, loop rate, frame and mass, reset cause, bench profile, platform fault, steps, output records, events; with several segments, the first segment's); SEGMENTS (with more than one: each one's cause, span, schema, steps and changed parameters); *What was not read*; the CHARTS list (a check box per group with data; remembered in `localStorage` `oxideck.log.groups`) |
+| Centre, top | The overview of the whole log: modes as coloured stretches (legend in the head), the armed part, event ticks (arming, modes, failsafes, refusals, warnings), resets as red lines, gaps as grey bands, the visible window as a box and the cursor. Drag to choose a window, click to centre it |
+| Centre | A time axis, then one lane per chosen group on the shared window: y range from the data in view (motors always 0..1), setpoints dashed, dotted lines at arming, mode changes and failsafes, a solid red line at a reset, gaps as grey bands with the lines broken there, the armed part lightly shaded, the cursor |
+| Right | CURSOR: mode, armed, segment (with several), time since that segment's boot and every shown series' value (a sample older than 1 s says so in its tooltip); EVENTS: filtered (*Arming, modes, failsafes, refusals* by default, resets included, *All*, *Commands and parameters*, *Warnings and information*); a click centres the window on the event and puts the cursor there; the event at or before the cursor is highlighted |
 
 Mouse: wheel zooms around the pointer, drag pans, double click shows the
 whole log, the cursor follows the pointer. Keys (with the LOG tab shown):
@@ -157,18 +187,23 @@ opens the tab. In a plain browser the tab says the decoder needs the app.
 | `flight_log_open_downloaded` | - | `Result<Summary, String>`: the last log VEHICLE → Logs saved |
 | `flight_log_summary` | - | `Option<Summary>`: the open log (`null`: none) |
 | `flight_log_window` | `ids: string[], t0, t1: f64, buckets: usize` | `Result<Vec<WindowSeries>, String>`: `{id, t[], v[], reduced}` (a NaN value is `null`) |
-| `flight_log_at` | `ids: string[], t: f64` | `Result<Cursor, String>`: `{t, mode, armed, values: [{id, t, v}]}` |
+| `flight_log_at` | `ids: string[], t: f64` | `Result<Cursor, String>`: `{t, mode, armed, segment, since_boot_s, values: [{id, t, v}]}` |
 | `flight_log_close` | - | - |
 
-`Summary`: `file`, `bytes`, `header` (`schema`, `loop_rate_hz`,
+`Summary`: `file`, `bytes`, `header` (the first segment's: `schema`, `loop_rate_hz`,
 `rng_seed`, `frame`, `mass_kg`, `max_thrust_n`, `bench_profile`,
 `geofence`, `reset_cause`, `board_outputs`, `platform_fault`, `params`
 as `[name, value]`), `log_mode`, `stats` (frame counts, `undecodable_frames`,
-`before_header`, `skipped_bytes`, `steps`), `warnings`, `t0_us`,
-`duration_s`, `groups`, `series` (`id`, `group`, `label`, `dashed`,
+`before_header`, `unread_frames`, `segments`, `skipped_bytes`, `steps`),
+`warnings`, `t0_us`, `duration_s`, `segments` (`header`, `restart`:
+`first` / `reset` / `continued`, `t0`, `t1`, `boot_us`, `steps`,
+`params_changed` as `[name, before, now]`), `gaps` (`t0`, `t1`, `kind`:
+`reset` / `damaged` / `dropped` / `time`, `text`; at most 2000),
+`gaps_total`, `groups`, `series` (`id`, `group`, `label`, `dashed`,
 `samples`), `modes` (`t0`, `t1`, `mode`, `armed`), `events` (`t`, `t_end`,
-`kind`, `text`, `count`), `events_total`. Times are seconds since the
-log's first record.
+`kind`, including `Reset`, `text`, `count`), `events_total`. Times are
+seconds on the viewer's axis: since the log's first record, segments one
+after the other.
 
 ## Adding a schema version
 
@@ -176,13 +211,25 @@ When Oxipilot raises its `SCHEMA_VERSION`:
 
 1. Read the version's line in the book's schema history and the diff of
    Oxipilot's `crates/log/src/wire.rs` and `block.rs`.
-2. Change the reader where the layout changed, keyed on the version (as
-   `imu_full` does for `gyro_clipped`); a new event, reason, command or
-   mode tag goes into its table or `match` in `oxl.rs`.
-3. Add the version to `KNOWN_SCHEMAS`, a frame-by-frame test of the
-   difference in `tests/flight_log.rs`, and, when it is the newest, a new
+2. Add a field to `oxl::Layout` named after what changed (as
+   `step_imu_gyro_clipped` for schema 25), a row to `oxl::LAYOUTS` for the
+   new version with every field set, and the read keyed on that field
+   (as `imu_full` reads `gyro_clipped`), never on a version number; a new
+   event, reason, command or mode tag goes into its table or `match` in
+   `oxl.rs`. `KNOWN_SCHEMAS`, the refusal text and the per-segment schema
+   follow from the row.
+3. Add a frame-by-frame test of the difference in `tests/flight_log.rs`
+   (extend the `step` builder there), update
+   `every_known_schema_has_a_layout_row`, and, when it is the newest, a new
    real fixture (below).
 4. Update this page.
+
+**Schema 26 is coming** in Oxipilot: an `accel_clipped` flag next to
+`gyro_clipped` in the IMU sample. Its exact layout is not final, so it is
+**not guessed**: a schema-26 log is refused (a later schema-26 segment is
+counted as unread) until the layout is read from Oxipilot and added as
+above: likely a `step_imu_accel_clipped` field, the row, one `r.bool()?`
+in `imu_full` and, if `BLOCK` carries it too, the same in `decode_block`.
 
 **The fixture** `tests/data/viewer_flight_thin.oxl` is a real schema-25
 SITL log of `tests/data/viewer_flight.toml` (a refused arm, arm, take-off,
@@ -192,7 +239,11 @@ frames unchanged (the header, every 20th `BLOCK` and `OUTPUTS`, every
 to 189 KB; `tests/data/schema24_thin.oxl` is a real schema-24 normal-mode
 SITL log (blocks of ten steps) thinned the same way to 93 KB. The
 expected values in the tests are what Oxipilot's `logdec`
-reads from the same file. Any other log can be checked with
+reads from the same file. The segment and gap tests build their files
+from the same fixture by whole frames: the fixture followed by itself
+with the header's reset cause and `THR_HOVER` changed (a log across a
+watchdog reset), and the fixture with a run of frames left out (a dropped
+stretch). Any other log can be checked with
 `OXIDECK_TEST_OXL=<file> bash derle.sh test --test flight_log -- --ignored --nocapture`
 (prints what was read and the decode time; fails on frames that do not
 match the schema).

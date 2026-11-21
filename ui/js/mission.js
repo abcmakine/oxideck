@@ -13,13 +13,17 @@
 // under the track (relative to the ground at home, on the same "above home"
 // axis), each item's height above ground, and CHECKS flag every leg that
 // comes below the clearance, and every leg whose terrain is not known.
+// The height checked is the path the vehicle flies (src-tauri flown_path.rs:
+// Oxipilot takes each item's height at once and climbs or descends at its
+// own rates while it flies across), drawn solid; the straight line between
+// the points is drawn faint for reference.
 "use strict";
 
 window.OxiMission = (function () {
   const MAX_ITEMS = 64;          // core_types::MAX_MISSION_ITEMS
   const MAX_ALT_M = 1000;        // core_mission::MAX_ALT_M
   const MAX_HOLD_S = 3600;       // core_mission::MAX_HOLD_S
-  const DEFAULT_RADIUS_M = 2;    // core_mission accept radius when 0
+  const DEFAULT_RADIUS_M = 1;    // core_mission::DEFAULT_ACCEPT_RADIUS_M (radius 0)
   // Geofence defaults of the controller (F13). The vehicle's own values are
   // not readable over MAVLink yet (FENCE_* is open), so they are drawn as
   // defaults, dashed.
@@ -35,6 +39,9 @@ window.OxiMission = (function () {
     let vehicle = null; // last frame with a reported position
     let vehicleSig = ""; // what of it the plan shows (see update)
     let rtlAlt = null;  // RTL_RETURN_ALT from the vehicle, if read
+    // Flight model fields the vehicle reported (RTL_CLIMB_VEL, POS_TILT_MAX);
+    // the rest are Oxipilot's defaults in the back end.
+    let vehModel = {};
     // view: metres per pixel and centre (north, east)
     const view = { mpp: 0.25, cn: 10, ce: 10 };
     const plan = $("mi-plan"), prof = $("mi-profile");
@@ -54,19 +61,20 @@ window.OxiMission = (function () {
     const toPx = (n, e) => [pw / 2 + (e - view.ce) / view.mpp, ph / 2 - (n - view.cn) / view.mpp];
     const toNE = (x, y) => [view.cn - (y - ph / 2) * view.mpp, view.ce + (x - pw / 2) * view.mpp];
 
-    // Track the vehicle would fly: [{n, e, alt, i}] starting at home.
+    // Track the vehicle would fly: [{n, e, alt, i, kind, accept}] starting
+    // at home (kind: how it arrives there, terrain::PointKind).
     function track() {
-      const pts = [{ n: 0, e: 0, alt: 0, i: -1 }];
+      const pts = [{ n: 0, e: 0, alt: 0, i: -1, kind: "home", accept: 0 }];
       let cur = pts[0];
       const back = rtlAlt != null ? rtlAlt : 10; // RTL_RETURN_ALT default
       items.forEach((it, i) => {
-        if (it.type === "takeoff") cur = { n: cur.n, e: cur.e, alt: it.alt, i };
-        else if (it.type === "wp") cur = { n: it.n, e: it.e, alt: it.alt, i };
-        else if (it.type === "land") cur = { n: cur.n, e: cur.e, alt: 0, i };
+        if (it.type === "takeoff") cur = { n: cur.n, e: cur.e, alt: it.alt, i, kind: "takeoff", accept: 0 };
+        else if (it.type === "wp") cur = { n: it.n, e: it.e, alt: it.alt, i, kind: "waypoint", accept: it.radius || 0 };
+        else if (it.type === "land") cur = { n: cur.n, e: cur.e, alt: 0, i, kind: "land", accept: 0 };
         else if (it.type === "rtl") {
-          pts.push({ n: cur.n, e: cur.e, alt: Math.max(cur.alt, back), i });
-          pts.push({ n: 0, e: 0, alt: Math.max(cur.alt, back), i });
-          cur = { n: 0, e: 0, alt: 0, i };
+          pts.push({ n: cur.n, e: cur.e, alt: Math.max(cur.alt, back), i, kind: "return", accept: 0 });
+          pts.push({ n: 0, e: 0, alt: Math.max(cur.alt, back), i, kind: "return", accept: 0 });
+          cur = { n: 0, e: 0, alt: 0, i, kind: "land", accept: 0 };
         }
         pts.push(cur);
       });
@@ -111,34 +119,51 @@ window.OxiMission = (function () {
       const p = tans && tans.profile;
       if (!p) return; // asking
       if (p.home_why) { add("warn", "Terrain at home not known (" + whyText(p.home_why) + "): legs not checked", -1); return; }
-      const cl = p.clearance_m;
-      let bad = 0, unknown = 0;
+      const cl = fmtM(p.clearance_m), mg = fmtM(p.margin_m);
+      const why = "the terrain model may be wrong by up to " + mg + " m here (" + info.name + ": its stated 90 % error at home plus at the point)";
+      let bad = 0, unknown = 0, caution = 0;
       for (const leg of p.legs) {
         if (leg.vertical) continue;
         const n = leg.item != null ? "#" + (leg.item + 1) + " " : "";
         if (leg.below) {
           bad++;
-          add("bad", n + "leg comes to " + leg.min_agl_m.toFixed(0) + " m above ground, below the " + cl + " m clearance (" + leg.min_at_m.toFixed(0) + " m along the track)", leg.item != null ? leg.item : -1);
+          add("bad", n + "the flown path comes to " + leg.min_agl_m.toFixed(0) + " m above the terrain model, below the " + cl + " m clearance (" + leg.min_at_m.toFixed(0) + " m along the track)", leg.item != null ? leg.item : -1);
+        } else if (leg.caution) {
+          caution++;
+          add("warn", n + "caution: the flown path comes to " + leg.min_agl_m.toFixed(0) + " m above the terrain model (" + leg.min_at_m.toFixed(0) + " m along the track): above the " + cl + " m clearance, but " + why + "; your call", leg.item != null ? leg.item : -1);
         }
         if (leg.unknown > 0) {
           unknown++;
           add("warn", n + "terrain not known along part of the leg: not checked there", leg.item != null ? leg.item : -1);
         }
       }
-      if (!bad && !unknown) add("ok", "Every leg stays at least " + cl + " m above the terrain model (" + info.name + ")", -1);
+      if (!bad && !unknown && !caution) add("ok", "The flown path stays at least " + cl + " m above the terrain model, with its " + mg + " m error margin on top (" + info.name + ")", -1);
+      else if (!bad && !unknown) add("ok", "The flown path stays above the " + cl + " m clearance everywhere (" + info.name + ")", -1);
+    }
+    const fmtM = (v) => (Math.round(v * 10) / 10).toString();
+    // What the page knows of the flight model: the vehicle's parameters and
+    // the default geofence ceiling (targets above it are capped).
+    function flightModel() {
+      return Object.assign({ ceiling_m: FENCE.ceiling_m - FENCE.margin_m }, vehModel);
+    }
+    function modelText(p) {
+      const m = p.model;
+      return "flown path (Oxipilot mission model): climb " + fmtM(m.climb_max_mps) + " m/s" + (vehModel.climb_max_mps != null ? " (vehicle)" : "") +
+        ", descent " + fmtM(m.descent_max_mps) + " m/s, " + fmtM(m.speed_max_mps) + " m/s across" + (vehModel.tilt_max_deg != null ? ", tilt " + fmtM(m.tilt_max_deg) + " deg (vehicle)" : "") +
+        "; dashed: planned line";
     }
     function whyText(w) {
       return { no_provider: "no terrain provider", no_tile: "tile not available", void: "no height in the model", outside: "outside the model" }[w] || String(w);
     }
     function terrainRoute() {
-      return track().map((p) => ({ n: p.n, e: p.e, alt: p.alt, item: p.i < 0 ? null : p.i }));
+      return track().map((p) => ({ n: p.n, e: p.e, alt: p.alt, item: p.i < 0 ? null : p.i, kind: p.kind, accept_m: p.accept }));
     }
     function askProfile() {
       clearTimeout(tTimer);
       tTimer = setTimeout(async () => {
         const seq = ++tSeq;
         if (!terrain || !homeGeo || !terrain.info()) { tans = null; showTerrain(); return; }
-        const r = await terrain.profile(homeGeo, terrainRoute());
+        const r = await terrain.profile(homeGeo, terrainRoute(), flightModel());
         if (seq !== tSeq) return;
         tans = r.value || null;
         showTerrain();
@@ -334,7 +359,7 @@ window.OxiMission = (function () {
       const gs = tp ? tp.samples.filter((s) => s.ground_m != null) : [];
       const gmax = gs.length ? Math.max(...gs.map((s) => s.ground_m)) : 0;
       const gmin = gs.length ? Math.min(0, ...gs.map((s) => s.ground_m)) : 0;
-      const top = Math.max(FENCE.ceiling_m * 0.25, gmax + (tp ? tp.clearance_m : 0), ...pts.map((p) => p.alt)) * 1.15;
+      const top = Math.max(FENCE.ceiling_m * 0.25, gmax + (tp ? tp.caution_m : 0), ...pts.map((p) => p.alt)) * 1.15;
       const lo = gmin < 0 ? gmin * 1.15 : 0;
       const L = 40, R = 14, T = 10, B = 20;
       const X = (m) => L + (m / total) * (rw - L - R), Y = (a) => rh - B - ((a - lo) / (top - lo)) * (rh - T - B);
@@ -354,18 +379,33 @@ window.OxiMission = (function () {
       }
       if (tp) drawGround(c, tp, X, Y, lo);
       const accent = css("--accent");
-      c.strokeStyle = accent; c.lineWidth = 1.6; c.beginPath();
+      // The straight line between the points: what was planned, not what
+      // is flown (faint and dashed when the flown path is known).
+      c.strokeStyle = accent; c.lineWidth = tp ? 1 : 1.6; c.globalAlpha = tp ? 0.45 : 1;
+      if (tp) c.setLineDash([4, 4]);
+      c.beginPath();
       pts.forEach((p, k) => { if (k) c.lineTo(X(dist[k]), Y(p.alt)); else c.moveTo(X(0), Y(p.alt)); });
-      c.stroke();
+      c.stroke(); c.setLineDash([]); c.globalAlpha = 1;
       if (tp) {
-        // Below the clearance: the track in red there.
-        c.strokeStyle = "rgba(224, 80, 80, .95)"; c.lineWidth = 3;
+        // The flown path (the model's lower bound), red where it comes
+        // below clearance + margin.
+        c.strokeStyle = accent; c.lineWidth = 1.6; c.beginPath();
+        tp.samples.forEach((q, k) => (k ? c.lineTo(X(q.d_m), Y(q.flown_m)) : c.moveTo(X(q.d_m), Y(q.flown_m))));
+        c.stroke();
+        // Red below the clearance (a failure), amber inside clearance +
+        // model margin (a caution).
+        c.lineWidth = 3;
         for (let k = 1; k < tp.samples.length; k++) {
           const a = tp.samples[k - 1], b = tp.samples[k];
-          if (a.agl_m != null && b.agl_m != null && Math.min(a.agl_m, b.agl_m) < tp.clearance_m && Math.abs(b.d_m - a.d_m) > 0) {
-            c.beginPath(); c.moveTo(X(a.d_m), Y(a.alt_m)); c.lineTo(X(b.d_m), Y(b.alt_m)); c.stroke();
-          }
+          if (a.agl_m == null || b.agl_m == null || !(Math.abs(b.d_m - a.d_m) > 0)) continue;
+          const low = Math.min(a.agl_m, b.agl_m);
+          if (low >= tp.caution_m) continue;
+          c.strokeStyle = low < tp.clearance_m ? "rgba(224, 80, 80, .95)" : "rgba(224, 176, 48, .95)";
+          c.beginPath(); c.moveTo(X(a.d_m), Y(a.flown_m)); c.lineTo(X(b.d_m), Y(b.flown_m)); c.stroke();
         }
+        c.fillStyle = "#8d9199"; c.textAlign = "right"; c.textBaseline = "middle";
+        c.fillText(modelText(tp), rw - R - 6, T + 6);
+        c.textAlign = "center";
       }
       pts.forEach((p, k) => {
         if (p.i < 0 || (k + 1 < pts.length && pts[k + 1].i === p.i)) return;
@@ -373,13 +413,14 @@ window.OxiMission = (function () {
         c.beginPath(); c.arc(X(dist[k]), Y(p.alt), 4, 0, Math.PI * 2); c.fill(); c.stroke();
         const tpt = tp && tp.points[k];
         if (tpt && tpt.agl_m != null && (items[p.i] || {}).type !== "land") {
-          c.fillStyle = tpt.agl_m < tp.clearance_m ? "rgba(224, 80, 80, .95)" : "#8d9199";
+          c.fillStyle = tpt.agl_m < tp.clearance_m ? "rgba(224, 80, 80, .95)" : tpt.agl_m < tp.caution_m ? "rgba(224, 176, 48, .95)" : "#8d9199";
           c.textAlign = "center";
           c.fillText(tpt.agl_m.toFixed(0) + " AGL", X(dist[k]), Y(p.alt) - 10);
         }
       });
     }
-    // The ground under the track (above home), the clearance above it.
+    // The ground under the track (above home), clearance + margin above it
+    // (dashed; the caution line).
     function drawGround(c, tp, X, Y, lo) {
       const s = tp.samples;
       c.fillStyle = "rgba(150, 120, 80, .28)"; c.strokeStyle = "rgba(190, 160, 110, .9)"; c.lineWidth = 1.2;
@@ -391,7 +432,7 @@ window.OxiMission = (function () {
           c.lineTo(X(run[run.length - 1].d_m), Y(lo)); c.closePath(); c.fill();
           c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m)) : c.moveTo(X(q.d_m), Y(q.ground_m)))); c.stroke();
           c.setLineDash([3, 4]); c.strokeStyle = "rgba(224, 176, 48, .55)";
-          c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m + tp.clearance_m)) : c.moveTo(X(q.d_m), Y(q.ground_m + tp.clearance_m)))); c.stroke();
+          c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m + tp.caution_m)) : c.moveTo(X(q.d_m), Y(q.ground_m + tp.caution_m)))); c.stroke();
           c.setLineDash([]); c.strokeStyle = "rgba(190, 160, 110, .9)";
         }
         run = [];
@@ -565,11 +606,24 @@ window.OxiMission = (function () {
         vehicleSig = sig;
         if (plan.offsetParent) drawPlan();
       },
-      // Parameters from the vehicle (RTL_RETURN_ALT shapes the Return leg).
+      // Parameters from the vehicle: RTL_RETURN_ALT shapes the Return leg,
+      // RTL_CLIMB_VEL and POS_TILT_MAX the flown path's climb and
+      // acceleration.
       params(list) {
-        const p = list.find((x) => x.name === "RTL_RETURN_ALT");
-        const v = p ? Number(p.value) : null;
+        const num = (name) => {
+          const p = list.find((x) => x.name === name);
+          const v = p ? Number(p.value) : NaN;
+          return Number.isFinite(v) ? v : null;
+        };
+        const v = num("RTL_RETURN_ALT");
+        const m = {};
+        const climb = num("RTL_CLIMB_VEL"), tilt = num("POS_TILT_MAX");
+        if (climb != null) m.climb_max_mps = climb;
+        if (tilt != null) m.tilt_max_deg = tilt;
+        const changed = JSON.stringify(m) !== JSON.stringify(vehModel);
+        vehModel = m;
         if (v !== rtlAlt) { rtlAlt = v; render(true); }
+        if (changed) askProfile();
       },
       shown() { resize(); if (!fitted) { fitted = true; fit(); } },
       // The planned route for the 3D view: take-off point and waypoints.

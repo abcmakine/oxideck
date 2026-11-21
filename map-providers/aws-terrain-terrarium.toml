@@ -6,8 +6,11 @@
 # This provider: Terrain Tiles, the global elevation tiles Mapzen built from
 # open sources (SRTM, 3DEP, GMTED2010, ETOPO1, EU-DEM, national models),
 # published on the Registry of Open Data on AWS in a public S3 bucket, no
-# key, Terrarium-encoded PNG (h = R*256 + G + B/256 - 32768 m). Bare-earth
-# heights in Web Mercator tiles, zoom 0..15.
+# key, Terrarium-encoded PNG (h = R*256 + G + B/256 - 32768 m), Web
+# Mercator tiles, zoom 0..15. Not bare earth everywhere: SRTM is a radar
+# model whose heights lie partly on the canopy and on buildings, and some
+# national models are surface models; heights are of the surface the
+# source saw, without a statement of which.
 
 name = "Terrain Tiles (AWS Open Data)"
 kind = "elevation"
@@ -20,6 +23,14 @@ tile_size = 256
 # 40 degrees, as fine as SRTM's 30 m (1 arc-second) where no finer national
 # model exists; one tile covers about 4.9 km x 4.9 km at the equator.
 sample_zoom = 13
+# Stated vertical error of one height, m (90 %): SRTM's specified absolute
+# error, 16 m (Farr et al. 2007, Rev. Geophys. 45), taken for the whole
+# set because a tile does not say which source a pixel came from (3DEP and
+# several national models are much better, the GMTED2010 and ETOPO1 fill
+# where neither exists is worse). Twice it (home and the point) is the
+# mission check's caution band above the clearance (docs/map.md "Terrain
+# elevation").
+vertical_error_m = 16.0
 # The wording each source asks for, from the Terrain Tiles attribution page.
 attribution = "Terrain Tiles (Mapzen, Registry of Open Data on AWS). 3DEP (formerly NED), GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration. Produced using Copernicus data and information funded by the European Union - EU-DEM layers. ArcticDEM: DEM(s) were created from DigitalGlobe, Inc., imagery and funded under National Science Foundation awards 1043681, 1559691, and 1542736. © Commonwealth of Australia (Geoscience Australia) 2017. © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich. Contains information licensed under the Open Government Licence – Canada. Source: INEGI, Continental relief, 2016. Copyright 2011 Crown copyright (c) Land Information New Zealand and the New Zealand Government. All rights reserved. © Kartverket. © Environment Agency copyright and/or database right 2015. All rights reserved."
 attribution_url = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
