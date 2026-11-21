@@ -134,9 +134,10 @@ first flight, first.
   for confirmation).
 - **Flashing from OxiDeck**: firmware + board image + `fwstamp` check
   through DFU; today dfu-util runs outside the app.
-- **Map**: built ([map.md](map.md)). Next: terrain elevation tiles and
-  height-above-ground checks in the plan; editing the plan on the map;
-  an open aerial source outside the US if one qualifies.
+- **Map**: built ([map.md](map.md)), with terrain elevation (ground
+  heights, AGL, the plan's clearance check). Next: editing the plan on the
+  map; an open aerial source outside the US if one qualifies; vehicle-side
+  terrain (MAVLink TERRAIN_*, [map.md](map.md#vehicle-side-terrain-not-built)).
 
 ## Known gaps found while checking
 
