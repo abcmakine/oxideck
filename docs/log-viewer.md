@@ -48,10 +48,10 @@ lists), `NOTE` 4 (logger: inputs off, frames dropped).
 
 **Schema versions.** The header payload starts with `OXIL` and the schema
 version. `oxl::LAYOUTS` holds one row per version this reader knows
-(`oxl::KNOWN_SCHEMAS` is made from it): **24, 25 and 26**.
+(`oxl::KNOWN_SCHEMAS` is made from it): **24, 25, 26 and 27**.
 Any other version is refused before a single record is read, with the
-version named: *log schema 27 is not supported (this OxiDeck reads schema
-24, 25 and 26); it is not shown rather than read wrongly; it is newer than
+version named: *log schema 28 is not supported (this OxiDeck reads schema
+24, 25, 26 and 27); it is not shown rather than read wrongly; it is newer than
 this OxiDeck reads: use an OxiDeck that knows it* (an older one points to
 Oxipilot's `logdec` of the version that wrote it). What differs:
 
@@ -62,6 +62,7 @@ Oxipilot's `logdec` of the version that wrote it). What differs:
 | 26 | a flags byte after `temp_c` in a `BLOCK` IMU item: bit 0 `gyro_clipped`, bit 1 `accel_clipped`, other bits zero (an item with another bit set is refused) | `block_imu_flags` |
 | 26 | events `ArmedWithoutPosition` (34, *Armed without a position: horizontal fence and Return off*) and `HomeSetInAir` (35, *Home set in the air, not at the take-off point*), both warnings; reject reason `NoPosition` (28, *no position (ARM_POS_REQ 1)*). Older schemas refuse these tags (the frame is undecodable, never misnamed) | `last_event`, `last_reason` |
 | 26 | `ARM_POS_REQ` at the end of the header's parameter table | none: the table is read by name |
+| 27 | events `GeofenceEscalated` (36: zone, then whether the descent is level; *Geofence escalated (zone 0): forced landing*) and `ReturnStalled` (37: whether the climb stalled; *Return stalled (no progress toward home): landing here*), both failsafe events. Nothing else changes | `last_event` |
 
 A flag a record does not carry is unknown, not "not clipped": schema-25
 `BLOCK` items have no gyro flag, so such a log shows no clipping series.
