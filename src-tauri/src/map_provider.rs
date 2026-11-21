@@ -155,6 +155,13 @@ pub struct OfflinePolicy {
     pub reason: String,
 }
 
+/// The vertical error an elevation provider is taken to have when its file
+/// states none (and for the user's): SRTM's specified absolute height
+/// error, 16 m at 90 % (Farr et al. 2007, "The Shuttle Radar Topography
+/// Mission", Rev. Geophys. 45), the global base most elevation tiles are
+/// built on.
+pub const DEFAULT_VERTICAL_ERROR_M: f32 = 16.0;
+
 /// One tile provider, bundled or the user's.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Provider {
@@ -182,6 +189,9 @@ pub struct Provider {
     /// Elevation: the zoom heights are read at (the deepest zoom for an
     /// image provider).
     pub sample_zoom: u8,
+    /// Elevation: the stated vertical error of one height, m (90 %); the
+    /// clearance check adds it twice (home and the point).
+    pub vertical_error_m: f32,
     /// Attribution shown on the map, always.
     pub attribution: String,
     /// Where the attribution links to.
@@ -222,6 +232,8 @@ struct RawFile {
     tile_size: u16,
     #[serde(default)]
     sample_zoom: Option<u8>,
+    #[serde(default)]
+    vertical_error_m: Option<f32>,
     attribution: String,
     attribution_url: String,
     coverage: String,
@@ -336,6 +348,17 @@ impl Provider {
                 ));
             }
         };
+        let vertical_error_m = match (r.kind, r.vertical_error_m) {
+            (TileKind::Image, None) => 0.0,
+            (TileKind::Image, Some(_)) => {
+                return Err(fail("vertical_error_m is for elevation providers".into()));
+            }
+            (TileKind::Elevation, None) => DEFAULT_VERTICAL_ERROR_M,
+            (TileKind::Elevation, Some(e)) if e.is_finite() && (0.0..=500.0).contains(&e) => e,
+            (TileKind::Elevation, Some(_)) => {
+                return Err(fail("vertical_error_m: 0..500 m".into()));
+            }
+        };
         if r.name.trim().is_empty() || r.attribution.trim().is_empty() {
             return Err(fail("name and attribution must not be empty".into()));
         }
@@ -370,6 +393,7 @@ impl Provider {
             max_zoom: r.max_zoom,
             tile_size: r.tile_size,
             sample_zoom,
+            vertical_error_m,
             attribution: r.attribution,
             attribution_url: r.attribution_url,
             coverage: r.coverage,
@@ -520,6 +544,11 @@ impl UserProvider {
             max_zoom: self.max_zoom,
             tile_size: self.tile_size,
             sample_zoom: self.max_zoom,
+            vertical_error_m: if self.format.kind() == TileKind::Elevation {
+                DEFAULT_VERTICAL_ERROR_M
+            } else {
+                0.0
+            },
             attribution: self.attribution.trim().to_string(),
             attribution_url: self.attribution_url.trim().to_string(),
             coverage: "user-defined".into(),

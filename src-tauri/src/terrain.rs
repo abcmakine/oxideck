@@ -7,10 +7,13 @@
 //! - **Encodings** are generic ([`TileFormat::TerrariumPng`],
 //!   [`TileFormat::MapboxRgbPng`]); nothing here is specific to a
 //!   provider.
-//! - **Sampling** is bilinear between the four pixel centres around the
-//!   point, across tile edges (the neighbouring tile is read), across the
-//!   antimeridian (columns wrap) and up to the Mercator edge (85.05°; past
-//!   it a point is outside the model).
+//! - **Sampling** reads the four pixel centres around the point, across
+//!   tile edges (the neighbouring tile is read), across the antimeridian
+//!   (columns wrap) and up to the Mercator edge (85.05°; past it a point is
+//!   outside the model). A read-out (the cursor, the vehicle) is bilinear
+//!   between them ([`ground_at`]); the clearance check takes the highest of
+//!   the four under the track ([`ground_max_at`]) and the lowest at home
+//!   ([`ground_min_at`]), so smoothing never lowers the terrain it checks.
 //! - **Nothing rather than a wrong number**: a missing tile, a void pixel
 //!   (outside -12 000..9 000 m, or transparent) or a point outside the model
 //!   gives [`Unknown`], never a height. A height computed from it is
@@ -20,8 +23,14 @@
 //! The ground is turned into the same reference with the model's height at
 //! home: `ground above home = model(point) - model(home)`, and
 //! `height above ground = height above home - ground above home`. The
-//! model's datum cancels out; its errors do not (`docs/map.md`).
+//! model's datum cancels out; its errors do not: the check adds the
+//! provider's stated error at home and at the point to the user's clearance
+//! (`docs/map.md`).
+//!
+//! The height a leg is checked at is the one the vehicle is modelled to fly
+//! ([`crate::flown_path`]), not the straight line between its ends.
 
+use crate::flown_path::{Arrival, FlightModel, fly_leg};
 use crate::map_provider::TileFormat;
 use crate::tile_math::{self, MAX_LAT_DEG, TileId};
 use serde::{Deserialize, Serialize};
@@ -223,6 +232,57 @@ pub fn ground_at(
     tile_size: u32,
     src: &mut impl TileSource,
 ) -> Result<f32, Unknown> {
+    let ([h00, h10, h01, h11], fx, fy) = four_pixels(lat, lon, z, tile_size, src)?;
+    let top = f64::from(h00) * (1.0 - fx) + f64::from(h10) * fx;
+    let bottom = f64::from(h01) * (1.0 - fx) + f64::from(h11) * fx;
+    #[allow(clippy::cast_possible_truncation, reason = "a height in metres")]
+    let h = (top * (1.0 - fy) + bottom * fy) as f32;
+    Ok(h)
+}
+
+/// The highest of the four pixels around a point, metres: what the
+/// clearance check takes for the ground under the track, so a ridge or a
+/// peak between two pixel centres is not smoothed away by the bilinear
+/// value.
+///
+/// # Errors
+/// As [`ground_at`].
+pub fn ground_max_at(
+    lat: f64,
+    lon: f64,
+    z: u8,
+    tile_size: u32,
+    src: &mut impl TileSource,
+) -> Result<f32, Unknown> {
+    let (h, _, _) = four_pixels(lat, lon, z, tile_size, src)?;
+    Ok(h.into_iter().fold(f32::NEG_INFINITY, f32::max))
+}
+
+/// The lowest of the four pixels around a point, metres: the check's ground
+/// at home (a lower home puts the rest of the terrain higher above it).
+///
+/// # Errors
+/// As [`ground_at`].
+pub fn ground_min_at(
+    lat: f64,
+    lon: f64,
+    z: u8,
+    tile_size: u32,
+    src: &mut impl TileSource,
+) -> Result<f32, Unknown> {
+    let (h, _, _) = four_pixels(lat, lon, z, tile_size, src)?;
+    Ok(h.into_iter().fold(f32::INFINITY, f32::min))
+}
+
+/// The four pixel heights around a point (north-west, north-east,
+/// south-west, south-east) and the point's fraction between their centres.
+fn four_pixels(
+    lat: f64,
+    lon: f64,
+    z: u8,
+    tile_size: u32,
+    src: &mut impl TileSource,
+) -> Result<([f32; 4], f64, f64), Unknown> {
     let n = tile_math::tiles_per_side(z).ok_or(Unknown::Outside)?;
     if !lat.is_finite() || !lon.is_finite() || lat.abs() > MAX_LAT_DEG || tile_size == 0 {
         return Err(Unknown::Outside);
@@ -276,11 +336,7 @@ pub fn ground_at(
     let h10 = px(x0 + 1, y0)?;
     let h01 = px(x0, y0 + 1)?;
     let h11 = px(x0 + 1, y0 + 1)?;
-    let top = f64::from(h00) * (1.0 - fx) + f64::from(h10) * fx;
-    let bottom = f64::from(h01) * (1.0 - fx) + f64::from(h11) * fx;
-    #[allow(clippy::cast_possible_truncation, reason = "a height in metres")]
-    let h = (top * (1.0 - fy) + bottom * fy) as f32;
-    Ok(h)
+    Ok(([h00, h10, h01, h11], fx, fy))
 }
 
 /// Ground pixel size at zoom `z` and latitude `lat`, metres.
@@ -306,6 +362,26 @@ pub fn ned_to_geo(home: Home, north_m: f64, east_m: f64) -> (f64, f64) {
     (lat, wrap_lon(home.lon + east_m / (M_PER_DEG * c)))
 }
 
+/// What a route point is: how the vehicle arrives there
+/// ([`crate::flown_path`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PointKind {
+    /// Home, the start.
+    Home,
+    /// A take-off's height: done 0.5 m below it.
+    Takeoff,
+    /// A waypoint: inside its acceptance radius and within 1 m of its
+    /// height.
+    #[default]
+    Waypoint,
+    /// A landing.
+    Land,
+    /// Return: its climb (done 0.5 m below the return height) and its
+    /// arrival over home.
+    Return,
+}
+
 /// One point of the route the vehicle would fly (the MISSION tab's track).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PlanPoint {
@@ -318,6 +394,12 @@ pub struct PlanPoint {
     /// The plan item this point belongs to (`None`: home).
     #[serde(default)]
     pub item: Option<u32>,
+    /// What the point is.
+    #[serde(default)]
+    pub kind: PointKind,
+    /// The waypoint's acceptance radius, m (0: the model's default).
+    #[serde(default)]
+    pub accept_m: f32,
 }
 
 /// The ground at one point along the route.
@@ -325,11 +407,16 @@ pub struct PlanPoint {
 pub struct ProfileSample {
     /// Distance along the route, horizontal, m.
     pub d_m: f32,
-    /// Planned height above home, m.
+    /// Planned height above home (the straight line between the points),
+    /// m.
     pub alt_m: f32,
-    /// Ground above home (model here minus model at home), m.
+    /// The height the vehicle is modelled to fly at here (the lower bound
+    /// of [`crate::flown_path`]), m above home.
+    pub flown_m: f32,
+    /// Ground above home (the highest model pixel around the point minus
+    /// the lowest around home), m.
     pub ground_m: Option<f32>,
-    /// Height above ground, m.
+    /// Height above ground of the flown path, m.
     pub agl_m: Option<f32>,
 }
 
@@ -375,10 +462,28 @@ pub struct PointReport {
     pub why: Option<Unknown>,
 }
 
+/// How a route is checked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Check {
+    /// The user's clearance, m.
+    pub clearance_m: f32,
+    /// The terrain model's error margin added to it, m (the provider's
+    /// stated error at home plus the same at the point).
+    pub margin_m: f32,
+    /// Sample spacing, m (wider when the route would need more than
+    /// `max_samples`).
+    pub step_m: f32,
+    /// Most samples.
+    pub max_samples: usize,
+    /// How the vehicle flies a leg.
+    pub model: FlightModel,
+}
+
 /// The ground along a mission plan and the clearance check.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Profile {
-    /// The model's height at home (above its own datum), m.
+    /// The model's height at home (above its own datum; the lowest of the
+    /// four pixels around it), m.
     pub home_ground_m: Option<f32>,
     /// Why there is none (then no height above ground is known anywhere).
     pub home_why: Option<Unknown>,
@@ -390,46 +495,68 @@ pub struct Profile {
     pub points: Vec<PointReport>,
     /// Sample spacing used, m.
     pub step_m: f32,
-    /// Clearance checked against, m.
+    /// The user's clearance, m.
     pub clearance_m: f32,
+    /// The model error margin added to it, m.
+    pub margin_m: f32,
+    /// What a leg is checked against: clearance plus margin, m.
+    pub required_m: f32,
+    /// The flight model the path was computed with.
+    pub model: FlightModel,
     /// Route length, horizontal, m.
     pub total_m: f32,
-    /// Every checked leg is known and above the clearance.
+    /// Every checked leg is known and above the required height.
     pub clear: bool,
 }
 
-/// Samples the ground along `route` every `step_m` (wider when the route
-/// would need more than `max_samples`) and checks each leg against
-/// `clearance_m`.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the model grid and the limits, all plain values"
-)]
+/// How the vehicle arrives at a route point.
+fn arrival(p: &PlanPoint, m: &FlightModel) -> Arrival {
+    let accept_m = if p.accept_m.is_finite() && p.accept_m > 0.0 {
+        p.accept_m
+    } else {
+        m.accept_m
+    };
+    match p.kind {
+        PointKind::Takeoff | PointKind::Return => Arrival {
+            accept_m,
+            below_m: m.climb_done_below_m,
+            above_m: f32::INFINITY,
+        },
+        _ => Arrival {
+            accept_m,
+            below_m: m.alt_window_m,
+            above_m: m.alt_window_m,
+        },
+    }
+}
+
+/// Samples the ground along `route` every `check.step_m` (wider when the
+/// route would need more than `check.max_samples`), models the height the
+/// vehicle flies each leg at ([`fly_leg`]) and checks it against the
+/// clearance plus the model margin.
 pub fn profile(
     home: Home,
     route: &[PlanPoint],
-    clearance_m: f32,
-    step_m: f32,
-    max_samples: usize,
+    check: &Check,
     z: u8,
     tile_size: u32,
     src: &mut impl TileSource,
 ) -> Profile {
-    let clearance_m = if clearance_m.is_finite() {
-        clearance_m.max(0.0)
-    } else {
-        0.0
-    };
-    let home_ground = ground_at(home.lat, home.lon, z, tile_size, src);
+    let non_neg = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+    let clearance_m = non_neg(check.clearance_m);
+    let margin_m = non_neg(check.margin_m);
+    let required_m = clearance_m + margin_m;
+    let model = check.model.sanitized();
+    let home_ground = ground_min_at(home.lat, home.lon, z, tile_size, src);
     let lengths: Vec<f64> = route
         .windows(2)
         .map(|w| (w[1].n - w[0].n).hypot(w[1].e - w[0].e))
         .map(|l| if l.is_finite() { l } else { 0.0 })
         .collect();
     let total: f64 = lengths.iter().sum();
-    let mut step = f64::from(step_m).max(1.0);
+    let mut step = f64::from(check.step_m).max(1.0);
     #[allow(clippy::cast_precision_loss, reason = "a sample count")]
-    let budget = max_samples.max(2) as f64;
+    let budget = check.max_samples.max(2) as f64;
     if total / step > budget {
         step = total / budget;
     }
@@ -439,12 +566,13 @@ pub fn profile(
             Err(u) => return (None, Some(u)),
         };
         let (lat, lon) = ned_to_geo(home, n, e);
-        match ground_at(lat, lon, z, tile_size, src) {
+        match ground_max_at(lat, lon, z, tile_size, src) {
             Ok(g) => (Some(g - hg), None),
             Err(u) => (None, Some(u)),
         }
     };
     let agl = |alt: f32, g: Option<f32>| g.map(|g| alt - g);
+    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
     let mut out = Profile {
         home_ground_m: home_ground.ok(),
         home_why: home_ground.err(),
@@ -454,6 +582,9 @@ pub fn profile(
         #[allow(clippy::cast_possible_truncation, reason = "metres")]
         step_m: step as f32,
         clearance_m,
+        margin_m,
+        required_m,
+        model,
         #[allow(clippy::cast_possible_truncation, reason = "metres")]
         total_m: total as f32,
         clear: true,
@@ -469,10 +600,16 @@ pub fn profile(
         });
     }
     let mut d0 = 0.0f64;
+    // The height the vehicle is at when a leg starts.
+    let mut h = route.first().map_or(0.0, |p| finite(p.alt));
     for (k, w) in route.windows(2).enumerate() {
         let (a, b) = (w[0], w[1]);
         let len = lengths[k];
         let vertical = len < 1.0;
+        let target = model.target(finite(b.alt));
+        let arr = arrival(&b, &model);
+        #[allow(clippy::cast_possible_truncation, reason = "metres")]
+        let flown = (!vertical).then(|| fly_leg(&model, len as f32, h, target, arr));
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -493,6 +630,21 @@ pub fn profile(
             samples: 0,
             below: false,
         };
+        let note = |leg: &mut LegReport, d: f32, v: Option<f32>| match v {
+            None => leg.unknown += 1,
+            Some(v) if leg.min_agl_m.is_none_or(|m| v < m) => {
+                leg.min_agl_m = Some(v);
+                leg.min_at_m = d;
+            }
+            Some(_) => {}
+        };
+        // The leg's start counts too: the previous leg's last sample was
+        // drawn at the height that leg ended at, this one starts where the
+        // vehicle is (no higher).
+        if k > 0 && !vertical {
+            #[allow(clippy::cast_possible_truncation, reason = "metres")]
+            note(&mut leg, d0 as f32, agl(h, out.points[k].ground_m));
+        }
         // The first leg includes its start; later legs start where the
         // previous one ended.
         let first = usize::from(k > 0);
@@ -503,46 +655,41 @@ pub fn profile(
             let e = a.e + (b.e - a.e) * t;
             #[allow(clippy::cast_possible_truncation, reason = "a height in metres")]
             let alt = a.alt + (b.alt - a.alt) * t as f32;
+            #[allow(clippy::cast_possible_truncation, reason = "metres")]
+            let fh = match &flown {
+                Some(f) => f.height_at((len * t) as f32),
+                None => alt,
+            };
             let (g, _) = ground(n, e);
-            let h = agl(alt, g);
+            let v = agl(fh, g);
             #[allow(clippy::cast_possible_truncation, reason = "metres")]
             let d = (d0 + len * t) as f32;
             out.samples.push(ProfileSample {
                 d_m: d,
                 alt_m: alt,
+                flown_m: fh,
                 ground_m: g,
-                agl_m: h,
+                agl_m: v,
             });
             leg.samples += 1;
-            match h {
-                None => leg.unknown += 1,
-                Some(h) if leg.min_agl_m.is_none_or(|m| h < m) => {
-                    leg.min_agl_m = Some(h);
-                    leg.min_at_m = d;
-                }
-                Some(_) => {}
-            }
+            note(&mut leg, d, v);
         }
-        // Both ends count for the leg, also when the first sample of the
-        // leg was the previous leg's last.
-        if k > 0
-            && let Some(h) = out.points[k].agl_m
-            && leg.min_agl_m.is_none_or(|m| h < m)
-        {
-            leg.min_agl_m = Some(h);
-            #[allow(clippy::cast_possible_truncation, reason = "metres")]
-            let d = d0 as f32;
-            leg.min_at_m = d;
-        }
-        if k > 0 && out.points[k].agl_m.is_none() {
+        if k > 0 && vertical && out.points[k].agl_m.is_none() {
             leg.unknown += 1;
         }
         if !vertical {
-            leg.below = leg.min_agl_m.is_some_and(|m| m < clearance_m);
+            leg.below = leg.min_agl_m.is_some_and(|m| m < required_m);
             if leg.below || leg.unknown > 0 {
                 out.clear = false;
             }
         }
+        // Where the next leg starts: the lower of this target and where
+        // the model ended (a climb ends below its target).
+        h = match &flown {
+            Some(f) => f.end_m,
+            None if target > h => (target - arr.below_m).max(h),
+            None => target,
+        };
         d0 += len;
         out.legs.push(leg);
     }

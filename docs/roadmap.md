@@ -123,6 +123,12 @@ first flight, first.
   OxiDeck's own `.oxl` decoder instead of `oxi-log`. Not built: replaying
   OxiDeck's own `.tlog` in the FLIGHT timeline, an attitude setpoint
   (not in the log), spectra and step analyses (Oxipilot's `logdec`).
+  Since 2026-11-21 a file captured across a reset is shown as segments
+  (each with its own header, the reset an event and a gap, times not
+  folded together), and damaged or dropped stretches and time gaps are
+  placed in time and break the chart lines (Oxipilot review L2, L3). Next:
+  schema 26 (`accel_clipped` in the IMU sample) once its layout is final
+  in Oxipilot; until then it is refused.
 - **Open item: an MCP read-only tool for the open log.** The LOG tab's
   open log (summary, events, a reduced window, the values at a time) as a
   read-only MCP tool beside `summarize_log`, so an assistant can check
@@ -138,7 +144,13 @@ first flight, first.
 - **Flashing from OxiDeck**: firmware + board image + `fwstamp` check
   through DFU; today dfu-util runs outside the app.
 - **Map**: built ([map.md](map.md)), with terrain elevation (ground
-  heights, AGL, the plan's clearance check). Next: editing the plan on the
+  heights, AGL, the plan's clearance check). Since 2026-11-21 the check
+  measures the path the vehicle flies (Oxipilot's mission behaviour:
+  climb and descent at their own rates, not the line between waypoints),
+  adds the provider's stated error at home and at the point to the
+  clearance, and takes the highest model pixel under the track (Oxipilot
+  review T1-T4). Next: the vehicle's fence values over MAVLink instead of
+  defaults (the path model uses the fence ceiling); editing the plan on the
   map; an open aerial source outside the US if one qualifies; vehicle-side
   terrain (MAVLink TERRAIN_*, [map.md](map.md#vehicle-side-terrain-not-built)).
 

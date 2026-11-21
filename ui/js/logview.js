@@ -8,6 +8,12 @@
 // Layout: an overview of the whole log (modes, the armed part, events, the
 // visible window), a time axis, one chart lane per chosen group sharing the
 // window, the cursor read-out and the event list.
+//
+// A file captured across a processor reset holds several segments (one per
+// header): they are laid out one after the other, the reset drawn as a red
+// line, each segment's header in the left panel. Gaps (a reset, damaged or
+// dropped frames, records far apart) are grey bands; the back end breaks the
+// lines there (a null value), so charts never join across them.
 "use strict";
 
 window.OxiLogView = (function () {
@@ -19,9 +25,10 @@ window.OxiLogView = (function () {
     Disarmed: "#3a3d43", Manual: "#9ccc65", Stabilize: "#5aa9ff", AltHold: "#4dd0c8", PositionHold: "#c58af9",
     Mission: "#d4c35a", ReturnToLaunch: "#f06292", Land: "#f08a24", SafetyOverride: "#e05050",
   };
-  const KIND_COLOR = { Arming: "--accent", ModeChange: "--c-alt", Failsafe: "--bad", Rejected: "--bad", Warning: "--warn" };
+  const KIND_COLOR = { Arming: "--accent", ModeChange: "--c-alt", Failsafe: "--bad", Rejected: "--bad", Warning: "--warn", Reset: "--bad" };
+  const GAP_FILL = "rgba(141, 145, 153, 0.18)";
   const FILTERS = {
-    main: ["Arming", "ModeChange", "Failsafe", "Rejected"],
+    main: ["Reset", "Arming", "ModeChange", "Failsafe", "Rejected"],
     all: null,
     cmd: ["Command", "Param"],
     warn: ["Warning", "Info", "Logger"],
@@ -99,6 +106,8 @@ window.OxiLogView = (function () {
       const c = around != null ? around : cursorT != null && cursorT >= v0 && cursorT <= v1 ? cursorT : (v0 + v1) / 2;
       setWindow(c - (c - v0) * f, c + (v1 - c) * f);
     }
+    const resets = () => (sum ? sum.segments.filter((g) => g.restart === "reset") : []);
+    const gapsIn = (a, b) => (sum ? sum.gaps.filter((g) => g.t1 >= a && g.t0 <= b) : []);
     function armedPart() {
       const a = sum.modes.filter((m) => m.armed);
       return a.length ? [a[0].t0, a[a.length - 1].t1] : null;
@@ -185,9 +194,18 @@ window.OxiLogView = (function () {
         const hd = sum.header, st = sum.stats;
         const lm = sum.log_mode;
         const lmText = lm === 1 ? "1 normal (thinned)" : lm === 2 ? "2 replay (every input)" : lm === 0 ? "0 off" : lm == null ? "-" : String(lm);
+        const segs = sum.segments || [];
+        const byKind = {};
+        for (const g of sum.gaps || []) byKind[g.kind] = (byKind[g.kind] || 0) + 1;
+        const gapText = Object.keys(byKind).length
+          ? Object.entries(byKind).map(([k, n]) => n + " " + ({ reset: "reset", damaged: "damaged", dropped: "dropped", time: "time" }[k] || k)).join(", ") +
+            (sum.gaps_total > sum.gaps.length ? " (" + sum.gaps_total + " in all)" : "")
+          : "none";
         const rows = [
           ["Schema", hd.schema],
           ["Length", fmtS(sum.duration_s)],
+          ["Segments", segs.length > 1 ? segs.length + " (" + resets().length + " after a reset)" : "1"],
+          ["Gaps", gapText],
           ["Starts at", "boot + " + fmtS(sum.t0_us / 1e6)],
           ["File", kb(sum.bytes)],
           ["LOG_MODE", lmText],
@@ -200,8 +218,20 @@ window.OxiLogView = (function () {
           ["Output records", st.output_frames],
           ["Events", sum.events_total + (sum.events.length !== sum.events_total ? " (" + sum.events.length + " lines)" : "")],
         ];
-        h += '<div class="pgroup"><div class="pgroup-head">HEADER AND CONTENT</div>' +
-          rows.map((r) => '<div class="prow"><span>' + r[0] + "</span><b" + (r[0] === "Platform fault" && hd.platform_fault ? ' class="bad"' : "") + ">" + esc(r[1]) + "</b></div>").join("") + "</div>";
+        const head = segs.length > 1 ? "HEADER AND CONTENT (segment 1)" : "HEADER AND CONTENT";
+        h += '<div class="pgroup"><div class="pgroup-head">' + head + "</div>" +
+          rows.map((r) => '<div class="prow"><span>' + r[0] + "</span><b" + ((r[0] === "Platform fault" && hd.platform_fault) || (r[0] === "Segments" && resets().length) ? ' class="bad"' : "") + ">" + esc(r[1]) + "</b></div>").join("") + "</div>";
+        if (segs.length > 1) {
+          h += '<div class="pgroup"><div class="pgroup-head">SEGMENTS</div>' + segs.map((g, i) => {
+            const how = g.restart === "reset" ? "reset: " + g.header.reset_cause : g.restart === "continued" ? "same clock (capture restarted)" : g.header.reset_cause;
+            let r = '<div class="prow"><span>#' + (i + 1) + " " + esc(fmtS(g.t0)) + " .. " + esc(fmtS(g.t1)) + '</span><b class="' + (g.restart === "reset" ? "bad" : "") + '">' + esc(how) + "</b></div>" +
+              '<div class="prow"><span>schema ' + g.header.schema + ", boot + " + esc(fmtS(g.boot_us / 1e6)) + "</span><b>" + g.steps + " steps</b></div>";
+            if (g.params_changed.length) {
+              r += '<div class="pnote">Parameters at start-up: ' + g.params_changed.map((c) => esc(c[0]) + " " + esc(c[1]) + " &rarr; " + esc(c[2])).join(", ") + "</div>";
+            }
+            return r;
+          }).join("") + "</div>";
+        }
         if (sum.warnings.length) {
           h += '<div class="pgroup"><div class="pgroup-head">WHAT WAS NOT READ</div>' +
             sum.warnings.map((w) => '<div class="lvwarn">' + esc(w) + "</div>").join("") + "</div>";
@@ -229,7 +259,8 @@ window.OxiLogView = (function () {
       const c = cursorVals;
       let h = '<div class="pgroup"><div class="prow"><span>Mode</span><b>' + esc(c.mode || "-") + "</b></div>" +
         '<div class="prow"><span>Armed</span><b class="' + (c.armed ? "warn" : "") + '">' + (c.armed == null ? "-" : c.armed ? "ARMED" : "disarmed") + "</b></div>" +
-        '<div class="prow"><span>Since boot</span><b>' + fmtS(cursorT + sum.t0_us / 1e6) + "</b></div></div>";
+        ((sum.segments || []).length > 1 ? '<div class="prow"><span>Segment</span><b>' + (c.segment != null ? "#" + (c.segment + 1) : "between segments") + "</b></div>" : "") +
+        '<div class="prow"><span>Since boot</span><b>' + (c.since_boot_s != null ? fmtS(c.since_boot_s) : "-") + "</b></div></div>";
       for (const g of shownGroups()) {
         h += '<div class="pgroup"><div class="pgroup-head">' + esc(g.title.toUpperCase()) + " <small>" + esc(g.unit) + "</small></div>";
         for (const s of seriesOf(g.id)) {
@@ -298,6 +329,9 @@ window.OxiLogView = (function () {
       const X = (t) => PAD_L + (t / d) * (w - PAD_L - PAD_R);
       g.fillStyle = css("--text-faint");
       g.fillText("modes", 8, 16); g.fillText("armed", 8, 31); g.fillText("events", 8, 50);
+      // gaps: grey bands under everything; resets: a red line
+      g.fillStyle = GAP_FILL;
+      for (const q of sum.gaps) g.fillRect(X(q.t0), 2, Math.max(1, X(q.t1) - X(q.t0)), h - 4);
       for (const m of sum.modes) {
         g.fillStyle = MODE_COLOR[m.mode] || "#888";
         g.fillRect(X(m.t0), 7, Math.max(1, X(m.t1) - X(m.t0)), 12);
@@ -307,6 +341,7 @@ window.OxiLogView = (function () {
         const c = KIND_COLOR[e.kind];
         if (!c) continue;
         g.fillStyle = css(c);
+        if (e.kind === "Reset") { g.fillRect(Math.round(X(e.t)), 2, 2, h - 4); continue; }
         g.fillRect(Math.round(X(e.t)), 38, 1.5, 18);
       }
       // the visible window
@@ -345,7 +380,8 @@ window.OxiLogView = (function () {
       g.clearRect(0, 0, w, h);
       if (!sum) return;
       const step = niceStep(v1 - v0, (w - PAD_L) / 90);
-      const marks = sum.events.filter((e) => e.t >= v0 && e.t <= v1 && (e.kind === "Arming" || e.kind === "ModeChange" || e.kind === "Failsafe"));
+      const marks = sum.events.filter((e) => e.t >= v0 && e.t <= v1 && (e.kind === "Arming" || e.kind === "ModeChange" || e.kind === "Failsafe" || e.kind === "Reset"));
+      const gaps = gapsIn(v0, v1);
       groups.forEach((grp, li) => {
         const top = li * laneH, bot = top + laneH;
         const series = seriesOf(grp.id);
@@ -373,6 +409,12 @@ window.OxiLogView = (function () {
           const a = Math.max(PAD_L, xOf(m.t0, w)), b = Math.min(w - PAD_R, xOf(m.t1, w));
           g.fillRect(a, top, b - a, laneH);
         }
+        // gaps: no data there (the lines break)
+        g.fillStyle = GAP_FILL;
+        for (const q of gaps) {
+          const a = Math.max(PAD_L, xOf(q.t0, w)), b = Math.min(w - PAD_R, xOf(q.t1, w));
+          if (b >= a) g.fillRect(a, top, Math.max(1, b - a), laneH);
+        }
         // grid
         g.strokeStyle = css("--line-soft"); g.lineWidth = 1;
         g.beginPath(); g.moveTo(0, bot - 0.5); g.lineTo(w, bot - 0.5); g.stroke();
@@ -390,11 +432,13 @@ window.OxiLogView = (function () {
         }
         // event marks
         for (const e of marks) {
+          const reset = e.kind === "Reset";
           g.strokeStyle = css(KIND_COLOR[e.kind] || "--line");
-          g.globalAlpha = 0.45; g.setLineDash([2, 3]);
+          g.globalAlpha = reset ? 0.9 : 0.45; g.setLineDash(reset ? [] : [2, 3]); g.lineWidth = reset ? 2 : 1;
           const x = Math.round(xOf(e.t, w)) + 0.5;
           g.beginPath(); g.moveTo(x, top); g.lineTo(x, bot); g.stroke();
-          g.setLineDash([]); g.globalAlpha = 1;
+          g.setLineDash([]); g.globalAlpha = 1; g.lineWidth = 1;
+          if (reset && li === 0) { g.fillStyle = css("--bad"); g.fillText("reset", x + 4, top + 26); }
         }
         // series
         g.save();

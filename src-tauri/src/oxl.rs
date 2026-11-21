@@ -17,14 +17,27 @@
 //! # Schema versions
 //!
 //! The header (`HEADER`, kind 0) starts with `OXIL` and the schema version.
-//! Only the versions in [`KNOWN_SCHEMAS`] are decoded; any other version is
+//! Only the versions in [`LAYOUTS`] are decoded; any other version is
 //! refused with [`OpenError::UnknownSchema`], never read with a guessed
-//! layout. 24 and 25 differ in one byte: schema 25 adds `gyro_clipped`
-//! after `temp_c` in every IMU sample of a `STEP` record (a `BLOCK` does not
-//! carry it). Frames before the first header cannot be placed in a schema
-//! and are counted, not read. A second header of the same version (a USB
-//! capture that restarted) continues the log; one of another version ends
-//! it with a warning.
+//! layout. What differs between the known versions is one row of
+//! [`LAYOUTS`] each ([`Layout`]): 24 and 25 differ in one byte, schema 25
+//! adds `gyro_clipped` after `temp_c` in every IMU sample of a `STEP` record
+//! (a `BLOCK` does not carry it). A new version is a new row, a field for
+//! what it changed and the read keyed on that field (`docs/log-viewer.md`,
+//! "Adding a schema version").
+//!
+//! Frames before the first header cannot be placed in a schema and are
+//! counted, not read. **Every header starts a segment**
+//! ([`Record::Header`]): a file captured across a processor reset (or a
+//! USB capture that restarted) holds several, each with its own reset
+//! cause, parameters and possibly schema. A later header of a schema this
+//! reader does not know (or one that does not decode) is not guessed
+//! either: the frames up to the next readable header are counted as
+//! unread.
+//!
+//! Damage is reported where it is ([`Record::Damage`]): bytes outside
+//! valid frames and frames that do not decode, in file order between the
+//! records around them, so the viewer can place them in time.
 //!
 //! Within a known schema an unknown enum tag, a count over its limit or a
 //! payload with bytes left over makes that frame "undecodable": it is
@@ -32,8 +45,47 @@
 
 use std::fmt;
 
-/// The schema versions this reader understands.
-pub const KNOWN_SCHEMAS: [u16; 2] = [24, 25];
+/// What differs between the schema versions this reader knows. One field
+/// per change, named after what was added; the reads key on these fields,
+/// never on version numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Layout {
+    /// The schema version.
+    pub schema: u16,
+    /// A `STEP` IMU sample ends with the `gyro_clipped` byte (25).
+    pub step_imu_gyro_clipped: bool,
+}
+
+/// The schema versions this reader understands, one row each. Schema 26
+/// (an `accel_clipped` flag in the IMU sample, its layout not final in
+/// Oxipilot yet) is not here: it is refused until its layout is read and
+/// added as a row.
+pub const LAYOUTS: [Layout; 2] = [
+    Layout {
+        schema: 24,
+        step_imu_gyro_clipped: false,
+    },
+    Layout {
+        schema: 25,
+        step_imu_gyro_clipped: true,
+    },
+];
+
+/// The schema versions this reader understands (the rows of [`LAYOUTS`]).
+pub const KNOWN_SCHEMAS: [u16; LAYOUTS.len()] = {
+    let mut v = [0u16; LAYOUTS.len()];
+    let mut i = 0;
+    while i < LAYOUTS.len() {
+        v[i] = LAYOUTS[i].schema;
+        i += 1;
+    }
+    v
+};
+
+/// The layout of a schema version (`None`: not one this reader knows).
+pub fn layout(schema: u16) -> Option<Layout> {
+    LAYOUTS.iter().find(|l| l.schema == schema).copied()
+}
 
 const SYNC: [u8; 2] = [0xA5, 0x4C];
 const MAGIC: [u8; 4] = *b"OXIL";
@@ -736,13 +788,17 @@ fn mission_item(r: &mut Rd<'_>) -> R<()> {
     Ok(())
 }
 
-fn imu_full(r: &mut Rd<'_>, schema: u16) -> R<Imu> {
+fn imu_full(r: &mut Rd<'_>, lay: &Layout) -> R<Imu> {
     let t_us = r.u64()?;
     let id = r.u8()?;
     let gyro_rps = r.vec3()?;
     let accel_mps2 = r.vec3()?;
     r.f32()?; // temperature
-    let gyro_clipped = if schema >= 25 { r.bool()? } else { false };
+    let gyro_clipped = if lay.step_imu_gyro_clipped {
+        r.bool()?
+    } else {
+        false
+    };
     Ok(Imu {
         t_us,
         id,
@@ -775,11 +831,17 @@ fn listv<T>(r: &mut Rd<'_>, mut f: impl FnMut(&mut Rd<'_>) -> R<T>) -> R<Vec<T>>
     Ok(v)
 }
 
-/// Decodes a `STEP` payload.
+/// Decodes a `STEP` payload of schema `schema` (one of [`KNOWN_SCHEMAS`]).
 pub fn decode_step(payload: &[u8], schema: u16) -> Result<Step, Bad> {
+    let lay = layout(schema).ok_or(Bad::Tag(0))?;
+    decode_step_in(payload, &lay)
+}
+
+/// Decodes a `STEP` payload laid out as `lay`.
+pub fn decode_step_in(payload: &[u8], lay: &Layout) -> Result<Step, Bad> {
     let mut r = Rd::new(payload);
     let t_us = r.u64()?;
-    let imu = list16(&mut r, |r| imu_full(r, schema))?;
+    let imu = list16(&mut r, |r| imu_full(r, lay))?;
     list16(&mut r, mag)?;
     let baro = list16(&mut r, baro)?;
     list16(&mut r, gnss)?;
@@ -931,6 +993,9 @@ pub enum EventKind {
     Param,
     /// A note of the logger (lost frames, inputs off).
     Logger,
+    /// The processor reset: a new log segment starts (made by the viewer
+    /// from a second header, not a core event).
+    Reset,
 }
 
 /// A core event from an `OUTPUTS` record.
@@ -1259,12 +1324,23 @@ impl fmt::Display for OpenError {
 
 /// What the walk hands to its consumer, in file order.
 pub enum Record {
+    /// A header: a new segment starts (the first one too).
+    Header(Header),
     /// A step's inputs.
     Step(Step),
     /// A step's outputs.
     Outputs(Outputs),
     /// A logger note: reason code, count.
     Note(u8, u32),
+    /// Something here was not read: `bytes` outside valid frames, `frames`
+    /// that did not decode (or belong to a segment whose header could not
+    /// be read). Between the records before and after it.
+    Damage {
+        /// Bytes outside valid frames.
+        bytes: u64,
+        /// Frames not read.
+        frames: u32,
+    },
 }
 
 /// Frame counts and damage found while reading.
@@ -1286,17 +1362,26 @@ pub struct Stats {
     pub undecodable_frames: u32,
     /// Frames before the first header (no schema to read them with).
     pub before_header: u32,
+    /// Frames after a later header that could not be read (an unknown
+    /// schema, or a header that does not decode), up to the next readable
+    /// one.
+    pub unread_frames: u32,
+    /// Segments read (one per readable header).
+    pub segments: u32,
     /// Bytes that belonged to no valid frame.
     pub skipped_bytes: u64,
     /// Steps decoded.
     pub steps: u64,
 }
 
-/// Reads `bytes` and hands every decodable record to `f` in order.
-/// Returns the header, the counts and warnings for the user.
+/// Reads `bytes` and hands every decodable record to `f` in order, a
+/// [`Record::Header`] at the start of every segment and a
+/// [`Record::Damage`] where something was not read. Returns the first
+/// header, the counts and warnings for the user.
 ///
 /// # Errors
-/// No header, an unknown schema, or a header that does not decode.
+/// No header, or a first header of an unknown schema or that does not
+/// decode.
 pub fn walk(
     bytes: &[u8],
     mut f: impl FnMut(Record),
@@ -1304,41 +1389,72 @@ pub fn walk(
     let mut frames = Frames::new(bytes);
     let mut stats = Stats::default();
     let mut warnings = Vec::new();
-    let mut header: Option<Header> = None;
-    for fr in frames.by_ref() {
+    let mut first: Option<Header> = None;
+    // The layout of the segment being read (`None` before the first header
+    // and after one that could not be read).
+    let mut current: Option<Layout> = None;
+    let mut skipped_seen = 0usize;
+    while let Some(fr) = frames.next() {
+        if frames.skipped > skipped_seen && first.is_some() {
+            f(Record::Damage {
+                bytes: (frames.skipped - skipped_seen) as u64,
+                frames: 0,
+            });
+        }
+        skipped_seen = frames.skipped;
         if fr.kind == kind::HEADER {
             stats.headers += 1;
-            let v = header_schema(fr.payload);
-            match (&header, v) {
-                (_, None) => stats.undecodable_frames += 1,
-                (None, Some(v)) => {
-                    if !KNOWN_SCHEMAS.contains(&v) {
-                        return Err(OpenError::UnknownSchema(v));
-                    }
-                    header = Some(
-                        decode_header(fr.payload)
-                            .map_err(|e| OpenError::BadHeader(e.to_string()))?,
-                    );
+            let Some(v) = header_schema(fr.payload) else {
+                stats.undecodable_frames += 1;
+                if first.is_some() {
+                    f(Record::Damage {
+                        bytes: 0,
+                        frames: 1,
+                    });
                 }
-                (Some(h), Some(v)) if v == h.schema => {}
-                (Some(h), Some(v)) => {
-                    warnings.push(format!(
-                        "a header of schema {v} follows the schema {} part: the log is shown up to it",
-                        h.schema
-                    ));
-                    break;
+                continue;
+            };
+            let decoded = match layout(v) {
+                None => Err(OpenError::UnknownSchema(v)),
+                Some(l) => decode_header(fr.payload)
+                    .map(|h| (l, h))
+                    .map_err(|e| OpenError::BadHeader(e.to_string())),
+            };
+            match decoded {
+                Ok((l, h)) => {
+                    stats.segments += 1;
+                    first.get_or_insert_with(|| h.clone());
+                    current = Some(l);
+                    f(Record::Header(h));
+                }
+                Err(e) if first.is_none() => return Err(e),
+                Err(e) => {
+                    warnings.push(format!("segment {} is not read: {e}", stats.segments + 1));
+                    current = None;
+                    f(Record::Damage {
+                        bytes: 0,
+                        frames: 1,
+                    });
                 }
             }
             continue;
         }
-        let Some(h) = &header else {
-            stats.before_header += 1;
+        let Some(lay) = current else {
+            if first.is_none() {
+                stats.before_header += 1;
+            } else {
+                stats.unread_frames += 1;
+                f(Record::Damage {
+                    bytes: 0,
+                    frames: 1,
+                });
+            }
             continue;
         };
         let ok = match fr.kind {
             kind::STEP => {
                 stats.step_frames += 1;
-                decode_step(fr.payload, h.schema).map(|s| {
+                decode_step_in(fr.payload, &lay).map(|s| {
                     stats.steps += 1;
                     f(Record::Step(s));
                 })
@@ -1367,10 +1483,26 @@ pub fn walk(
         };
         if ok.is_err() {
             stats.undecodable_frames += 1;
+            f(Record::Damage {
+                bytes: 0,
+                frames: 1,
+            });
         }
     }
+    if frames.skipped > skipped_seen && first.is_some() {
+        f(Record::Damage {
+            bytes: (frames.skipped - skipped_seen) as u64,
+            frames: 0,
+        });
+    }
     stats.skipped_bytes = frames.skipped as u64;
-    let header = header.ok_or(OpenError::NoHeader)?;
+    let header = first.ok_or(OpenError::NoHeader)?;
+    if stats.unread_frames > 0 {
+        warnings.push(format!(
+            "{} frames after a header this OxiDeck cannot read were not read",
+            stats.unread_frames
+        ));
+    }
     if stats.before_header > 0 {
         warnings.push(format!(
             "{} frames before the first header were not read (no schema for them)",
@@ -1378,10 +1510,17 @@ pub fn walk(
         ));
     }
     if stats.undecodable_frames > 0 {
-        warnings.push(format!(
-            "{} frames did not match schema {} and were skipped",
-            stats.undecodable_frames, header.schema
-        ));
+        warnings.push(if stats.segments > 1 {
+            format!(
+                "{} frames did not match their segment's schema and were skipped",
+                stats.undecodable_frames
+            )
+        } else {
+            format!(
+                "{} frames did not match schema {} and were skipped",
+                stats.undecodable_frames, header.schema
+            )
+        });
     }
     if stats.unknown_frames > 0 {
         warnings.push(format!(

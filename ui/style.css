@@ -615,8 +615,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 #lv-events li small { color: var(--text-faint); font-family: var(--mono); }
 #lv-events li.k-Arming i { background: var(--accent); }
 #lv-events li.k-ModeChange i { background: var(--c-alt); }
-#lv-events li.k-Failsafe i, #lv-events li.k-Rejected i { background: var(--bad); }
-#lv-events li.k-Failsafe { color: #f0a0a0; }
+#lv-events li.k-Failsafe i, #lv-events li.k-Rejected i, #lv-events li.k-Reset i { background: var(--bad); }
+#lv-events li.k-Failsafe, #lv-events li.k-Reset { color: #f0a0a0; }
+#lv-events li.k-Reset { font-weight: 600; }
 #lv-events li.k-Warning i { background: var(--warn); }
 #lv-events li.k-Command i, #lv-events li.k-Param i { background: var(--c-vs); }
 .lvwarn { margin: 4px 10px; padding: 4px 8px; border-left: 2px solid var(--warn); background: rgba(224, 176, 48, .08);
