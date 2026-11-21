@@ -21,6 +21,10 @@
 //!   (MAVLink LOG_* protocol),
 //! - [`osd`]: the vehicle's analog OSD settings (MAVLink component 157):
 //!   packing, footprints, the layout the Video / OSD page draws,
+//! - [`oxl`]: reader for Oxipilot's `.oxl` flight log (schema checked, written
+//!   from the documented format, no link to Oxipilot code),
+//!   [`log_view`]: the log viewer's model (series, events, mode spans,
+//!   windows reduced to the chart width, the cursor read-out),
 //! - [`mcp`]: the read-only AI interface (MCP over HTTP on localhost),
 //! - [`webview_dir`]: picks a writable WebView2 data folder.
 //!
@@ -31,7 +35,8 @@
 //! `command-result` carries.
 //!
 //! License: GPL-3.0-or-later + commercial (README "License"). It does not
-//! depend on the core crates (core-*, oxi-log...) for now: the contract is MAVLink 2.
+//! depend on the core crates (core-*, oxi-log...) for now: the contract is
+//! MAVLink 2 and, for flight logs, the `.oxl` file format.
 
 pub mod ble_link;
 pub mod ble_profile;
@@ -39,9 +44,11 @@ pub mod crtp_tunnel;
 pub mod flight;
 pub mod hop;
 pub mod hub;
+pub mod log_view;
 pub mod mavlink_link;
 pub mod mcp;
 pub mod osd;
+pub mod oxl;
 pub mod preflight;
 pub mod recorder;
 pub mod sticks;
@@ -67,6 +74,129 @@ impl AppState {
         // Poisoned lock: the data is for display only, carry on.
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
+}
+
+/// The flight log open in the LOG tab (one at a time), apart from the hub:
+/// reading a log never touches the vehicle link.
+#[derive(Clone, Default)]
+pub struct LogViewer(Arc<Mutex<Option<Arc<log_view::FlightLog>>>>);
+
+impl LogViewer {
+    fn get(&self) -> Option<Arc<log_view::FlightLog>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    fn set(&self, log: Option<log_view::FlightLog>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = log.map(Arc::new);
+    }
+}
+
+/// The largest file the viewer reads (a 16 MB log flash is the board's
+/// largest; SITL logs of long runs are bigger).
+pub const MAX_LOG_BYTES: u64 = 512 * 1024 * 1024;
+
+/// Reads and decodes a flight log file.
+///
+/// # Errors
+/// The file cannot be read, is too large, or is not a log the reader may
+/// read (no header, unknown schema).
+pub fn read_flight_log(path: &std::path::Path) -> Result<log_view::FlightLog, String> {
+    let name = path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let size = std::fs::metadata(path)
+        .map_err(|e| format!("{name}: {e}"))?
+        .len();
+    if size > MAX_LOG_BYTES {
+        return Err(format!(
+            "{name}: {} MB is over the viewer's limit of {} MB",
+            size >> 20,
+            MAX_LOG_BYTES >> 20
+        ));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    log_view::FlightLog::from_bytes(&name, &bytes).map_err(|e| format!("{name}: {e}"))
+}
+
+/// Decodes `path` off the UI thread and makes it the open log.
+async fn open_log_path(
+    viewer: &LogViewer,
+    path: std::path::PathBuf,
+) -> Result<log_view::Summary, String> {
+    let log = tauri::async_runtime::spawn_blocking(move || read_flight_log(&path))
+        .await
+        .map_err(|e| format!("reading the log: {e}"))??;
+    let summary = log.summary().clone();
+    viewer.set(Some(log));
+    Ok(summary)
+}
+
+/// LOG tab, Open: a native "Open" dialog for an `.oxl` file, then decodes
+/// it. `Ok(None)`: the user closed the dialog (the open log stays).
+#[tauri::command]
+async fn flight_log_open(
+    window: tauri::WebviewWindow,
+    viewer: tauri::State<'_, LogViewer>,
+) -> Result<Option<log_view::Summary>, String> {
+    let Some(path) = choose_log_to_open(&window) else {
+        return Ok(None);
+    };
+    open_log_path(&viewer, path).await.map(Some)
+}
+
+/// Opens the log the VEHICLE Logs section saved last (the path comes from
+/// the back end, never from the page).
+#[tauri::command]
+async fn flight_log_open_downloaded(
+    state: tauri::State<'_, AppState>,
+    viewer: tauri::State<'_, LogViewer>,
+) -> Result<log_view::Summary, String> {
+    let path = state
+        .hub()
+        .log_status()
+        .and_then(|s| s.path)
+        .ok_or("no log saved in this connection")?;
+    open_log_path(&viewer, path.into()).await
+}
+
+/// The open log's summary (`null`: none open).
+#[tauri::command]
+fn flight_log_summary(viewer: tauri::State<'_, LogViewer>) -> Option<log_view::Summary> {
+    viewer.get().map(|l| l.summary().clone())
+}
+
+/// Series `ids` between `t0` and `t1` (s since the log's start), reduced to
+/// `buckets` columns (min and max per column).
+#[tauri::command]
+async fn flight_log_window(
+    viewer: tauri::State<'_, LogViewer>,
+    ids: Vec<String>,
+    t0: f64,
+    t1: f64,
+    buckets: usize,
+) -> Result<Vec<log_view::WindowSeries>, String> {
+    let log = viewer.get().ok_or("no log open")?;
+    if !(t0.is_finite() && t1.is_finite()) {
+        return Err("window times must be numbers".into());
+    }
+    Ok(log.window(&ids, t0, t1, buckets))
+}
+
+/// The values of `ids` at `t` (s), with the mode and arm state.
+#[tauri::command]
+async fn flight_log_at(
+    viewer: tauri::State<'_, LogViewer>,
+    ids: Vec<String>,
+    t: f64,
+) -> Result<log_view::Cursor, String> {
+    let log = viewer.get().ok_or("no log open")?;
+    Ok(log.at(&ids, t))
+}
+
+/// Closes the open log.
+#[tauri::command]
+fn flight_log_close(viewer: tauri::State<'_, LogViewer>) {
+    viewer.set(None);
 }
 
 #[tauri::command]
@@ -386,6 +516,29 @@ fn choose_log_file(_window: &tauri::WebviewWindow, id: u16) -> Option<std::path:
     let dir = dirs_documents().join("OxiDeck").join("vehicle-logs");
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join(default_log_name(id)))
+}
+
+/// The "Open" dialog of the LOG tab, starting in the folder vehicle logs
+/// are saved to.
+#[cfg(windows)]
+fn choose_log_to_open(window: &tauri::WebviewWindow) -> Option<std::path::PathBuf> {
+    let start = dirs_documents().join("OxiDeck").join("vehicle-logs");
+    let mut d = rfd::FileDialog::new()
+        .set_title("Open a flight log")
+        .add_filter("Oxipilot log", &["oxl"])
+        .add_filter("All files", &["*"])
+        .set_parent(window);
+    if start.is_dir() {
+        d = d.set_directory(&start);
+    }
+    d.pick_file()
+}
+
+/// Without a native dialog backend there is nothing to pick from; the
+/// start-up variable `OXIDECK_OPEN_LOG` still opens a log.
+#[cfg(not(windows))]
+fn choose_log_to_open(_window: &tauri::WebviewWindow) -> Option<std::path::PathBuf> {
+    None
 }
 
 /// The user's documents folder (where the GCS log goes too).
@@ -710,8 +863,10 @@ fn open_main_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
 /// Starts the application.
 pub fn run() {
     let state = AppState::default();
+    let viewer = LogViewer::default();
     tauri::Builder::default()
         .manage(state.clone())
+        .manage(viewer.clone())
         .setup(move |app| {
             spawn_pump(app.handle().clone(), state.clone());
             // AI interface (read-only MCP) on localhost.
@@ -756,6 +911,26 @@ pub fn run() {
                     hub.note_rejected(format!("OXIDECK_SOURCE: {e}"));
                 }
             }
+            // A flight log opened at start-up in the LOG tab (previews,
+            // screenshots, a script): `OXIDECK_OPEN_LOG=<path to .oxl>`.
+            if let Some(path) = std::env::var_os("OXIDECK_OPEN_LOG") {
+                let (viewer, state) = (viewer.clone(), state.clone());
+                std::thread::spawn(move || {
+                    let path = std::path::PathBuf::from(path);
+                    match read_flight_log(&path) {
+                        Ok(log) => {
+                            state.hub().note(
+                                telemetry::EventKind::Link,
+                                format!("Log viewer: opened {}", path.display()),
+                            );
+                            viewer.set(Some(log));
+                        }
+                        Err(e) => {
+                            state.hub().note_rejected(format!("OXIDECK_OPEN_LOG: {e}"));
+                        }
+                    }
+                });
+            }
             open_main_window(app)?;
             Ok(())
         })
@@ -786,6 +961,12 @@ pub fn run() {
             log_cancel,
             log_status,
             log_reveal,
+            flight_log_open,
+            flight_log_open_downloaded,
+            flight_log_summary,
+            flight_log_window,
+            flight_log_at,
+            flight_log_close,
             ble_scan,
             flight_takeoff,
             hop_start,

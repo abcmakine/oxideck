@@ -1225,10 +1225,10 @@ window.OxiVehicle = (function () {
       }
       if (s && s.phase === "Done" && s.path) {
         h += row("Saved to", s.path, "good");
-        h += '<div class="lgtools"><button class="btn" id="lg-reveal">Show in folder</button></div>';
+        h += '<div class="lgtools"><button class="btn" id="lg-reveal">Show in folder</button> <button class="btn" id="lv-open-saved" title="Open this log in the LOG tab">Open in LOG tab</button></div>';
       }
       h += '<div class="pnote">One log per boot, oldest first; the last one is this boot. While a list or a download runs the vehicle logs nothing (this boot\'s log is frozen, so its size stays true), and every transfer ends the session so logging resumes. ' +
-        "Missing pieces are asked for again until the log is complete. The file is the vehicle's <i>.oxl</i> as stored; decode or replay it with Oxipilot's <i>logdec</i> / <i>replay</i>.</div>";
+        "Missing pieces are asked for again until the log is complete. The file is the vehicle's <i>.oxl</i> as stored; look at it in the LOG tab, or decode or replay it with Oxipilot's <i>logdec</i> / <i>replay</i>.</div>";
       return h;
     }
     async function pollLogs() {

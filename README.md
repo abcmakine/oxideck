@@ -30,6 +30,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | [docs/ui.md](docs/ui.md) | Tabs, every VEHICLE card (parameters, messages, STATUSTEXT patterns), the render cache, the live-parameter write flow, UI conventions |
 | [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
 | [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
+| [docs/log-viewer.md](docs/log-viewer.md) | The LOG tab: how an `.oxl` flight log is decoded (schema 24 and 25, unknown versions refused), the series and events it shows, the reduced windows for large logs, adding a schema version |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
 | [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan: Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with Stop motors and the heartbeat as keep-alive (take-off on board since 2026-11-19), later gamepad flight (the device's numbers are in `ble-profiles/crazyflie-2.toml`) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
@@ -38,7 +39,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 
 | Area | Content |
 |---|---|
-| Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **SETTINGS** (accent colour orange/blue; scene layers are in the 3D view's Layers menu) |
+| Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **LOG**, **SETTINGS** (accent colour orange/blue; scene layers are in the 3D view's Layers menu) |
 | Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), port or address, Connect · MOTORS: Arm, Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after a confirmation) · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
 | Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Mission (Home) |
 | Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the MISSION tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. No map tiles yet: the frame carries no latitude/longitude and the app's CSP allows no external images. |
@@ -46,6 +47,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
 | VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters**, **Logs** (the vehicle's flight logs: list, download to `.oxl`). `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png`, `docs/screenshots/vehicle-logs.png` |
+| LOG tab | An Oxipilot `.oxl` flight log from a file: overview of modes, the armed part and events; chart groups (attitude, rates against their setpoint, motors, height, vertical speed, battery, raw gyro, RC, step time) over a window to zoom and pan; cursor read-out; event list. Decoded in the back end, no link to Oxipilot code ([docs/log-viewer.md](docs/log-viewer.md)). `docs/screenshots/log-viewer.png` |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -284,6 +286,8 @@ end stay as they are.
 | `src-tauri/src/preflight.rs` | The pre-flight checklist: each readiness item (ready / not ready / unknown, with the reason) from HEARTBEAT, STATUSTEXT lines and arming refusals, RC_CHANNELS, ATTITUDE, SYS_STATUS and the parameters. Pure logic, time as an argument. |
 | `src-tauri/src/vehicle_logs.rs` | Listing and downloading the vehicle's flight logs with the MAVLink LOG_* protocol: retries of missing chunks, cancel, armed refusal. A state machine without I/O; the MAVLink source feeds it and writes the file. |
 | `src-tauri/src/recorder.rs` | The GCS log of each connection: `.tlog` (every MAVLink message received or sent) and `.events.txt`, under `Documents/OxiDeck/logs`. Arming is refused without it. |
+| `src-tauri/src/oxl.rs` | Reader for Oxipilot's `.oxl` flight log, written from the documented format: frames and CRC, the schema check (24 and 25; others refused), `STEP`, `BLOCK`, `OUTPUTS`, `NOTE` records and the events in words. Pure, no I/O. |
+| `src-tauri/src/log_view.rs` | The LOG tab's model: a decoded log as series, events and mode spans; windows reduced to the chart width (min/max per pixel column) and the cursor read-out. |
 | `src-tauri/src/mcp.rs` | AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, the pre-flight card, the Hop panel, logs, read-only; bench commands only when OxiDeck is started with `OXIDECK_MCP_COMMANDS=1` (the list: [architecture.md](docs/architecture.md#mcp-server)). |
 | `src-tauri/src/webview_dir.rs` | Chooses a writable WebView2 data folder (probing candidates) so a locked default folder does not stop the window from opening. |
 | `src-tauri/build.rs` | Runs `tauri_build::build()` and links the Windows resource (manifest) into the test binaries. |
@@ -294,6 +298,7 @@ end stay as they are.
 | `src-tauri/tests/preflight_and_logs.rs` | The checklist logic (missing, stale and refused data never "ready") and the log download against a fake vehicle that drops and reorders chunks, also end to end over UDP. |
 | `src-tauri/tests/ble_and_hop.rs` | BLE fragmentation, the tunnel, sticks timing, every abort path of the stick hop, and end-to-end runs through a fake carrier against a fake vehicle (pre-arm report, charging refusal, height, landing, link loss, kill; the commanded flight, the heartbeat during a parameter download, a lost ACK, `RC_NEED`). |
 | `src-tauri/tests/flight.rs` | The commanded flight state machine against a fake vehicle: answers, refusals, retries, the idle disarm, link loss, Land and Stop motors in every phase; the thrust hop (its line standing for a lost ACK, `already so`, the vehicle's own end and its reason, tilt, lost telemetry, another mode, a lost link, the overrun warning, the settings and the bench cap). |
+| `src-tauri/tests/flight_log.rs` | The log viewer: a real schema-25 SITL log against Oxipilot's `logdec` values, schema 24 and 25 layouts built frame by frame, unknown schemas refused, damage, frames before the header, repeated headers, the reduction and the cursor. |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
 | `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, VEHICLE sections, status bar. |
 | `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
@@ -303,6 +308,7 @@ end stay as they are.
 | `ui/js/vehicle.js` | VEHICLE tab: board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
 | `ui/js/mission.js` | MISSION tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
 | `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes and view cube. |
+| `ui/js/logview.js` | LOG tab: open / close, the overview, time axis and chart lanes on canvas, zoom and pan, cursor read-out, event list; asks the back end for reduced windows (`flight_log_*`). |
 | `ui/js/charts.js` | Canvas strip charts (height, climb, roll/pitch) over the last 30 s. |
 | `ui/vendor/three/` | three.js r160 (MIT), unmodified: `three.min.js`, its `LICENSE`, and `KAYNAK.txt`, the source note (download URL, version, date, why the UMD build). |
 | `derle.sh` | `cargo` wrapper for `x86_64-pc-windows-gnu` without MSVC: builds the `dlltool` and `windres` shims from `tools/` under `src-tauri/target/llvm-tools` and runs `cargo` in `src-tauri/`. |
@@ -561,13 +567,18 @@ third-party library is three.js, under `vendor/`). Cost: no type checking,
 no component system; if the UI grows (mission planner, parameter editor)
 moving to TypeScript + a bundler makes sense.
 
-### Input-complete `.oxl` log viewing: NOT built (downloading is)
+### Input-complete `.oxl` log viewing: built without `oxi-log`
 
-`oxi-log`, which decodes the `.oxl` format, is GPL-3.0. Since OxiDeck is
-also GPL-3.0-or-later and under the same owner's dual licence, the licence
-is no longer an obstacle; what remains is build and CI access to the
-private `oxipilot` repository. Downloading the vehicle's `.oxl` files is
-built (VEHICLE → Logs); they are saved as the vehicle stores them.
+Oxipilot's own reader, `oxi-log`, is GPL-3.0-or-later under the same
+owner's dual licence, so the licence would allow linking it; but it pulls
+in the core crates from the private `oxipilot` repository, which OxiDeck's
+build and CI cannot reach, and it would tie OxiDeck's build to the core's.
+The LOG tab therefore reads the file with its own decoder
+(`src-tauri/src/oxl.rs`), written from the format Oxipilot documents, with
+no new dependency: the contract stays a file format, like MAVLink. It
+reads the schema versions it knows (24, 25) and refuses any other with the
+version named ([docs/log-viewer.md](docs/log-viewer.md)). Downloading the
+vehicle's `.oxl` files is in VEHICLE → Logs.
 
 ## Known limits
 

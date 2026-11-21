@@ -32,6 +32,8 @@
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
   const osd = window.OxiOsd.create();
+  const logview = window.OxiLogView.create();
+  logview.onWantShow = () => selectTab("log");
   view.onFollowChange = (on) => $("btn-follow").classList.toggle("active", on);
   $("btn-follow").classList.add("active");
 
@@ -300,6 +302,7 @@
     document.querySelectorAll("main.view").forEach((m) => { m.hidden = m.dataset.view !== v; });
     if (v === "mission") mission.shown();
     if (v === "vehicle") { vehicle.shown(); osd.shown(); }
+    if (v === "log") logview.shown(); else logview.hidden();
   }
   for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => selectTab(t.dataset.tab));
 
@@ -640,9 +643,10 @@
   if (window.OxiBridge.kind === "browser") $("source-badge").hidden = false;
   renderProps(null);
   // Deep link for previews and screenshots: #mission, #vehicle,
-  // #vehicle/<section> (e.g. #vehicle/logs, #vehicle/osd), #mission/example.
+  // #vehicle/<section> (e.g. #vehicle/logs, #vehicle/osd), #mission/example,
+  // #log.
   const hash = location.hash.slice(1).split("/");
-  if (["flight", "mission", "vehicle", "settings"].includes(hash[0])) selectTab(hash[0]);
+  if (["flight", "mission", "vehicle", "log", "settings"].includes(hash[0])) selectTab(hash[0]);
   if (hash[0] === "mission" && hash[1] === "example") mission.example();
   if (hash[0] === "vehicle" && hash[1]) vehicle.show(hash[1]);
   window.OxiBridge.init(onFrame, addEvents, (list) => vehicle.status(list)).catch((e) => {

@@ -22,7 +22,8 @@ load in this order at the end of `<body>`, without modules:
 | 5 | `js/mission.js` | `window.OxiMission.create()` | MISSION tab |
 | 6 | `js/vehicle.js` | `window.OxiVehicle.create()` | VEHICLE tab |
 | 7 | `js/osd.js` | `window.OxiOsd.create()` | VEHICLE → Video / OSD |
-| 8 | `js/app.js` | nothing (IIFE) | Creates the five objects above, wires the page, calls `OxiBridge.init` |
+| 8 | `js/logview.js` | `window.OxiLogView.create()` | LOG tab (flight log from a file) |
+| 9 | `js/app.js` | nothing (IIFE) | Creates the six objects above, wires the page, calls `OxiBridge.init` |
 
 Each module is an IIFE in `"use strict"` mode that puts one object on
 `window`; `create()` returns the module's small API. `app.js` is the only
@@ -36,6 +37,7 @@ the bridge; it forwards them:
 | `mission.update(frame)`, `mission.params(list)`, `mission.shown()`, `mission.route()`, `mission.example()` | each frame (redraws the plan only when the vehicle's shown position or heading changed), on parameter change, on tab change | |
 | `vehicle.update(frame)`, `vehicle.status(list)`, `vehicle.params(list)`, `vehicle.shown()` | each frame, every `status-text` event (passed as the third callback of `OxiBridge.init`), on parameter change, on tab change | |
 | `osd.update(frame)`, `osd.shown()` | each frame, on entering VEHICLE | |
+| `logview.shown()`, `logview.hidden()`, `logview.onWantShow` | on entering / leaving LOG; `onWantShow` is set by `app.js` to `selectTab("log")` (VEHICLE → Logs *Open in LOG tab*) | |
 
 `style.css` is one file: colour tokens on `:root` (`--accent` orange by
 default, `:root[data-accent="blue"]` for blue), then a section per area.
@@ -45,9 +47,9 @@ which colours their marker.
 ## Tabs and views
 
 ```
-#titlebar  .tab[data-tab]          FLIGHT | MISSION | VEHICLE | SETTINGS
+#titlebar  .tab[data-tab]          FLIGHT | MISSION | VEHICLE | LOG | SETTINGS
 #ribbon    .ribbon-page[data-page] one ribbon per tab
-main.view[data-view]               #workspace (flight) | #mission-view | #vehicle-view
+main.view[data-view]               #workspace (flight) | #mission-view | #vehicle-view | #log-view
 #timeline                          event log + charts (CSS shows it on FLIGHT only)
 #statusbar                         always visible
 ```
@@ -60,7 +62,7 @@ view; entering MISSION or VEHICLE calls that module's `shown()`.
 
 Deep links: `index.html#mission`, `#vehicle`, `#settings`,
 `#vehicle/<section>` (for example `#vehicle/logs` or `#vehicle/osd`; `vehicle.show(name)`)
-and `#mission/example` (loads the example plan). Used for previews and
+`#mission/example` (loads the example plan) and `#log`. Used for previews and
 screenshots.
 
 ### FLIGHT
@@ -225,6 +227,15 @@ hold 0..3600 s, first item take-off, unreachable items) and the default
 fence drawn dashed. The Return leg uses `RTL_RETURN_ALT` once read
 (`mission.params`). Upload, Download and Start are disabled: there is no
 MISSION_* protocol in the back end.
+
+### LOG
+
+`logview.js`: an Oxipilot `.oxl` flight log from a file, decoded in the
+back end. Everything about it (the decoder, the schema policy, the page,
+the commands) is in [log-viewer.md](log-viewer.md). Its ids start with
+`lv-`; it has its own listeners on its stable elements (`#lv-charts`,
+`#lv-overview`, `#lv-groups`, `#lv-events`, ribbon buttons) and one
+delegated `document` click for `#lv-open-saved` in VEHICLE → Logs.
 
 ### SETTINGS
 
@@ -608,7 +619,7 @@ Neither waits for the `PARAM_VALUE` echoes before sending
 - **`localStorage`** is optional: every access is in `try`/`catch` and the
   page works without it. Keys: `oxideck.port`, `oxideck.view.layers`,
   `oxideck.view.camera`, `oxideck.vehicle.section`, `oxideck.vtx.table`,
-  `oxideck.mission.v1`.
+  `oxideck.mission.v1`, `oxideck.log.groups`.
 - **Linked** in `vehicle.js` is `linked()`: frame source not `"none"` and
   link `Connected`; controls that talk to the vehicle are disabled or
   refused without it, and while armed where the vehicle would refuse.

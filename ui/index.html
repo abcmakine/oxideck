@@ -18,6 +18,7 @@
       <button class="tab active" data-tab="flight">FLIGHT</button>
       <button class="tab" data-tab="mission">MISSION</button>
       <button class="tab" data-tab="vehicle">VEHICLE</button>
+      <button class="tab" data-tab="log">LOG</button>
       <button class="tab" data-tab="settings">SETTINGS</button>
     </nav>
     <div class="title-right"><span id="source-badge" class="badge" hidden>BROWSER PREVIEW: no data source</span></div>
@@ -130,6 +131,26 @@
         <div class="rlabel">BOARD <span class="chip plan">NOT WIRED</span></div>
       </div>
       <div class="rnote">Read-only status from the vehicle's own messages. Cards say where each value comes from; anything the controller does not send yet is marked.</div>
+    </div>
+
+    <div class="ribbon-page" data-page="log">
+      <div class="rgroup">
+        <div class="rbtns">
+          <button class="rbtn" id="lv-open" title="Open an Oxipilot flight log (.oxl) from this computer"><i class="ic ic-folder"></i><span>Open</span></button>
+          <button class="rbtn" id="lv-close" title="Close the log" disabled><i class="ic ic-erase"></i><span>Close</span></button>
+        </div>
+        <div class="rlabel">FILE</div>
+      </div>
+      <div class="rgroup">
+        <div class="rbtns">
+          <button class="rbtn" id="lv-fit" title="Show the whole log (double click in the charts, Home)" disabled><i class="ic ic-fit"></i><span>Whole log</span></button>
+          <button class="rbtn" id="lv-armed" title="Show the armed part (first arm to last disarm)" disabled><i class="ic ic-power"></i><span>Armed part</span></button>
+          <button class="rbtn" id="lv-zin" title="Zoom in around the cursor (wheel, +)" disabled><i class="ic ic-zoomin"></i><span>Zoom in</span></button>
+          <button class="rbtn" id="lv-zout" title="Zoom out (wheel, -)" disabled><i class="ic ic-zoomout"></i><span>Zoom out</span></button>
+        </div>
+        <div class="rlabel">TIME WINDOW</div>
+      </div>
+      <div class="rnote">Reads Oxipilot <i>.oxl</i> flight logs (schema 24 and 25) on this computer; nothing goes to the vehicle. Drag in the charts to pan, wheel to zoom, drag in the overview to choose a window; the cursor follows the mouse.</div>
     </div>
 
     <div class="ribbon-page" data-page="settings">
@@ -440,6 +461,40 @@
     </div>
   </main>
 
+  <!-- LOG: a flight log from a file (js/logview.js) -->
+  <main id="log-view" class="view" data-view="log" hidden>
+    <aside class="panel side-l">
+      <div class="panel-head">FLIGHT LOG <span id="lv-file"></span></div>
+      <div class="lvscroll">
+        <div id="lv-info"></div>
+        <div class="pgroup">
+          <div class="pgroup-head">CHARTS</div>
+          <div id="lv-groups"></div>
+        </div>
+      </div>
+    </aside>
+    <section class="lcenter">
+      <div class="tl-head">TIMELINE <span class="legend" id="lv-modes-legend"></span> <span class="muted" id="lv-window"></span></div>
+      <canvas id="lv-overview" title="Modes, the armed part and the events of the whole log; drag to choose a window, click to centre it"></canvas>
+      <canvas id="lv-axis"></canvas>
+      <div id="lv-charts-wrap"><canvas id="lv-charts"></canvas></div>
+      <div class="lvempty" id="lv-empty">No log open. <b>Open</b> one in the ribbon, or download one in VEHICLE &rarr; Logs.</div>
+    </section>
+    <aside class="panel side-r lvright">
+      <div class="panel-head">CURSOR <span id="lv-cursor-time"></span></div>
+      <div id="lv-cursor"></div>
+      <div class="panel-head">EVENTS <span id="lv-ev-count"></span>
+        <select id="lv-evfilter" title="Which events to list">
+          <option value="main">Arming, modes, failsafes, refusals</option>
+          <option value="all">All events</option>
+          <option value="cmd">Commands and parameters</option>
+          <option value="warn">Warnings and information</option>
+        </select>
+      </div>
+      <ul id="lv-events"></ul>
+    </aside>
+  </main>
+
   <!-- Timeline (FLIGHT only) -->
   <section id="timeline">
     <div class="tl-controls">
@@ -479,6 +534,7 @@
 <script src="js/mission.js"></script>
 <script src="js/vehicle.js"></script>
 <script src="js/osd.js"></script>
+<script src="js/logview.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
