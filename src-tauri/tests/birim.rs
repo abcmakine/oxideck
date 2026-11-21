@@ -53,8 +53,12 @@ mod telemetry {
             "vel_ned_mps",
             "battery_pct",
             "rc_ok",
+            "lat_1e7",
+            "lon_1e7",
+            "home_lat_1e7",
+            "home_lon_1e7",
         ] {
-            assert!(v.get(alan).is_some(), "eksik alan: {alan}");
+            assert!(v.get(alan).is_some(), "missing field: {alan}");
         }
         for flag in [
             "mode",
@@ -64,6 +68,9 @@ mod telemetry {
             "horizontal",
             "gnss",
             "rc",
+            "global",
+            "home",
+            "home_from_vehicle",
         ] {
             assert!(v["reported"].get(flag).is_some(), "missing flag: {flag}");
         }
@@ -602,6 +609,39 @@ mod mavlink_link {
         let east = 11.132 * 41f64.to_radians().cos();
         assert!((f64::from(p[1]) - east).abs() < 0.01, "east {}", p[1]);
         assert!((p[2] + 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn latitude_longitude_and_home_reach_the_frame_for_the_map() {
+        use mavlink::dialects::common::HOME_POSITION_DATA;
+        let (lat0, lon0) = (410_000_000, 290_000_000);
+        let mut s = MavlinkState::new();
+        s.apply_datagram(0, &global(100, 0, 0, 0));
+        assert!(!s.frame().reported.global && !s.frame().reported.home);
+        s.apply_datagram(1, &global(200, lat0, lon0, 0));
+        s.apply_datagram(2, &global(300, lat0 + 500, lon0 - 700, 1_000));
+        let f = s.frame();
+        assert!(f.reported.global && f.reported.home && !f.reported.home_from_vehicle);
+        assert_eq!((f.lat_1e7, f.lon_1e7), (lat0 + 500, lon0 - 700));
+        // Without HOME_POSITION, home is the session's first fix.
+        assert_eq!((f.home_lat_1e7, f.home_lon_1e7), (lat0, lon0));
+        // The vehicle's own home wins, and stays over later fixes.
+        s.apply_datagram(
+            3,
+            &vehicle_frame(&MavMessage::HOME_POSITION(HOME_POSITION_DATA {
+                latitude: lat0 + 10,
+                longitude: lon0 + 20,
+                ..HOME_POSITION_DATA::DEFAULT
+            })),
+        );
+        s.apply_datagram(4, &global(400, lat0 + 900, lon0, 0));
+        let f = s.frame();
+        assert!(f.reported.home_from_vehicle);
+        assert_eq!((f.home_lat_1e7, f.home_lon_1e7), (lat0 + 10, lon0 + 20));
+        // A restart without a fix: no position for the map until one comes.
+        s.apply_datagram(5, &global(90_000, lat0, lon0, 0));
+        s.apply_datagram(6, &global(10, 0, 0, 0));
+        assert!(!s.frame().reported.global);
     }
 
     #[test]

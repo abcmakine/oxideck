@@ -16,13 +16,16 @@ load in this order at the end of `<body>`, without modules:
 | Order | File | Exposes | Role |
 |---|---|---|---|
 | 1 | `vendor/three/three.min.js` | `window.THREE` | three.js r160, UMD build |
+| 1b | `vendor/leaflet/leaflet.js` | `window.L` | Leaflet 1.9.4, UMD build (its CSS is linked in `<head>`) |
 | 2 | `js/bridge.js` | `window.OxiBridge` | The only door to the back end |
 | 3 | `js/viewport.js` | `window.OxiViewport.create(canvas, cubeCanvas, ui)` | 3D scene |
 | 4 | `js/charts.js` | `window.OxiCharts.create(canvas)` | Strip charts |
 | 5 | `js/mission.js` | `window.OxiMission.create()` | MISSION tab |
 | 6 | `js/vehicle.js` | `window.OxiVehicle.create()` | VEHICLE tab |
 | 7 | `js/osd.js` | `window.OxiOsd.create()` | VEHICLE → Video / OSD |
-| 8 | `js/app.js` | nothing (IIFE) | Creates the five objects above, wires the page, calls `OxiBridge.init` |
+| 7b | `js/map.js` | `window.OxiMap.create(mapDiv, offlinePanel)` | FLIGHT → Map and the offline area panel ([map.md](map.md)) |
+| 7c | `js/mapsettings.js` | `window.OxiMapSettings.create(mapView)` | SETTINGS → MAP and the providers dialog |
+| 8 | `js/app.js` | nothing (IIFE) | Creates the objects above, wires the page, calls `OxiBridge.init` |
 
 Each module is an IIFE in `"use strict"` mode that puts one object on
 `window`; `create()` returns the module's small API. `app.js` is the only
@@ -32,6 +35,8 @@ the bridge; it forwards them:
 | API | Called by `app.js` | When |
 |---|---|---|
 | `view.update(frame, live)`, `clearTrail()`, `setCamera(m)`, `zoom(f)`, `fit()`, `home()`, `show(opts)`, `setMission(points)`, `setAccent(hex)`, `follow`, `onFollowChange`, `onCameraChange` | redraw, buttons, keys | |
+| `mapView.update(frame, live)`, `show(on)`, `setMission(points)`, `layers({trail, mission})`, `clearTrail()`, `setFollow(on)`, `zoom(f)`, `fit()`, `home()`, `loadProviders()`, `setProvider(id)`, `offlinePanel()`, `follow`, `visible`, `onFollowChange` | redraw (draws only while shown; the track grows from live frames), the navbar Map button and key 4, Follow / Clear trail, Layers | |
+| `mapSettings.refresh()` | entering SETTINGS | |
 | `charts.draw(history, cursorUs)` | once per animation frame | |
 | `mission.update(frame)`, `mission.params(list)`, `mission.shown()`, `mission.route()`, `mission.example()` | each frame (redraws the plan only when the vehicle's shown position or heading changed), on parameter change, on tab change | |
 | `vehicle.update(frame)`, `vehicle.status(list)`, `vehicle.params(list)`, `vehicle.shown()` | each frame, every `status-text` event (passed as the third callback of `OxiBridge.init`), on parameter change, on tab change | |
@@ -228,8 +233,15 @@ MISSION_* protocol in the back end.
 
 ### SETTINGS
 
-Only the accent colour (`#opt-accent`, not stored). Scene layers live in
-the 3D view's Layers menu (`#layers`, stored in `oxideck.view.layers`).
+The accent colour (`#opt-accent`, not stored) and the MAP group
+(`ui/js/mapsettings.js`): cache limit, refresh age and *Use the network*
+(stored by the back end in `map.json`, written on change), cache usage,
+*Clear cache*, *Providers* (a dialog: the bundled providers with what their
+terms allow, and the user's own, added and edited there; [map.md](map.md)).
+Scene layers live in the 3D view's Layers menu (`#layers`, stored in
+`oxideck.view.layers`), which also holds the map's provider list and
+*Offline area…*. The map stores `oxideck.map.provider`, `oxideck.map.view`
+and `oxideck.view.map` (shown or not).
 
 ### VEHICLE
 

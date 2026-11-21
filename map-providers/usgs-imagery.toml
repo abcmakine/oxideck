@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Map tile provider (format: osm-standard.toml, docs/map.md).
+#
+# This provider: the U.S. Geological Survey's "USGS Imagery Only" base map
+# from The National Map (USDA NAIP and USGS orthoimagery), public domain.
+# United States and its territories only: elsewhere the tiles are empty.
+
+name = "USGS Imagery (US only)"
+kind = "image"
+# The service says MIXED: mostly JPEG; the cache keeps what the server sends.
+format = "jpeg"
+# ArcGIS REST tile order: row before column.
+url = "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}"
+min_zoom = 0
+# The cache's deepest level of detail is 1:9028, zoom 16.
+max_zoom = 16
+tile_size = 256
+# The credit line USGS asks for, and the service's own copyright text.
+attribution = "Imagery: U.S. Geological Survey, National Geospatial Program (The National Map; USDA NAIP)"
+attribution_url = "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+coverage = "United States and territories"
+max_connections = 2
+
+[offline]
+# Public domain, "no restrictions"; USGS encourages building the services
+# into applications. Downloads are still paced, and capped at the global limit.
+mode = "allowed"
+rate_per_s = 4.0
+reason = "public domain (USGS): allowed, paced at 4 tiles per second"
+
+[policy]
+url = "https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map"
+checked = "2026-11-21"
