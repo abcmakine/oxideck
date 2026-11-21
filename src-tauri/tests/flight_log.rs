@@ -264,6 +264,9 @@ fn step(t_us: u64, gyro_x: f32, schema: u16) -> Vec<u8> {
     if schema >= 25 {
         p.push(0); // gyro_clipped
     }
+    if schema >= 26 {
+        p.push(0); // accel_clipped
+    }
     for _ in 0..5 {
         p.extend_from_slice(&0u16.to_le_bytes()); // mag, baro, gnss, airspeed, range
     }
@@ -330,12 +333,12 @@ fn steps_of_the_wrong_layout_are_skipped_not_misread() {
 
 #[test]
 fn an_unknown_schema_is_refused_with_its_number() {
-    for v in [23u16, 26, 0, 999] {
+    for v in [23u16, 27, 0, 999] {
         let err = FlightLog::from_bytes("x.oxl", &log_of(v, 25)).unwrap_err();
         assert_eq!(err, OpenError::UnknownSchema(v));
         let text = err.to_string();
         assert!(
-            text.contains(&v.to_string()) && text.contains("24 and 25"),
+            text.contains(&v.to_string()) && text.contains("24, 25 and 26"),
             "{text}"
         );
     }
@@ -384,7 +387,7 @@ fn a_second_header_of_another_known_schema_is_its_own_segment() {
 #[test]
 fn a_later_header_of_an_unknown_schema_is_not_guessed() {
     let mut b = log_of(25, 25);
-    b.extend(log_of(26, 25));
+    b.extend(log_of(27, 25));
     b.extend(log_of(25, 25));
     let log = FlightLog::from_bytes("three.oxl", &b).expect("the first part opens");
     let s = log.summary();
@@ -394,7 +397,7 @@ fn a_later_header_of_an_unknown_schema_is_not_guessed() {
     assert!(
         s.warnings
             .iter()
-            .any(|w| w.contains("segment 2 is not read") && w.contains("schema 26")),
+            .any(|w| w.contains("segment 2 is not read") && w.contains("schema 27")),
         "{:?}",
         s.warnings
     );
@@ -593,10 +596,241 @@ fn every_known_schema_has_a_layout_row() {
     for v in oxl::KNOWN_SCHEMAS {
         assert_eq!(oxl::layout(v).map(|l| l.schema), Some(v));
     }
-    assert_eq!(oxl::KNOWN_SCHEMAS, [24, 25]);
+    assert_eq!(oxl::KNOWN_SCHEMAS, [24, 25, 26]);
+    assert!(oxl::layout(27).is_none(), "anything newer is refused");
+    assert!(oxl::layout(23).is_none(), "anything older is refused");
+}
+
+// ------------------------------------------------------------- schema 26
+
+/// A real schema-26 log: the same SITL scenario (`data/viewer_flight.toml`)
+/// from Oxipilot e8ac74c, thinned by whole frames like the schema-25 one.
+const FIXTURE_26: &[u8] = include_bytes!("data/viewer_flight_v26_thin.oxl");
+
+fn frames_of(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
+    oxl::Frames::new(bytes)
+        .map(|f| (f.kind, f.payload.to_vec()))
+        .collect()
+}
+
+#[test]
+fn a_real_schema_26_log_matches_oxipilot_s_own_decoder() {
+    let log = FlightLog::from_bytes("v26.oxl", FIXTURE_26).expect("schema 26 opens");
+    let s = log.summary();
+    // logdec --summary of the same file: schema 26, block 560, outputs 552,
+    // nothing undecodable, 96 parameters (ARM_POS_REQ the last).
+    assert_eq!(s.header.schema, 26);
+    assert_eq!(s.header.reset_cause, "power-on");
+    assert_eq!(s.header.params.len(), 96);
+    assert_eq!(
+        s.header.params.last().map(|p| p.0.as_str()),
+        Some("ARM_POS_REQ")
+    );
+    assert_eq!(s.stats.block_frames, 560);
+    assert_eq!(s.stats.output_frames, 552);
+    assert_eq!(s.stats.steps, 560);
+    assert_eq!(s.stats.undecodable_frames, 0);
+    assert!(s.warnings.is_empty(), "{:?}", s.warnings);
+    // events.csv: arm at 5.000 s without a position (no GNSS in SITL).
+    let e = s
+        .events
+        .iter()
+        .find(|e| e.text.starts_with("Armed without a position"))
+        .expect("the new event 34");
+    assert_eq!(e.kind, EventKind::Warning);
+    assert!((e.t - 5.0).abs() < 1e-9);
+    assert_eq!(
+        s.events
+            .iter()
+            .filter(|e| e.text == "Actuators saturated")
+            .map(|e| e.count)
+            .sum::<u32>(),
+        155
+    );
+    // outputs.csv at 7.998 s and imu.csv at 8.000 s.
+    let c = log.at(
+        &ids(&["motors.13", "motors.16", "attitude.0", "gyro.0"]),
+        8.0,
+    );
+    let v = |id: &str| c.values.iter().find(|x| x.id == id).unwrap().v;
+    assert_eq!(v("motors.13"), 0.634_530_5);
+    assert_eq!(v("motors.16"), 0.656_493_84);
+    assert!((v("attitude.0") - 0.002_238_249_6_f32.to_degrees()).abs() < 1e-4);
+    assert!((v("gyro.0") - 0.010_145_693_f32.to_degrees()).abs() < 1e-4);
+    // Both clip flags are carried (in BLOCK items now) and never set here.
+    let w = log.window(&ids(&["clipping.3", "clipping.4"]), 0.0, 16.0, 4000);
+    assert_eq!(w.len(), 2, "both clipping series");
     assert!(
-        oxl::layout(26).is_none(),
-        "26 is refused until its layout is known"
+        w.iter()
+            .all(|x| x.v.iter().all(|v| v.is_nan() || *v == 0.0))
+    );
+}
+
+#[test]
+fn schema_25_and_24_carry_no_accel_clipping() {
+    let log = fixture();
+    let g: Vec<_> = log.summary().series.iter().map(|s| s.id.as_str()).collect();
+    assert!(!g.contains(&"clipping.4"), "no accel flag before 26: {g:?}");
+    // Schema-25 blocks do not carry the gyro flag either (unknown, not 0).
+    assert!(!g.contains(&"clipping.3"), "{g:?}");
+    let log = FlightLog::from_bytes("v25.oxl", &log_of(25, 25)).unwrap();
+    assert!(log.summary().series.iter().any(|s| s.id == "clipping.3"));
+    assert!(log.summary().series.iter().all(|s| s.id != "clipping.4"));
+}
+
+#[test]
+fn schema_26_step_samples_carry_accel_clipping() {
+    let mut b = frame(oxl::kind::HEADER, &header(26));
+    for i in 0..10u64 {
+        let mut p = step(1_000_000 + i * 1000, 0.0, 26);
+        if (4..6).contains(&i) {
+            // accel_clipped: the byte after gyro_clipped, after the sample.
+            let at = 8 + 2 + 8 + 1 + 7 * 4 + 1;
+            p[at] = 1;
+        }
+        b.extend(frame(oxl::kind::STEP, &p));
+    }
+    let log = FlightLog::from_bytes("v26.oxl", &b).expect("opens");
+    let s = log.summary();
+    assert_eq!(s.stats.steps, 10);
+    assert_eq!(s.stats.undecodable_frames, 0);
+    let on = s
+        .events
+        .iter()
+        .find(|e| e.text == "Accelerometer at full scale (clipped)")
+        .unwrap();
+    assert!((on.t - 0.004).abs() < 1e-9);
+    assert!(
+        s.events
+            .iter()
+            .any(|e| e.text == "Accelerometer back within its range")
+    );
+    let c = log.at(&ids(&["clipping.3", "clipping.4"]), 0.0045);
+    assert_eq!(c.values[0].v, 0.0);
+    assert_eq!(c.values[1].v, 1.0);
+    // The same steps under a schema-25 header are one byte too long.
+    let mut b25 = frame(oxl::kind::HEADER, &header(25));
+    b25.extend(frame(oxl::kind::STEP, &step(1_000_000, 0.0, 26)));
+    let log = FlightLog::from_bytes("x.oxl", &b25).unwrap();
+    assert_eq!(log.summary().stats.undecodable_frames, 1);
+}
+
+/// A `BLOCK` payload: one step at `t_us` with one IMU item whose flags
+/// byte is `flags` (`None`: the schema-25 layout without it).
+fn block(t_us: u64, flags: Option<u8>) -> Vec<u8> {
+    let mut p = t_us.to_le_bytes().to_vec();
+    p.push(0); // dt of the first step
+    p.extend_from_slice(&1u16.to_le_bytes()); // mask: IMU
+    p.push(1); // one item
+    p.push(0); // zigzag dt 0
+    p.push(0); // id
+    for v in [0.5f32, 0.0, 0.0, 0.0, 0.0, -9.81, 25.0] {
+        p.extend_from_slice(&v.to_le_bytes());
+    }
+    if let Some(f) = flags {
+        p.push(f);
+    }
+    p
+}
+
+#[test]
+fn schema_26_block_items_carry_a_flags_byte() {
+    let log_with = |schema: u16, items: &[Option<u8>]| {
+        let mut b = frame(oxl::kind::HEADER, &header(schema));
+        for (i, f) in items.iter().enumerate() {
+            b.extend(frame(
+                oxl::kind::BLOCK,
+                &block(1_000_000 + i as u64 * 1000, *f),
+            ));
+        }
+        FlightLog::from_bytes("b.oxl", &b).unwrap()
+    };
+    // Bit 0 gyro, bit 1 accelerometer.
+    let log = log_with(26, &[Some(0), Some(1), Some(2), Some(3)]);
+    let s = log.summary();
+    assert_eq!((s.stats.steps, s.stats.undecodable_frames), (4, 0));
+    let flags: Vec<(f32, f32)> = (0..4)
+        .map(|i| {
+            let c = log.at(&ids(&["clipping.3", "clipping.4"]), 0.001 * i as f64);
+            (c.values[0].v, c.values[1].v)
+        })
+        .collect();
+    assert_eq!(flags, [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]);
+    // Other bits set: the item is refused, never partly read.
+    let log = log_with(26, &[Some(0), Some(4), Some(0x80)]);
+    assert_eq!(log.summary().stats.undecodable_frames, 2);
+    // Schema 25 blocks have no flags byte: one more is trailing data, and
+    // a schema-26 block without it ends early.
+    assert_eq!(log_with(25, &[None]).summary().stats.undecodable_frames, 0);
+    assert_eq!(
+        log_with(25, &[Some(0)]).summary().stats.undecodable_frames,
+        1
+    );
+    assert_eq!(log_with(26, &[None]).summary().stats.undecodable_frames, 1);
+}
+
+/// The fixture's header frame as schema `v` (its layout is generic).
+fn header_26_as(v: u16) -> Vec<u8> {
+    let (_, mut h) = frames_of(FIXTURE_26).swap_remove(0);
+    h[4..6].copy_from_slice(&v.to_le_bytes());
+    frame(oxl::kind::HEADER, &h)
+}
+
+#[test]
+fn the_new_events_and_reason_are_named_in_26_and_refused_before() {
+    let frames = frames_of(FIXTURE_26);
+    // The real OUTPUTS frame with event 34 (ArmedWithoutPosition).
+    let with_34 = frames
+        .iter()
+        .filter(|(k, _)| *k == oxl::kind::OUTPUTS)
+        .find(|(_, p)| {
+            let mut b = header_26_as(26);
+            b.extend(frame(oxl::kind::OUTPUTS, p));
+            FlightLog::from_bytes("x", &b)
+                .unwrap()
+                .summary()
+                .events
+                .iter()
+                .any(|e| e.text.starts_with("Armed without a position"))
+        })
+        .expect("event 34 in the fixture")
+        .1
+        .clone();
+    let mut b = header_26_as(25);
+    b.extend(frame(oxl::kind::OUTPUTS, &with_34));
+    let s = FlightLog::from_bytes("x", &b).unwrap();
+    assert_eq!(s.summary().stats.undecodable_frames, 1, "no event 34 in 25");
+
+    // Reason 28: the fixture's arm refusal (reason 0) with its reason byte
+    // set to 28.
+    let refusal = frames
+        .iter()
+        .filter(|(k, _)| *k == oxl::kind::OUTPUTS)
+        .find_map(|(_, p)| {
+            (1..p.len()).find_map(|i| {
+                if p[i - 1] != 1 || p[i] != 0 {
+                    return None;
+                }
+                let mut q = p.clone();
+                q[i] = 28;
+                let mut b = header_26_as(26);
+                b.extend(frame(oxl::kind::OUTPUTS, &q));
+                let log = FlightLog::from_bytes("x", &b).ok()?;
+                log.summary()
+                    .events
+                    .iter()
+                    .any(|e| e.text == "Arm refused: no position (ARM_POS_REQ 1)")
+                    .then_some(q)
+            })
+        })
+        .expect("an arm refusal to re-code");
+    let mut b = header_26_as(25);
+    b.extend(frame(oxl::kind::OUTPUTS, &refusal));
+    let s = FlightLog::from_bytes("x", &b).unwrap();
+    assert_eq!(
+        s.summary().stats.undecodable_frames,
+        1,
+        "no reason 28 in 25"
     );
 }
 

@@ -48,15 +48,31 @@ lists), `NOTE` 4 (logger: inputs off, frames dropped).
 
 **Schema versions.** The header payload starts with `OXIL` and the schema
 version. `oxl::LAYOUTS` holds one row per version this reader knows
-(`oxl::KNOWN_SCHEMAS` is made from it): **24 and 25**.
+(`oxl::KNOWN_SCHEMAS` is made from it): **24, 25 and 26**.
 Any other version is refused before a single record is read, with the
-version named: *log schema 26 is not supported (this OxiDeck reads schema
-24 and 25); it is not shown rather than read wrongly; it is newer than
+version named: *log schema 27 is not supported (this OxiDeck reads schema
+24, 25 and 26); it is not shown rather than read wrongly; it is newer than
 this OxiDeck reads: use an OxiDeck that knows it* (an older one points to
-Oxipilot's `logdec` of the version that wrote it). 24 and 25
-differ in one byte: schema 25 adds `gyro_clipped` after `temp_c` in every
-IMU sample of a `STEP` record (a `BLOCK` does not carry it; logs from SITL
-and the board's ring are mostly blocks).
+Oxipilot's `logdec` of the version that wrote it). What differs:
+
+| Schema | Change (Oxipilot's book, "Input-complete log and replay") | `Layout` field |
+|---|---|---|
+| 25 | `gyro_clipped u8` after `temp_c` in every IMU sample of a `STEP` record (a `BLOCK` item does not carry it) | `step_imu_gyro_clipped` |
+| 26 | `accel_clipped u8` after `gyro_clipped` in a `STEP` IMU sample | `step_imu_accel_clipped` |
+| 26 | a flags byte after `temp_c` in a `BLOCK` IMU item: bit 0 `gyro_clipped`, bit 1 `accel_clipped`, other bits zero (an item with another bit set is refused) | `block_imu_flags` |
+| 26 | events `ArmedWithoutPosition` (34, *Armed without a position: horizontal fence and Return off*) and `HomeSetInAir` (35, *Home set in the air, not at the take-off point*), both warnings; reject reason `NoPosition` (28, *no position (ARM_POS_REQ 1)*). Older schemas refuse these tags (the frame is undecodable, never misnamed) | `last_event`, `last_reason` |
+| 26 | `ARM_POS_REQ` at the end of the header's parameter table | none: the table is read by name |
+
+A flag a record does not carry is unknown, not "not clipped": schema-25
+`BLOCK` items have no gyro flag, so such a log shows no clipping series.
+
+**Live link.** The vehicle does not send these as codes: Oxipilot's
+firmware turns the two events into STATUSTEXT warnings (*no position:
+horizontal fence and Return off*, *home set in the air, not the take-off
+point*) and the refusal into its `prearm:` line (*no position (ARM_POS_REQ
+1)*), and OxiDeck shows STATUSTEXT as text without a code table. The
+pre-arm checklist files that refusal under *Vehicle's own arming checks*
+(it has no position item).
 
 | Situation | What the viewer does |
 |---|---|
@@ -109,7 +125,8 @@ reference (`height_m`), altitude and vertical speed, the step time, the
 flight mode, and the core's events. From the inputs (`STEP`, `BLOCK`): IMU
 gyro (the first IMU id), battery voltage and current, RC channels 1-4,
 the commands and parameter changes the core received, and the platform's
-held / overloaded flags and gyro clipping as transitions. `NOTE` frames
+held / overloaded flags and gyro and accelerometer clipping as
+transitions (and as the IMU clipping chart). `NOTE` frames
 become logger events. Everything else is read (to stay in step with the
 schema) and dropped.
 
@@ -167,7 +184,8 @@ whole log, the cursor follows the pointer. Keys (with the LOG tab shown):
 
 Chart groups, in order (`log_view::GROUPS`; only those with data are
 offered): Attitude (deg), Roll / Pitch / Yaw rate (deg/s, measured and
-setpoint), Raw gyro (deg/s), Motors (command), Thrust demand (N), Height
+setpoint), Raw gyro (deg/s), IMU clipping (flag: gyro and accelerometer
+full scale, only where the log carries the flags), Motors (command), Thrust demand (N), Height
 (m: above ground, and the estimator's altitude dashed), Vertical speed
 (m/s), Battery voltage (V), Battery current (A, when measured), RC
 channels 1-4 (us), Step time (us). Series ids are `<group>.<column>`.
@@ -224,19 +242,15 @@ When Oxipilot raises its `SCHEMA_VERSION`:
    real fixture (below).
 4. Update this page.
 
-**Schema 26 is coming** in Oxipilot: an `accel_clipped` flag next to
-`gyro_clipped` in the IMU sample. Its exact layout is not final, so it is
-**not guessed**: a schema-26 log is refused (a later schema-26 segment is
-counted as unread) until the layout is read from Oxipilot and added as
-above: likely a `step_imu_accel_clipped` field, the row, one `r.bool()?`
-in `imu_full` and, if `BLOCK` carries it too, the same in `decode_block`.
-
 **The fixture** `tests/data/viewer_flight_thin.oxl` is a real schema-25
 SITL log of `tests/data/viewer_flight.toml` (a refused arm, arm, take-off,
 hover, the battery failsafe's landing, disarm), thinned by copying whole
 frames unchanged (the header, every 20th `BLOCK` and `OUTPUTS`, every
 `OUTPUTS` with events, every `BLOCK` with commands, parameters or battery)
-to 189 KB; `tests/data/schema24_thin.oxl` is a real schema-24 normal-mode
+to 189 KB; `tests/data/viewer_flight_v26_thin.oxl` is the same scenario
+written by Oxipilot e8ac74c (schema 26, `sim-runner --scenario ...
+--log`), thinned the same way to 189 KB (it holds a real event 34: SITL
+arms without a GNSS position); `tests/data/schema24_thin.oxl` is a real schema-24 normal-mode
 SITL log (blocks of ten steps) thinned the same way to 93 KB. The
 expected values in the tests are what Oxipilot's `logdec`
 reads from the same file. The segment and gap tests build their files
