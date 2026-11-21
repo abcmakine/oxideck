@@ -21,6 +21,11 @@
   --c-vs: #9ccc65;
   --c-roll: #f08a24;
   --c-pitch: #c58af9;
+  /* Further series colours (LOG charts). */
+  --c-5: #4dd0c8;
+  --c-6: #f06292;
+  --c-7: #d4c35a;
+  --c-8: #a1887f;
   --font: "Segoe UI", "Inter", system-ui, sans-serif;
   --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
 }
@@ -571,6 +576,52 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .thints td { padding: 3px 12px; vertical-align: top; color: var(--text-dim); border-top: 1px solid var(--line-soft); }
 .thints td:nth-child(2) { font-family: var(--mono); color: var(--text); white-space: nowrap; }
 
+/* ---------- LOG: a flight log from a file (js/logview.js) ---------- */
+.ic-zoomin { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Ccircle cx='10' cy='10' r='6'/%3E%3Cpath d='M14.5 14.5L20 20M7 10h6M10 7v6'/%3E%3C/svg%3E"); }
+.ic-zoomout { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Ccircle cx='10' cy='10' r='6'/%3E%3Cpath d='M14.5 14.5L20 20M7 10h6'/%3E%3C/svg%3E"); }
+#log-view { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; min-height: 0; }
+#log-view .side-l { overflow: hidden; }
+.lvscroll { overflow: auto; min-height: 0; flex: 1; }
+.lcenter { display: grid; grid-template-rows: 22px 64px 20px minmax(0, 1fr); min-width: 0; min-height: 0;
+  background: var(--bg-0); position: relative; }
+#lv-overview, #lv-axis { width: 100%; height: 100%; display: block; }
+#lv-overview { cursor: crosshair; border-bottom: 1px solid var(--line-soft); }
+#lv-charts-wrap { overflow-y: auto; overflow-x: hidden; min-height: 0; }
+#lv-charts { width: 100%; display: block; cursor: grab; }
+#lv-charts.panning { cursor: grabbing; }
+.lvempty { position: absolute; inset: 120px 20px auto 20px; text-align: center; color: var(--text-faint); }
+.lvempty b { color: var(--text-dim); }
+.lvempty.bad { color: var(--bad); }
+.lvright { display: flex; flex-direction: column; min-height: 0; }
+#lv-cursor { max-height: 46%; overflow: auto; flex: none; }
+#lv-cursor .prow i, #lv-groups label i { display: inline-block; width: 10px; height: 2px; margin-right: 6px; vertical-align: middle; }
+#lv-cursor .prow i.dash { background-image: linear-gradient(90deg, currentColor 60%, transparent 0); }
+#lv-cursor .pgroup-head small { color: var(--text-faint); letter-spacing: 0; }
+#lv-groups label { display: grid; grid-template-columns: 18px 1fr auto; gap: 4px; align-items: center; padding: 2px 10px 2px 12px;
+  min-height: 22px; cursor: pointer; color: var(--text-dim); }
+#lv-groups label:hover { background: var(--bg-3); }
+#lv-groups label input { accent-color: var(--accent); margin: 0; }
+#lv-groups label small { color: var(--text-faint); font-family: var(--mono); }
+#lv-evfilter { margin-left: auto; background: var(--bg-1); color: var(--text-dim); border: 1px solid var(--line);
+  border-radius: 2px; font-size: 10px; max-width: 150px; }
+#lv-evfilter option { background: #2a2c30; color: var(--text); }
+#lv-events { list-style: none; margin: 0; padding: 0; overflow: auto; font-size: 11px; flex: 1; min-height: 0; }
+#lv-events li { display: grid; grid-template-columns: 54px 10px 1fr; gap: 6px; padding: 2px 10px;
+  border-bottom: 1px solid var(--line-soft); cursor: pointer; align-items: center; }
+#lv-events li:hover { background: var(--bg-3); }
+#lv-events li.near { background: var(--accent-soft); }
+#lv-events li time { font-family: var(--mono); color: var(--text-faint); }
+#lv-events li i { width: 6px; height: 6px; border-radius: 1px; background: var(--text-faint); }
+#lv-events li small { color: var(--text-faint); font-family: var(--mono); }
+#lv-events li.k-Arming i { background: var(--accent); }
+#lv-events li.k-ModeChange i { background: var(--c-alt); }
+#lv-events li.k-Failsafe i, #lv-events li.k-Rejected i { background: var(--bad); }
+#lv-events li.k-Failsafe { color: #f0a0a0; }
+#lv-events li.k-Warning i { background: var(--warn); }
+#lv-events li.k-Command i, #lv-events li.k-Param i { background: var(--c-vs); }
+.lvwarn { margin: 4px 10px; padding: 4px 8px; border-left: 2px solid var(--warn); background: rgba(224, 176, 48, .08);
+  color: var(--text-dim); }
+.lvwarn.bad { border-left-color: var(--bad); background: rgba(224, 80, 80, .1); }
 /* ---------- map (FLIGHT -> Map, ui/js/map.js; Leaflet underneath) ---------- */
 /* Its own stacking context at the bottom: Leaflet's panes and controls
    (z-index up to 1000) stay under the instruments and panels. */

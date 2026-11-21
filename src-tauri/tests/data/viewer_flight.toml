@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Oxipilot SITL scenario that produced the log viewer's schema-25 fixture
+# (tests/data/viewer_flight_thin.oxl, see tests/flight_log.rs): a nano quad
+# with a small battery and no RC; an arm at 0 s before the estimator is
+# ready (refused: a pre-arm reason in the log), arm at 5 s, take-off to
+# 0.3 m; the battery runs low and then critical in the hover (warning, the
+# battery failsafe lands the vehicle), a Land command already so, disarm.
+#
+#   sim-runner --scenario viewer_flight.toml --log viewer_flight.oxl
+
+[scenario]
+name = "viewer_flight"
+description = "Log viewer fixture: refused arm, arm, take-off, hover, land"
+vehicle = "quad_nano"
+duration_s = 16.0
+seed = 61
+rate_hz = 500.0
+params = { THR_HOVER = 0.7, FS_HOLD_T = 0.0, RC_NEED = 0 }
+battery = { cells = 1, charge = 0.9 }
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "gnss0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "sensor_fault"
+target = "mag0"
+mode = "off"
+
+[[events]]
+t_s = 0.0
+kind = "gcs_link_up"
+
+[[events]]
+t_s = 0.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.0
+kind = "command"
+command = "arm"
+
+[[events]]
+t_s = 5.5
+kind = "command"
+command = "takeoff"
+alt_m = 0.3
+
+[[events]]
+t_s = 12.0
+kind = "command"
+command = "land"

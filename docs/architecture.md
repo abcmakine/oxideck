@@ -622,6 +622,7 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 | `map_offline_plan_terrain` | `area` (with `terrain: <provider id>`) | `Result<Plan, String>` | the area's terrain at the provider's sample zoom; `map_offline_start` with `terrain` downloads it after the map area |
 | `map_set_terrain` | `provider: String` (`""` first, `off`), `clearance: f32` | `Result<(), String>` | stored in `map.json` |
 | `map_terrain_ground` / `map_terrain_vehicle` / `map_terrain_profile` | `points: [{lat, lon}]` / `vehicle: VehicleInput` / `home: {lat, lon}, route: [{n, e, alt, item}]` | `GroundAnswer` / `AglAnswer` / `ProfileAnswer` | async, on the blocking pool (a tile may be fetched); unknown values come back as `null` with the reason ([map.md](map.md#terrain-elevation)) |
+| `flight_log_open`, `flight_log_open_downloaded`, `flight_log_summary`, `flight_log_window`, `flight_log_at`, `flight_log_close` | see [log-viewer.md](log-viewer.md#commands) | | The LOG tab: `LogViewer` state (apart from the hub), `oxl` + `log_view`; decoding runs in `spawn_blocking` |
 
 ## Events to the webview
 
@@ -657,6 +658,7 @@ UI must show "not reported", never the value.
 | `src-tauri/tests/ble_and_hop.rs` | nothing | BLE framing and profiles, the tunnel (urgent frames, a full queue), sticks timing, the stick hop, and end to end through a fake carrier and vehicle: the stick hop and the commanded flight (heartbeat gaps during a download, take-off, lost ACK, link loss, Stop motors, Land, `RC_NEED`; the thrust hop ended by the vehicle, Land in it, a lost link in it, the uncalibrated accelerometer a warning for it and a block for the height take-off) |
 | `src-tauri/tests/log_and_mcp.rs` | nothing; one `#[ignore]` test needs a board (`OXIDECK_TEST_PORT`) | recorder files, arming interlock without a log, MCP over a real socket |
 | `src-tauri/tests/preflight_and_logs.rs` | nothing (one loopback UDP test) | every checklist item from present, missing, stale and refused data; the log client against a fake vehicle that drops and reorders entries and chunks: list, download, frozen size of the running boot, changed list, armed refusal, arming mid-download, cancel, silence, foreign chunks; the whole path through `MavlinkUdpSource` to a file |
+| `src-tauri/tests/flight_log.rs` | nothing (a fixture in `tests/data/`); one `#[ignore]` test reads `OXIDECK_TEST_OXL` | the `.oxl` decoder and the viewer model: a real schema-25 log against `logdec`'s values, schema 24 / 25 layouts, unknown schemas refused, damage, headers, reduction, cursor |
 | `src-tauri/tests/sitl.rs` | nothing, except two `#[ignore]` tests: Oxipilot `sim-runner --mavlink 127.0.0.1:14560`, or a board on `OXIDECK_TEST_PORT` | parameters, STATUSTEXT, `reported` flags, end to end |
 
 The library has `test = false` (`src-tauri/Cargo.toml`): a `#[cfg(test)]`

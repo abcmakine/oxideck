@@ -197,6 +197,36 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("log_reveal"); return null; } catch (e) { return String(e); }
     },
 
+    // LOG tab: an .oxl flight log decoded in the back end. Open and
+    // openSaved resolve with { summary } (null summary: the dialog was
+    // closed) or { error } (not a log, an unknown schema, ...). window()
+    // gets series reduced to `buckets` columns; at() the values under the
+    // cursor. Outside the app there is no decoder.
+    async flightLogOpen() {
+      if (!hasTauri) return { error: "The log viewer needs the OxiDeck app (the decoder runs in its back end)" };
+      try { return { summary: await tauri.core.invoke("flight_log_open") }; } catch (e) { return { error: String(e) }; }
+    },
+    async flightLogOpenSaved() {
+      if (!hasTauri) return { error: "The log viewer needs the OxiDeck app" };
+      try { return { summary: await tauri.core.invoke("flight_log_open_downloaded") }; } catch (e) { return { error: String(e) }; }
+    },
+    async flightLogSummary() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("flight_log_summary"); } catch (e) { return null; }
+    },
+    async flightLogWindow(ids, t0, t1, buckets) {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("flight_log_window", { ids, t0, t1, buckets }); } catch (e) { return null; }
+    },
+    async flightLogAt(ids, t) {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("flight_log_at", { ids, t }); } catch (e) { return null; }
+    },
+    async flightLogClose() {
+      if (!hasTauri) return;
+      try { await tauri.core.invoke("flight_log_close"); } catch (e) { /* nothing open */ }
+    },
+
     // The link in use, {kind: "none" | "mavlink" | "serial" | "ble", target},
     // however it was opened (by hand or by OXIDECK_SOURCE); null outside the app.
     async linkInfo() {
