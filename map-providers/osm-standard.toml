@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Map tile provider: everything OxiDeck knows about one tile source. The code
+# is generic; a provider is added by adding a file like this one to this
+# directory (docs/map.md, "Adding a provider"). The file name without ".toml"
+# is the provider's id. What the terms allow and where they were read is in
+# docs/map.md, "Bundled providers".
+#
+# This provider: the OpenStreetMap Foundation's standard tile layer
+# ("OpenStreetMap Carto"), run on donated servers with no service level.
+
+name = "OpenStreetMap"
+# "image": a picture to draw.
+kind = "image"
+format = "png"
+# The policy asks for exactly this URL (https, no subdomains).
+url = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+min_zoom = 0
+max_zoom = 19
+tile_size = 256
+# The policy: shown clearly on the map, never hidden behind a toggle.
+attribution = "© OpenStreetMap contributors"
+attribution_url = "https://www.openstreetmap.org/copyright"
+coverage = "World"
+# The policy sets no number; two keeps the load of one user small.
+max_connections = 2
+
+[offline]
+# The policy forbids bulk downloading: pre-seeding an area, building tile
+# archives and "download for offline use" features. Only the tiles the user
+# is looking at are fetched (and kept in the cache, which the policy asks for).
+mode = "forbidden"
+rate_per_s = 1.0
+reason = "the OpenStreetMap tile usage policy forbids downloading areas in advance; only the tiles you look at are cached"
+
+[policy]
+url = "https://operations.osmfoundation.org/policies/tiles/"
+checked = "2026-11-21"

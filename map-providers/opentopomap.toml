@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Map tile provider (format: osm-standard.toml, docs/map.md).
+#
+# This provider: OpenTopoMap, a topographic map (contours, hill shading) from
+# OpenStreetMap data and SRTM heights, CC-BY-SA, run by volunteers with no
+# guarantee of service.
+
+name = "OpenTopoMap"
+kind = "image"
+format = "png"
+url = "https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
+subdomains = ["a", "b", "c"]
+min_zoom = 0
+max_zoom = 17
+tile_size = 256
+# The template the about page gives, shortened to one line.
+attribution = "Map data: © OpenStreetMap contributors, SRTM | Map style: © OpenTopoMap (CC-BY-SA)"
+attribution_url = "https://opentopomap.org/about"
+coverage = "World"
+max_connections = 2
+
+[offline]
+# The about page allows use in applications as long as the server is not
+# overloaded, naming mass downloads; it sets no number. A small field area is
+# allowed, slowly; larger areas are refused (docs/map.md, open question).
+mode = "limited"
+max_tiles = 2000
+rate_per_s = 1.0
+reason = "OpenTopoMap asks not to load its volunteer server with mass downloads: at most 2000 tiles per download, one per second"
+
+[policy]
+url = "https://opentopomap.org/about"
+checked = "2026-11-21"

@@ -737,12 +737,28 @@ impl MavlinkState {
                     .is_some_and(|t| g.time_boot_ms.saturating_add(1_000) < t)
                 {
                     self.origin = None;
+                    f.reported.global = false;
+                    if !f.reported.home_from_vehicle {
+                        f.reported.home = false;
+                    }
                     if !local {
                         f.reported.position = false;
                         f.reported.horizontal = false;
                     }
                 }
                 self.global_boot_ms = Some(g.time_boot_ms);
+                // Latitude/longitude for the map, whichever source gives
+                // north/east.
+                if fix_deg(g.lat, g.lon).is_some() {
+                    f.lat_1e7 = g.lat;
+                    f.lon_1e7 = g.lon;
+                    f.reported.global = true;
+                    if !f.reported.home {
+                        f.home_lat_1e7 = g.lat;
+                        f.home_lon_1e7 = g.lon;
+                        f.reported.home = true;
+                    }
+                }
                 if let (false, Some(fix)) = (local, fix_deg(g.lat, g.lon)) {
                     let origin = *self.origin.get_or_insert(fix);
                     let (north, east) = north_east_m(origin, fix);
@@ -756,6 +772,14 @@ impl MavlinkState {
                     ];
                     f.reported.position = true;
                     f.reported.horizontal = true;
+                }
+            }
+            MavMessage::HOME_POSITION(h) => {
+                if fix_deg(h.latitude, h.longitude).is_some() {
+                    f.home_lat_1e7 = h.latitude;
+                    f.home_lon_1e7 = h.longitude;
+                    f.reported.home = true;
+                    f.reported.home_from_vehicle = true;
                 }
             }
             MavMessage::SERVO_OUTPUT_RAW(o) => {

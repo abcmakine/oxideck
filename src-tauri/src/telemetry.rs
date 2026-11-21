@@ -113,6 +113,13 @@ pub struct Reported {
     pub gnss: bool,
     /// RC_CHANNELS arrived (the vehicle reports its receiver).
     pub rc: bool,
+    /// GLOBAL_POSITION_INT carried a fix: `lat_1e7` / `lon_1e7` hold it.
+    pub global: bool,
+    /// `home_lat_1e7` / `home_lon_1e7` are known: from HOME_POSITION, or
+    /// else the session's first fix (the origin of north/east).
+    pub home: bool,
+    /// The home came from the vehicle's HOME_POSITION (not the first fix).
+    pub home_from_vehicle: bool,
 }
 
 /// One telemetry frame, sent to the front end at about 30 Hz.
@@ -176,6 +183,15 @@ pub struct TelemetryFrame {
     /// in order, is handed out by [`TelemetrySource::drain_status`].
     #[serde(serialize_with = "text50")]
     pub status_text: [u8; 50],
+    /// Latitude of the last GLOBAL_POSITION_INT fix, degrees x 1e7
+    /// (meaningful only with `reported.global`).
+    pub lat_1e7: i32,
+    /// Longitude of the last fix, degrees x 1e7.
+    pub lon_1e7: i32,
+    /// Home latitude, degrees x 1e7 (with `reported.home`).
+    pub home_lat_1e7: i32,
+    /// Home longitude, degrees x 1e7.
+    pub home_lon_1e7: i32,
     /// Which of the fields above the vehicle has reported.
     pub reported: Reported,
 }
@@ -209,6 +225,10 @@ impl TelemetryFrame {
             params_received: 0,
             params_total: 0,
             status_text: [0; 50],
+            lat_1e7: 0,
+            lon_1e7: 0,
+            home_lat_1e7: 0,
+            home_lon_1e7: 0,
             reported: Reported::default(),
         }
     }

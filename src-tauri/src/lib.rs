@@ -22,7 +22,12 @@
 //! - [`osd`]: the vehicle's analog OSD settings (MAVLink component 157):
 //!   packing, footprints, the layout the Video / OSD page draws,
 //! - [`mcp`]: the read-only AI interface (MCP over HTTP on localhost),
-//! - [`webview_dir`]: picks a writable WebView2 data folder.
+//! - [`webview_dir`]: picks a writable WebView2 data folder,
+//! - the map: [`tile_math`] (Web Mercator tiles), [`map_provider`] (tile
+//!   providers as data, `map-providers/*.toml`, and the user's own),
+//!   [`tile_cache`] (tiles on disk), [`tile_download`] (offline-area
+//!   planner and download), [`map_service`] (fetching over HTTPS, the
+//!   `tile:` protocol the map view loads tiles from, settings).
 //!
 //! The front end gets a `telemetry` event at ~30 Hz, `gcs-events` when there
 //! are new log lines, `status-text` with every STATUSTEXT in order and
@@ -39,6 +44,8 @@ pub mod crtp_tunnel;
 pub mod flight;
 pub mod hop;
 pub mod hub;
+pub mod map_provider;
+pub mod map_service;
 pub mod mavlink_link;
 pub mod mcp;
 pub mod osd;
@@ -46,6 +53,9 @@ pub mod preflight;
 pub mod recorder;
 pub mod sticks;
 pub mod telemetry;
+pub mod tile_cache;
+pub mod tile_download;
+pub mod tile_math;
 pub mod vehicle_logs;
 pub mod webview_dir;
 
@@ -196,6 +206,202 @@ fn hop_ping(state: tauri::State<'_, AppState>) -> Option<hop::HopPanel> {
     let mut hub = state.hub();
     hub.ui_ping();
     hub.hop_panel()
+}
+
+// ---------- map (tiles, cache, offline areas) ----------
+
+/// An area and zoom range of one provider, as the map page sends it.
+#[derive(serde::Deserialize)]
+struct MapArea {
+    provider: String,
+    south: f64,
+    west: f64,
+    north: f64,
+    east: f64,
+    min_zoom: u8,
+    max_zoom: u8,
+}
+
+impl MapArea {
+    fn bbox(&self) -> tile_math::Bbox {
+        tile_math::Bbox {
+            south: self.south,
+            west: self.west,
+            north: self.north,
+            east: self.east,
+        }
+    }
+}
+
+#[tauri::command]
+fn map_providers(map: tauri::State<'_, map_service::MapService>) -> Vec<map_provider::Provider> {
+    map.providers()
+}
+
+#[tauri::command]
+fn map_settings(map: tauri::State<'_, map_service::MapService>) -> map_service::SettingsView {
+    map.settings()
+}
+
+#[tauri::command]
+fn map_set_options(
+    map: tauri::State<'_, map_service::MapService>,
+    limit: u32,
+    expiry: u32,
+    network: bool,
+) -> Result<(), String> {
+    map.set_options(limit, expiry, network)
+}
+
+#[tauri::command]
+fn map_save_provider(
+    map: tauri::State<'_, map_service::MapService>,
+    provider: map_provider::UserProvider,
+) -> Result<(), String> {
+    map.save_user_provider(provider)
+}
+
+#[tauri::command]
+fn map_delete_provider(
+    map: tauri::State<'_, map_service::MapService>,
+    id: String,
+) -> Result<(), String> {
+    map.delete_user_provider(&id)
+}
+
+#[tauri::command]
+fn map_cache_stats(map: tauri::State<'_, map_service::MapService>) -> tile_cache::CacheStats {
+    map.cache_stats()
+}
+
+#[tauri::command]
+fn map_cache_clear(map: tauri::State<'_, map_service::MapService>, all: bool) -> usize {
+    map.clear_cache(all)
+}
+
+#[tauri::command]
+fn map_offline_plan(
+    map: tauri::State<'_, map_service::MapService>,
+    area: MapArea,
+) -> Result<tile_download::Plan, String> {
+    map.plan(&area.provider, area.bbox(), area.min_zoom, area.max_zoom)
+}
+
+#[tauri::command]
+fn map_offline_start(
+    map: tauri::State<'_, map_service::MapService>,
+    area: MapArea,
+) -> Result<tile_download::Plan, String> {
+    map.start_download(&area.provider, area.bbox(), area.min_zoom, area.max_zoom)
+}
+
+#[tauri::command]
+fn map_offline_status(map: tauri::State<'_, map_service::MapService>) -> tile_download::JobStatus {
+    map.download_status()
+}
+
+#[tauri::command]
+fn map_offline_cancel(map: tauri::State<'_, map_service::MapService>) {
+    map.cancel_download();
+}
+
+#[tauri::command]
+fn map_offline_areas(
+    map: tauri::State<'_, map_service::MapService>,
+) -> Vec<tile_cache::OfflineArea> {
+    map.areas()
+}
+
+#[tauri::command]
+fn map_offline_delete(
+    map: tauri::State<'_, map_service::MapService>,
+    id: u64,
+) -> Result<(), String> {
+    map.delete_area(id)
+}
+
+/// Opens a provider's attribution link in the system browser (the map
+/// view must not navigate away). Only the link of a known provider, and
+/// only http(s).
+#[tauri::command]
+fn map_open_attribution(
+    map: tauri::State<'_, map_service::MapService>,
+    id: String,
+) -> Result<(), String> {
+    let url = map
+        .providers()
+        .into_iter()
+        .find(|p| p.id == id)
+        .map(|p| p.attribution_url)
+        .ok_or("unknown provider")?;
+    let safe = (url.starts_with("https://") || url.starts_with("http://"))
+        && !url.chars().any(|c| c.is_whitespace() || c == '"');
+    if !safe {
+        return Err("the provider has no web link".into());
+    }
+    #[cfg(windows)]
+    let opener = "explorer";
+    #[cfg(target_os = "macos")]
+    let opener = "open";
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let opener = "xdg-open";
+    std::process::Command::new(opener)
+        .arg(&url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not open the browser: {e}"))
+}
+
+/// Worker threads that answer the map view's tile requests (cache reads
+/// and, per provider within its connection limit, network fetches).
+const TILE_WORKERS: usize = 6;
+
+type TileJob = Box<dyn FnOnce() + Send>;
+
+/// Starts the tile workers; the returned sender takes their jobs.
+fn tile_workers() -> std::sync::mpsc::Sender<TileJob> {
+    let (tx, rx) = std::sync::mpsc::channel::<TileJob>();
+    let rx = Arc::new(Mutex::new(rx));
+    for i in 0..TILE_WORKERS {
+        let rx = Arc::clone(&rx);
+        let _ = std::thread::Builder::new()
+            .name(format!("map-tiles-{i}"))
+            .spawn(move || {
+                loop {
+                    let job = rx.lock().unwrap_or_else(|e| e.into_inner()).recv();
+                    match job {
+                        Ok(f) => f(),
+                        Err(_) => return,
+                    }
+                }
+            });
+    }
+    tx
+}
+
+/// The `tile:` protocol answer for a request path.
+fn tile_response(app: &tauri::AppHandle, path: &str) -> tauri::http::Response<Vec<u8>> {
+    let served = app
+        .try_state::<map_service::MapService>()
+        .map(|m| m.serve(path));
+    let b = tauri::http::Response::builder();
+    match served {
+        Some(s) => b
+            .status(s.status)
+            .header("Content-Type", s.mime)
+            .header(
+                "X-Tile-Origin",
+                match s.origin {
+                    Some(map_service::Origin::Cache) => "cache",
+                    Some(map_service::Origin::Stale) => "stale",
+                    Some(map_service::Origin::Network) => "network",
+                    None => "none",
+                },
+            )
+            .body(s.body),
+        None => b.status(503).body(Vec::new()),
+    }
+    .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
 }
 
 #[tauri::command]
@@ -710,10 +916,43 @@ fn open_main_window(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
 /// Starts the application.
 pub fn run() {
     let state = AppState::default();
+    let tiles = tile_workers();
     tauri::Builder::default()
         .manage(state.clone())
+        // Map tiles: the map view loads `tile://localhost/<provider>/<z>/<x>/<y>`
+        // (`http://tile.localhost/...` on Windows); the back end answers
+        // from its cache or fetches (map_service.rs).
+        .register_asynchronous_uri_scheme_protocol("tile", move |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            let path = request.uri().path().to_string();
+            let job: TileJob = Box::new(move || responder.respond(tile_response(&app, &path)));
+            if let Err(e) = tiles.send(job) {
+                // Workers gone: answer on this thread.
+                (e.0)();
+            }
+        })
         .setup(move |app| {
             spawn_pump(app.handle().clone(), state.clone());
+            // Map: tile cache in the local data folder, settings (and the
+            // user's providers) in the configuration folder.
+            let cache_dir = app
+                .path()
+                .app_local_data_dir()
+                .map(|d| d.join("map-cache"))
+                .unwrap_or_else(|_| std::env::temp_dir().join("oxideck-map-cache"));
+            let config = app
+                .path()
+                .app_config_dir()
+                .map(|d| d.join("map.json"))
+                .unwrap_or_else(|_| cache_dir.join("map.json"));
+            match map_service::MapService::open(&cache_dir, &config) {
+                Ok(m) => {
+                    app.manage(m);
+                }
+                Err(e) => {
+                    state.hub().note_rejected(format!("Map not available: {e}"));
+                }
+            }
             // AI interface (read-only MCP) on localhost.
             let port = std::env::var("OXIDECK_MCP_PORT")
                 .ok()
@@ -792,7 +1031,21 @@ pub fn run() {
             hop_land,
             hop_kill,
             sticks_enable,
-            hop_ping
+            hop_ping,
+            map_providers,
+            map_settings,
+            map_set_options,
+            map_save_provider,
+            map_delete_provider,
+            map_cache_stats,
+            map_cache_clear,
+            map_offline_plan,
+            map_offline_start,
+            map_offline_status,
+            map_offline_cancel,
+            map_offline_areas,
+            map_offline_delete,
+            map_open_attribution
         ])
         .run(tauri::generate_context!())
         .expect("could not start the Tauri application");
