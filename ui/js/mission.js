@@ -7,6 +7,12 @@
 // items; atomic, validated upload over MISSION_*). OxiDeck still needs the
 // MISSION_* protocol and the vehicle's lat/lon origin to convert NED to
 // MISSION_ITEM_INT.
+//
+// Terrain (terrain.js, the back end's terrain.rs): with a home position
+// from the vehicle and a terrain provider, the profile draws the ground
+// under the track (relative to the ground at home, on the same "above home"
+// axis), each item's height above ground, and CHECKS flag every leg that
+// comes below the clearance, and every leg whose terrain is not known.
 "use strict";
 
 window.OxiMission = (function () {
@@ -34,6 +40,8 @@ window.OxiMission = (function () {
     const plan = $("mi-plan"), prof = $("mi-profile");
     const pctx = plan.getContext("2d"), rctx = prof.getContext("2d");
     let pw = 0, ph = 0, rw = 0, rh = 0, fitted = false;
+    // Terrain: the hub, the home it was asked for, the last answer.
+    let terrain = null, homeGeo = null, tans = null, tTimer = 0, tSeq = 0, tSettings = null;
 
     function load() {
       try { const v = JSON.parse(localStorage.getItem(STORE_KEY) || "[]"); return Array.isArray(v) ? v : []; }
@@ -90,7 +98,80 @@ window.OxiMission = (function () {
       });
       if (ended < 0) add("warn", "No Land or Return at the end: the vehicle holds at the last item", -1);
       if (!out.length) add("ok", "No problems found by the local checks", -1);
+      terrainChecks(add);
       return out;
+    }
+
+    // ---------- terrain ----------
+    function terrainChecks(add) {
+      if (!terrain) return;
+      const info = terrain.info();
+      if (!info) { add("warn", "Terrain not checked: terrain is off (SETTINGS → MAP → Terrain)", -1); return; }
+      if (!homeGeo) { add("warn", "Terrain not checked: needs the home position (a vehicle with a position fix)", -1); return; }
+      const p = tans && tans.profile;
+      if (!p) return; // asking
+      if (p.home_why) { add("warn", "Terrain at home not known (" + whyText(p.home_why) + "): legs not checked", -1); return; }
+      const cl = p.clearance_m;
+      let bad = 0, unknown = 0;
+      for (const leg of p.legs) {
+        if (leg.vertical) continue;
+        const n = leg.item != null ? "#" + (leg.item + 1) + " " : "";
+        if (leg.below) {
+          bad++;
+          add("bad", n + "leg comes to " + leg.min_agl_m.toFixed(0) + " m above ground, below the " + cl + " m clearance (" + leg.min_at_m.toFixed(0) + " m along the track)", leg.item != null ? leg.item : -1);
+        }
+        if (leg.unknown > 0) {
+          unknown++;
+          add("warn", n + "terrain not known along part of the leg: not checked there", leg.item != null ? leg.item : -1);
+        }
+      }
+      if (!bad && !unknown) add("ok", "Every leg stays at least " + cl + " m above the terrain model (" + info.name + ")", -1);
+    }
+    function whyText(w) {
+      return { no_provider: "no terrain provider", no_tile: "tile not available", void: "no height in the model", outside: "outside the model" }[w] || String(w);
+    }
+    function terrainRoute() {
+      return track().map((p) => ({ n: p.n, e: p.e, alt: p.alt, item: p.i < 0 ? null : p.i }));
+    }
+    function askProfile() {
+      clearTimeout(tTimer);
+      tTimer = setTimeout(async () => {
+        const seq = ++tSeq;
+        if (!terrain || !homeGeo || !terrain.info()) { tans = null; showTerrain(); return; }
+        const r = await terrain.profile(homeGeo, terrainRoute());
+        if (seq !== tSeq) return;
+        tans = r.value || null;
+        showTerrain();
+      }, 400);
+    }
+    function showTerrain() {
+      const el = $("mi-terrain");
+      if (el && terrain) {
+        const info = terrain.info();
+        el.innerHTML = "";
+        const a = document.createElement("a");
+        a.href = "#";
+        if (!info) a.textContent = "terrain off";
+        else if (!homeGeo) a.textContent = "terrain: needs home";
+        else {
+          a.textContent = "Terrain: " + info.name + (tans && tans.missing_tiles ? " (some tiles missing)" : "");
+          a.title = info.attribution;
+          a.addEventListener("click", (e) => { e.preventDefault(); terrain.openAttribution(); });
+        }
+        el.appendChild(a);
+      }
+      const bad = renderChecks();
+      renderList(bad);
+      if (!$("mi-props").contains(document.activeElement)) renderProps();
+      draw();
+    }
+    // The terrain report of a plan item (its last route point).
+    function pointOf(i) {
+      const p = tans && tans.profile;
+      if (!p) return null;
+      let hit = null;
+      p.points.forEach((x) => { if (x.item === i) hit = x; });
+      return hit;
     }
 
     // ---------- list and properties ----------
@@ -130,6 +211,12 @@ window.OxiMission = (function () {
         h += field("North", "n", it.n, "m") + field("East", "e", it.e, "m") + field("Height above home", "alt", it.alt, "m") +
           field("Hold", "hold", it.hold, "s") + field("Accept radius", "radius", it.radius, "m", 0.5);
         h += '<div class="src">0 m radius = controller default (' + DEFAULT_RADIUS_M + " m); reached within 1 m vertically.</div>";
+      }
+      if ((it.type === "wp" || it.type === "takeoff") && terrain && terrain.info() && homeGeo) {
+        const tp = pointOf(sel);
+        h += '<div class="src">' + (tp && tp.agl_m != null
+          ? "Above ground: " + tp.agl_m.toFixed(0) + " m (terrain " + (tp.ground_m >= 0 ? "+" : "") + tp.ground_m.toFixed(0) + " m from home)"
+          : "Above ground: not known" + (tp && tp.why ? " (" + whyText(tp.why) + ")" : (tans && tans.profile && tans.profile.home_why ? " (terrain at home: " + whyText(tans.profile.home_why) + ")" : ""))) + "</div>";
       }
       if (it.type === "land") h += '<div class="pnote">Lands where it is, then disarms.</div>';
       if (it.type === "rtl") h += '<div class="pnote">Hands over to Return: climbs to RTL_RETURN_ALT (' +
@@ -243,13 +330,18 @@ window.OxiMission = (function () {
       let d = 0;
       const dist = pts.map((p, k) => (k ? (d += Math.hypot(p.n - pts[k - 1].n, p.e - pts[k - 1].e)) : 0));
       const total = Math.max(d, 10);
-      const top = Math.max(FENCE.ceiling_m * 0.25, ...pts.map((p) => p.alt)) * 1.15;
+      const tp = tans && tans.profile && !tans.profile.home_why && tans.profile.points.length === pts.length ? tans.profile : null;
+      const gs = tp ? tp.samples.filter((s) => s.ground_m != null) : [];
+      const gmax = gs.length ? Math.max(...gs.map((s) => s.ground_m)) : 0;
+      const gmin = gs.length ? Math.min(0, ...gs.map((s) => s.ground_m)) : 0;
+      const top = Math.max(FENCE.ceiling_m * 0.25, gmax + (tp ? tp.clearance_m : 0), ...pts.map((p) => p.alt)) * 1.15;
+      const lo = gmin < 0 ? gmin * 1.15 : 0;
       const L = 40, R = 14, T = 10, B = 20;
-      const X = (m) => L + (m / total) * (rw - L - R), Y = (a) => rh - B - (a / top) * (rh - T - B);
+      const X = (m) => L + (m / total) * (rw - L - R), Y = (a) => rh - B - ((a - lo) / (top - lo)) * (rh - T - B);
       c.font = "10px Segoe UI, sans-serif"; c.fillStyle = "#62666d"; c.strokeStyle = "#2f3136"; c.lineWidth = 1;
       c.textAlign = "right"; c.textBaseline = "middle";
       for (let k = 0; k <= 4; k++) {
-        const a = (top / 4) * k, y = Y(a);
+        const a = lo + ((top - lo) / 4) * k, y = Y(a);
         c.beginPath(); c.moveTo(L, y + 0.5); c.lineTo(rw - R, y + 0.5); c.stroke();
         c.fillText(a.toFixed(0) + " m", L - 6, y);
       }
@@ -260,15 +352,57 @@ window.OxiMission = (function () {
         c.beginPath(); c.moveTo(L, Y(FENCE.ceiling_m)); c.lineTo(rw - R, Y(FENCE.ceiling_m)); c.stroke(); c.setLineDash([]);
         c.fillStyle = "rgba(224, 80, 80, .8)"; c.textAlign = "left"; c.fillText("fence ceiling (default)", L + 6, Y(FENCE.ceiling_m) - 8);
       }
+      if (tp) drawGround(c, tp, X, Y, lo);
       const accent = css("--accent");
       c.strokeStyle = accent; c.lineWidth = 1.6; c.beginPath();
       pts.forEach((p, k) => { if (k) c.lineTo(X(dist[k]), Y(p.alt)); else c.moveTo(X(0), Y(p.alt)); });
       c.stroke();
+      if (tp) {
+        // Below the clearance: the track in red there.
+        c.strokeStyle = "rgba(224, 80, 80, .95)"; c.lineWidth = 3;
+        for (let k = 1; k < tp.samples.length; k++) {
+          const a = tp.samples[k - 1], b = tp.samples[k];
+          if (a.agl_m != null && b.agl_m != null && Math.min(a.agl_m, b.agl_m) < tp.clearance_m && Math.abs(b.d_m - a.d_m) > 0) {
+            c.beginPath(); c.moveTo(X(a.d_m), Y(a.alt_m)); c.lineTo(X(b.d_m), Y(b.alt_m)); c.stroke();
+          }
+        }
+      }
       pts.forEach((p, k) => {
         if (p.i < 0 || (k + 1 < pts.length && pts[k + 1].i === p.i)) return;
         c.fillStyle = p.i === sel ? accent : "#2b2d31"; c.strokeStyle = accent;
         c.beginPath(); c.arc(X(dist[k]), Y(p.alt), 4, 0, Math.PI * 2); c.fill(); c.stroke();
+        const tpt = tp && tp.points[k];
+        if (tpt && tpt.agl_m != null && (items[p.i] || {}).type !== "land") {
+          c.fillStyle = tpt.agl_m < tp.clearance_m ? "rgba(224, 80, 80, .95)" : "#8d9199";
+          c.textAlign = "center";
+          c.fillText(tpt.agl_m.toFixed(0) + " AGL", X(dist[k]), Y(p.alt) - 10);
+        }
       });
+    }
+    // The ground under the track (above home), the clearance above it.
+    function drawGround(c, tp, X, Y, lo) {
+      const s = tp.samples;
+      c.fillStyle = "rgba(150, 120, 80, .28)"; c.strokeStyle = "rgba(190, 160, 110, .9)"; c.lineWidth = 1.2;
+      let run = [];
+      const flush = () => {
+        if (run.length > 1) {
+          c.beginPath(); c.moveTo(X(run[0].d_m), Y(lo));
+          for (const q of run) c.lineTo(X(q.d_m), Y(q.ground_m));
+          c.lineTo(X(run[run.length - 1].d_m), Y(lo)); c.closePath(); c.fill();
+          c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m)) : c.moveTo(X(q.d_m), Y(q.ground_m)))); c.stroke();
+          c.setLineDash([3, 4]); c.strokeStyle = "rgba(224, 176, 48, .55)";
+          c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m + tp.clearance_m)) : c.moveTo(X(q.d_m), Y(q.ground_m + tp.clearance_m)))); c.stroke();
+          c.setLineDash([]); c.strokeStyle = "rgba(190, 160, 110, .9)";
+        }
+        run = [];
+      };
+      for (const q of s) { if (q.ground_m == null) flush(); else run.push(q); }
+      flush();
+      // Unknown stretches: a grey band at the bottom.
+      c.fillStyle = "rgba(141, 145, 153, .35)";
+      for (let k = 1; k < s.length; k++) {
+        if (s[k].ground_m == null || s[k - 1].ground_m == null) c.fillRect(X(s[k - 1].d_m), Y(lo) - 4, Math.max(1, X(s[k].d_m) - X(s[k - 1].d_m)), 4);
+      }
     }
     function draw() { drawPlan(); drawProfile(); }
 
@@ -284,6 +418,7 @@ window.OxiMission = (function () {
     }
 
     function render(keepProps) {
+      askProfile();
       const bad = renderChecks();
       renderList(bad);
       if (!keepProps || !$("mi-props").contains(document.activeElement)) renderProps();
@@ -385,8 +520,40 @@ window.OxiMission = (function () {
     setAdding(false);
     render();
 
+    // The clearance lives in the map settings (map.json), with the provider.
+    async function loadClearance() {
+      const r = await window.OxiBridge.mapCall("settings");
+      if (!r.value) return;
+      tSettings = r.value;
+      $("mi-clearance").value = r.value.clearance_m;
+      $("mi-clearance").min = r.value.clearance_m_range[0]; $("mi-clearance").max = r.value.clearance_m_range[1];
+    }
+    $("mi-clearance").addEventListener("change", async () => {
+      const v = Number($("mi-clearance").value);
+      if (!Number.isFinite(v)) return;
+      if (!tSettings) await loadClearance();
+      const r = await window.OxiBridge.mapCall("set_terrain", { provider: tSettings ? tSettings.terrain_provider : "", clearance: v });
+      if (r.error) alert("Clearance: " + r.error);
+      await loadClearance();
+      askProfile();
+    });
+
     return {
       example,
+      // The terrain hub (terrain.js): the home it knows, the ground along the plan.
+      setTerrain(t) {
+        terrain = t;
+        t.onChange((what) => {
+          if (what === "vehicle") return;
+          const h = t.home();
+          const moved = (h && !homeGeo) || (!h && homeGeo) || (h && homeGeo && (h.lat !== homeGeo.lat || h.lon !== homeGeo.lon));
+          homeGeo = h;
+          if (what === "changed") loadClearance();
+          if (moved || what === "changed") { tans = null; askProfile(); }
+        });
+        loadClearance();
+        askProfile();
+      },
       // Latest frame: the vehicle is drawn only if it reports a position.
       // The plan is redrawn only when what it shows of the vehicle changed
       // (position to the centimetre, heading to 0.01 rad), not every frame.

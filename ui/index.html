@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OxiDeck</title>
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -171,6 +172,24 @@
         </div>
         <div class="rlabel">THEME</div>
       </div>
+      <div class="rgroup">
+        <div class="rbtns">
+          <label class="rfield" title="Size limit of the tile cache; tiles in saved offline areas do not count and are never deleted by it">Cache limit, MB
+            <input id="map-limit" type="number" step="50" value="500">
+          </label>
+          <label class="rfield" title="A tile older than this is fetched again when the network is there; without it the old tile is still shown">Refresh after, days
+            <input id="map-expiry" type="number" step="1" value="30">
+          </label>
+          <label class="rfield" title="Off: the map uses the cache only (no tile request leaves the computer)"><input type="checkbox" id="map-network" checked> Use the network</label>
+          <span class="rfield map-use">Cached<b id="map-cache-use">-</b></span>
+          <button class="rbtn" id="map-clear" title="Delete the cached tiles (saved offline areas are kept)"><i class="ic ic-erase"></i><span>Clear cache</span></button>
+          <button class="rbtn" id="map-provs" title="Map providers: the bundled open sources, what their terms allow, and your own"><i class="ic ic-sliders"></i><span>Providers</span></button>
+          <label class="rfield" title="Where terrain heights come from (ground under the cursor and the vehicle, height above ground, the mission profile). Off: no terrain request leaves the computer">Terrain
+            <select id="map-terrain"><option value="off">Off</option></select>
+          </label>
+        </div>
+        <div class="rlabel">MAP</div>
+      </div>
     </div>
   </section>
 
@@ -201,6 +220,7 @@
 
     <section id="viewport">
       <canvas id="scene"></canvas>
+      <div id="map" hidden></div>
       <canvas id="viewcube" width="120" height="120" title="View cube: click a face"></canvas>
       <div id="view-home" title="Home view">⌂</div>
       <div id="hud">
@@ -209,6 +229,7 @@
         <div class="hud-row"><span>G/S</span><b id="hud-gs">0.0</b><small>m/s</small></div>
         <div class="hud-row"><span>HDG</span><b id="hud-hdg">000</b><small>°</small></div>
         <div class="hud-row" title="Distance and bearing from the vehicle to home"><span>HOME</span><b id="hud-home">0</b><small id="hud-homedir">m</small></div>
+        <div class="hud-row" id="hud-agl-row" title="Height above ground from the terrain model"><span>AGL</span><b id="hud-agl">-</b><small>m</small></div>
       </div>
       <div id="compass" title="Heading"><div id="compass-tape"></div><i></i></div>
       <svg id="horizon" viewBox="-50 -50 100 100" aria-label="Attitude">
@@ -230,6 +251,9 @@
         <label><input type="checkbox" id="opt-trail" checked> Trail</label>
         <label><input type="checkbox" id="opt-dropline" checked> Height line</label>
         <label><input type="checkbox" id="opt-mission" checked> Mission plan</label>
+        <div class="lhead">MAP</div>
+        <label class="lsel">Layer <select id="map-provider" title="Map tile provider (SETTINGS → MAP lists them and what their terms allow)"></select></label>
+        <button class="lbtn" id="btn-offline" title="Download the visible area for use without internet, where the provider's terms allow it">Offline area…</button>
         <div class="lhead">INSTRUMENTS</div>
         <label><input type="checkbox" id="opt-hud" checked> Numbers</label>
         <label><input type="checkbox" id="opt-compass" checked> Compass</label>
@@ -239,6 +263,7 @@
         <button data-cam="chase" class="wide" title="Chase: behind the vehicle, turns with it (1)">Chase</button>
         <button data-cam="top" class="wide" title="Top: map view, north up (2)">Top</button>
         <button data-cam="free" class="wide active" title="Free: left drag turns, right drag moves (3)">Free</button>
+        <button id="btn-map" class="wide" title="Map: the vehicle, home, track and plan on a real map (4)">Map</button>
         <span class="sep"></span>
         <button data-nav="zoom-in" title="Zoom in (wheel)">＋</button>
         <button data-nav="zoom-out" title="Zoom out">－</button>
@@ -246,6 +271,7 @@
         <span class="sep"></span>
         <button id="btn-layers" class="wide" title="What the view shows">Layers</button>
       </div>
+      <div id="map-offline" hidden></div>
       <div id="replay-banner" hidden>VIEWING HISTORY: press LIVE to return</div>
       <div id="hop-panel" hidden>
         <div class="hop-head">FLIGHT <b id="hop-phase">Idle</b></div>
@@ -295,7 +321,9 @@
         <div class="overlay bl" id="mi-hint"></div>
       </div>
       <div class="mprofile">
-        <div class="tl-head">HEIGHT PROFILE <span class="muted">above home, along the track</span></div>
+        <div class="tl-head">HEIGHT PROFILE <span class="muted">above home, along the track</span>
+          <label class="mi-clear-in" title="Height above ground a leg must keep (terrain model); legs below it are flagged in CHECKS">Clearance <input id="mi-clearance" type="number" min="0" max="1000" step="5" value="30"> m</label>
+          <span class="mi-terrain" id="mi-terrain"></span></div>
         <canvas id="mi-profile"></canvas>
       </div>
     </section>
@@ -525,15 +553,27 @@
     <span class="sb-item muted" id="sb-runtime">-</span>
     <span class="sb-item muted" id="sb-rate">0 Hz</span>
   </footer>
+
+  <!-- SETTINGS -> MAP -> Providers (ui/js/mapsettings.js) -->
+  <div id="map-dlg" class="dlg" hidden>
+    <div class="dlg-box">
+      <div class="panel-head">MAP PROVIDERS <button class="mo-x" id="mp-close" title="Close (Escape)">✕</button></div>
+      <div id="mp-body" class="dlg-body"></div>
+    </div>
+  </div>
 </div>
 
 <script src="vendor/three/three.min.js"></script>
+<script src="vendor/leaflet/leaflet.js"></script>
 <script src="js/bridge.js"></script>
 <script src="js/viewport.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/mission.js"></script>
 <script src="js/vehicle.js"></script>
 <script src="js/osd.js"></script>
+<script src="js/terrain.js"></script>
+<script src="js/map.js"></script>
+<script src="js/mapsettings.js"></script>
 <script src="js/logview.js"></script>
 <script src="js/app.js"></script>
 </body>

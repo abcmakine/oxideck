@@ -282,6 +282,20 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("sticks_enable", { on }); return null; } catch (e) { return String(e); }
     },
 
+    // Map (map_service.rs). tileUrl(id) is the Leaflet URL template of a
+    // provider's tiles on the back end's `tile:` protocol (null outside the
+    // app: the page never fetches tiles from a server itself). mapCall
+    // invokes a map_* command: {value} or {error}.
+    tileUrl(id) {
+      if (!hasTauri || !tauri.core.convertFileSrc) return null;
+      return tauri.core.convertFileSrc("", "tile") + encodeURIComponent(id) + "/{z}/{x}/{y}";
+    },
+    async mapCall(name, args) {
+      if (!hasTauri) return { error: "the map needs the OxiDeck app" };
+      try { return { value: await tauri.core.invoke("map_" + name, args || {}) }; }
+      catch (e) { return { error: String(e) }; }
+    },
+
     // Source: "mavlink" (UDP) | "serial" (USB / serial) | "ble" (Bluetooth,
     // addr = the choice of a device from bleScan). Needs the app.
     async selectSource(kind, addr) {

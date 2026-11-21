@@ -5,13 +5,15 @@
 
 OxiDeck is a Tauri v2 desktop application that shows a vehicle's attitude,
 position, mode and events live, in a dark workspace in the style of
-Autodesk Fusion 360, and sets the vehicle up (ports, radio, motors,
-sensors, VTX, parameters).
+Autodesk Fusion 360, on a 3D scene or a real map with terrain elevation
+(offline areas, height above ground, the mission's terrain clearance),
+sets the vehicle up (ports, radio, motors, sensors, VTX, parameters),
+downloads its flight logs and shows them in the LOG tab.
 
 It is the ground station of the [Oxipilot](https://github.com/abcmakine/oxipilot)
 autopilot. It lives in its own repository: the only contract with the
-autopilot is **MAVLink 2** (the wire protocol); there is no link at code
-level, so Oxipilot's strict dependency policy does not apply to the desktop
+autopilot is **MAVLink 2** (the wire protocol) and, for flight logs, the
+documented `.oxl` file format; there is no link at code level, so Oxipilot's strict dependency policy does not apply to the desktop
 stack (Tauri, WebView2). Licence: GPL-3.0-or-later + commercial
 ([Licence](#licence)). The history was moved here from the `gcs/` directory
 of the Oxipilot repository with `git subtree split`.
@@ -31,6 +33,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
 | [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
 | [docs/log-viewer.md](docs/log-viewer.md) | The LOG tab: how an `.oxl` flight log is decoded (schema 24 and 25, unknown versions refused), the series and events it shows, the reduced windows for large logs, adding a schema version |
+| [docs/map.md](docs/map.md) | The map: providers and what their terms allow, the tile cache, offline areas, user providers, terrain elevation (ground heights, AGL, the mission profile's clearance check) |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
 | [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan: Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with Stop motors and the heartbeat as keep-alive (take-off on board since 2026-11-19), later gamepad flight (the device's numbers are in `ble-profiles/crazyflie-2.toml`) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
@@ -42,12 +45,13 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **LOG**, **SETTINGS** (accent colour orange/blue; scene layers are in the 3D view's Layers menu) |
 | Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), port or address, Connect · MOTORS: Arm, Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after a confirmation) · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
 | Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Mission (Home) |
-| Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the MISSION tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. No map tiles yet: the frame carries no latitude/longitude and the app's CSP allows no external images. |
+| Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the MISSION tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. **Map** (key 4): the vehicle, home, track and plan on a real map instead of the scene; tile provider and *Offline area…* in Layers ([docs/map.md](docs/map.md)). |
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
 | Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
 | VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters**, **Logs** (the vehicle's flight logs: list, download to `.oxl`). `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png`, `docs/screenshots/vehicle-logs.png` |
 | LOG tab | An Oxipilot `.oxl` flight log from a file: overview of modes, the armed part and events; chart groups (attitude, rates against their setpoint, motors, height, vertical speed, battery, raw gyro, RC, step time) over a window to zoom and pan; cursor read-out; event list. Decoded in the back end, no link to Oxipilot code ([docs/log-viewer.md](docs/log-viewer.md)). `docs/screenshots/log-viewer.png` |
+| SETTINGS tab | Ribbon only (the FLIGHT workspace stays): theme accent; MAP: cache limit, refresh age, *Use the network*, cache usage, *Clear cache*, *Providers* (bundled open sources and your own), *Terrain* (the elevation provider, or off) |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -242,7 +246,7 @@ MIT/Apache-2.0, `common` dialect only) over UDP (`0.0.0.0:14550` by
 default, SITL) or a serial / USB port (Oxipilot firmware on a board). It:
 
 - turns HEARTBEAT (arm state, mode, critical state), ATTITUDE,
-  LOCAL_POSITION_NED, GLOBAL_POSITION_INT, SYS_STATUS, GPS_RAW_INT,
+  LOCAL_POSITION_NED, GLOBAL_POSITION_INT, HOME_POSITION, SYS_STATUS, GPS_RAW_INT,
   RC_CHANNELS, SERVO_OUTPUT_RAW, STATUSTEXT and PARAM_VALUE into the frame
   (north/east from GLOBAL_POSITION_INT latitude/longitude relative to the
   session's first fix when there is no LOCAL_POSITION_NED);
@@ -289,6 +293,8 @@ end stay as they are.
 | `src-tauri/src/oxl.rs` | Reader for Oxipilot's `.oxl` flight log, written from the documented format: frames and CRC, the schema check (24 and 25; others refused), `STEP`, `BLOCK`, `OUTPUTS`, `NOTE` records and the events in words. Pure, no I/O. |
 | `src-tauri/src/log_view.rs` | The LOG tab's model: a decoded log as series, events and mode spans; windows reduced to the chart width (min/max per pixel column) and the cursor read-out. |
 | `src-tauri/src/mcp.rs` | AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, the pre-flight card, the Hop panel, logs, read-only; bench commands only when OxiDeck is started with `OXIDECK_MCP_COMMANDS=1` (the list: [architecture.md](docs/architecture.md#mcp-server)). |
+| `map-providers/*.toml` | Map tile providers as data, one file per provider: URL template, zoom range, attribution, offline-download rule, the policy read and its date ([docs/map.md](docs/map.md)). |
+| `src-tauri/src/tile_math.rs`, `map_provider.rs`, `tile_cache.rs`, `tile_download.rs`, `map_service.rs` | The map back end: tile arithmetic; providers (bundled and the user's); the on-disk cache; the offline planner and download; HTTPS fetching, settings and the `tile:` protocol the map view loads from. Talks to tile servers, never to the vehicle. |
 | `src-tauri/src/webview_dir.rs` | Chooses a writable WebView2 data folder (probing candidates) so a locked default folder does not stop the window from opening. |
 | `src-tauri/build.rs` | Runs `tauri_build::build()` and links the Windows resource (manifest) into the test binaries. |
 | `src-tauri/tauri.conf.json` | Window (`main`, created by code: `create: false`), CSP, `frontendDist: ../ui`, `withGlobalTauri: true` (gives the UI `window.__TAURI__`). |
@@ -298,6 +304,9 @@ end stay as they are.
 | `src-tauri/tests/preflight_and_logs.rs` | The checklist logic (missing, stale and refused data never "ready") and the log download against a fake vehicle that drops and reorders chunks, also end to end over UDP. |
 | `src-tauri/tests/ble_and_hop.rs` | BLE fragmentation, the tunnel, sticks timing, every abort path of the stick hop, and end-to-end runs through a fake carrier against a fake vehicle (pre-arm report, charging refusal, height, landing, link loss, kill; the commanded flight, the heartbeat during a parameter download, a lost ACK, `RC_NEED`). |
 | `src-tauri/tests/flight.rs` | The commanded flight state machine against a fake vehicle: answers, refusals, retries, the idle disarm, link loss, Land and Stop motors in every phase; the thrust hop (its line standing for a lost ACK, `already so`, the vehicle's own end and its reason, tilt, lost telemetry, another mode, a lost link, the overrun warning, the settings and the bench cap). |
+| `src-tauri/src/terrain.rs`, `terrain_service.rs` | Terrain elevation: elevation tiles decoded, ground heights, the mission profile and clearance check, the vehicle's height above ground; served from the map's cache ([docs/map.md](docs/map.md#terrain-elevation)). |
+| `src-tauri/tests/terrain.rs` | Terrain: encodings, tile edges, missing tiles, voids, the antimeridian, high latitudes, profiles, AGL refusals, the service from its cache; one ignored network test. |
+| `src-tauri/tests/map.rs` | Tile math, provider files and user providers, the cache (expiry, eviction, offline areas), the offline planner and download, the map service from its cache without a network; one ignored test fetching one tile per bundled provider. |
 | `src-tauri/tests/flight_log.rs` | The log viewer: a real schema-25 SITL log against Oxipilot's `logdec` values, schema 24 and 25 layouts built frame by frame, unknown schemas refused, damage, frames before the header, repeated headers, the reduction and the cursor. |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
 | `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, VEHICLE sections, status bar. |
@@ -308,8 +317,11 @@ end stay as they are.
 | `ui/js/vehicle.js` | VEHICLE tab: board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
 | `ui/js/mission.js` | MISSION tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
 | `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes and view cube. |
+| `ui/js/terrain.js` | Terrain for the page: the HUD's AGL, ground heights for the map, the mission profile ([docs/map.md](docs/map.md#terrain-elevation)). |
+| `ui/js/map.js`, `ui/js/mapsettings.js` | FLIGHT → Map (Leaflet): vehicle, home, track, plan, provider switcher, attribution, offline area panel; SETTINGS → MAP and the providers dialog. |
 | `ui/js/logview.js` | LOG tab: open / close, the overview, time axis and chart lanes on canvas, zoom and pan, cursor read-out, event list; asks the back end for reduced windows (`flight_log_*`). |
 | `ui/js/charts.js` | Canvas strip charts (height, climb, roll/pitch) over the last 30 s. |
+| `ui/vendor/leaflet/` | Leaflet 1.9.4 (BSD-2-Clause), unmodified: `leaflet.js`, `leaflet.css`, `LICENSE`, `KAYNAK.txt` (source, date, SHA-256). |
 | `ui/vendor/three/` | three.js r160 (MIT), unmodified: `three.min.js`, its `LICENSE`, and `KAYNAK.txt`, the source note (download URL, version, date, why the UMD build). |
 | `derle.sh` | `cargo` wrapper for `x86_64-pc-windows-gnu` without MSVC: builds the `dlltool` and `windres` shims from `tools/` under `src-tauri/target/llvm-tools` and runs `cargo` in `src-tauri/`. |
 | `tools/lisans-kapisi.sh` | Third-party licence gate (CI): every dependency must suit both GPL and closed distribution. |
@@ -445,8 +457,9 @@ end stay as they are.
   *Show in folder* reveals the file. *Cancel* stops it; every transfer
   ends the vehicle's session (`LOG_REQUEST_END`) so it logs again. The
   vehicle refuses while armed, and arming ends a transfer: the card says
-  so in red. OxiDeck does not decode the `.oxl` (Oxipilot's `logdec` /
-  `replay` do).
+  so in red. *Open in LOG tab* shows a saved log in the LOG tab
+  ([docs/log-viewer.md](docs/log-viewer.md)); Oxipilot's `logdec` /
+  `replay` do the analyses and the replay.
 - **Arm, Disarm and the mode buttons** work with the board firmware as
   well as SITL. Arm asks for a confirmation first. The vehicle's
   `COMMAND_ACK` says whether the command was taken; whether the core then
@@ -531,6 +544,14 @@ Components:
   The r160 UMD build prints a "deprecated" warning to the console at
   start; it was chosen on purpose because the ES module build cannot be
   opened over `file://`.
+- Leaflet 1.9.4 — BSD-2-Clause (`ui/vendor/leaflet/LICENSE`, source:
+  `https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/`), the map view.
+- `ureq` 3 — MIT/Apache-2.0, map tiles over HTTPS, with `native-tls`
+  (SChannel on Windows through `schannel`, MIT; `openssl` on Linux,
+  Apache-2.0; `security-framework` on macOS, MIT/Apache-2.0) and the
+  system's root certificates: no rustls/ring and no bundled root list.
+- Map tiles are data from third parties under their own terms, fetched at
+  run time and never shipped: [docs/map.md](docs/map.md#bundled-providers).
 - `mavlink` 0.19 (+ mavlink-core, mavlink-bindgen) — MIT/Apache-2.0.
 - `rfd` 0.18 — MIT (Windows only, no default features): the native
   "Save as" dialog for a downloaded vehicle log. On Windows it calls the
@@ -587,7 +608,9 @@ vehicle's `.oxl` files is in VEHICLE → Logs.
 - Bluetooth LE reads a real vehicle on the desk; commands over it, the
   commanded flight and the kept stick hop are host-tested only: never
   flown ([Bluetooth LE and the hop](#bluetooth-le-and-the-hop)).
-- No map (local NED grid); latitude/longitude are not shown.
+- Map: no open aerial imagery outside the United States is bundled (none
+  qualified, [docs/map.md](docs/map.md#candidates-left-out)); the 3D scene
+  stays on the local NED grid.
 - MISSION tab is a local design: plans are not uploaded yet; parameters are
   editable.
 - Not built on platforms other than Windows, nor for the MSVC target
@@ -603,9 +626,10 @@ vehicle's `.oxl` files is in VEHICLE → Logs.
    (SYS_STATUS sensor bits, `prearm:` lines, the reset cause in every boot
    line: [docs/contract.md](docs/contract.md#pre-flight-checklist)) and can
    turn green; to be checked against a real board.
-3. **Map:** a 2D map tab with an offline tile cache (a tile source with a
-   suitable licence must be chosen), latitude/longitude ↔ NED conversion in
-   the 3D scene.
+3. **Map:** built (FLIGHT → Map, [docs/map.md](docs/map.md)), with terrain
+   elevation (ground heights, AGL, the plan's clearance check); next: the
+   plan edited on the map, map tiles under the 3D scene, vehicle-side
+   terrain (MAVLink TERRAIN_*).
 4. An ADR decision for the MPL-2.0 dependencies (see the licence notes
    above).
 5. Remove the shims with a real `windres`/`as` or MSVC; VERSIONINFO.

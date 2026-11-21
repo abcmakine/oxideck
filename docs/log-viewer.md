@@ -83,11 +83,17 @@ held / overloaded flags and gyro clipping as transitions. `NOTE` frames
 become logger events. Everything else is read (to stay in step with the
 schema) and dropped.
 
-**Not in the log:** an attitude setpoint. The rate setpoint is the
-attitude loop's output, so the rate groups show target against measured;
-the attitude group shows the estimator's attitude alone. (Oxipilot's
-`logdec --steps` rebuilds angle setpoints from the sticks, the mode and
-the parameters; the viewer does not guess them.)
+**Not in the log: an attitude setpoint.** The core does not log one (its
+`Outputs` carry the rate setpoint, the attitude loop's output, but not
+the angle it aimed for), so the rate groups show target against
+measured and the attitude group shows the estimator's attitude alone.
+The viewer does not rebuild the angle setpoint from the sticks, the mode
+and the parameters the way `logdec --steps` does: that would copy the
+core's setpoint logic into OxiDeck and could quietly disagree with it.
+The later way is a replay: Oxipilot's `replay` re-runs the core on the
+logged inputs, so the setpoint it computes is the core's own; showing
+that in the viewer waits for such a replay output. No firmware change is
+planned for it.
 
 **Events.** Core events in words (`Arm refused: estimator not ready`,
 `Mode AltHold -> Land`, `Battery critical: 3.05 V`, `Thrust hop ended:

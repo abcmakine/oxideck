@@ -47,7 +47,11 @@ Threads, all created in `run()` (`src-tauri/src/lib.rs`):
 | `telemetri` | `spawn_pump` | Every `TICK` (33 333 µs, ~30 Hz): locks the hub, `tick(dt)` + `drain_status()` + `drain_results()`, releases it, emits the four events. Stops when `emit` fails (app closing). If it falls behind it does not try to catch up. |
 | `mcp` | `mcp::spawn` | Blocking `TcpListener` on `127.0.0.1`; serves one HTTP request at a time; reads the hub through the `mcp::Context` trait implemented by `AppState`. |
 
-There are no other threads: the MAVLink source has no reader thread of its
+| `map-tiles-0..5` | `tile_workers` | Answer the map view's `tile:` requests (`register_asynchronous_uri_scheme_protocol`): cache read, or an HTTPS fetch within the provider's connection limit ([map.md](map.md#how-tiles-reach-the-map)). Never touch the hub. |
+| `map-download` | `MapService::start_download` | One offline area download at a time, paced at the provider's rate; ends by itself or on cancel. |
+
+The map threads talk to tile servers only, never to the vehicle; the
+MAVLink source has no reader thread of its
 own. Its sockets are non-blocking (UDP) or have a 1 ms read timeout
 (serial), and it reads whatever has arrived inside `step()`, on the pump
 thread.
@@ -606,6 +610,18 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 | `log_cancel` | - | `Result<(), String>` | `LogCommand::Cancel` (sends `LOG_REQUEST_END`) |
 | `log_status` | - | `Option<vehicle_logs::LogStatus>` | `Hub::log_status` (`null` without a MAVLink source) |
 | `log_reveal` | - | `Result<(), String>` | Explorer `/select,` on the path of the last saved log (never a path from the page) |
+| `map_providers` | - | `Vec<map_provider::Provider>` | bundled, then the user's (no URL or key in the JSON) |
+| `map_settings` | - | `map_service::SettingsView` | cache limit, expiry, network, the user's providers without their keys (`has_key`) |
+| `map_set_options` | `limit: u32, expiry: u32, network: bool` | `Result<(), String>` | stored in `map.json` (brought into range), evicts at once |
+| `map_save_provider` / `map_delete_provider` | `provider: UserProvider` / `id` | `Result<(), String>` | the same checks as a bundled file; `key: null` keeps a stored key, `""` removes it |
+| `map_cache_stats` / `map_cache_clear` | - / `all: bool` | `CacheStats` / count | `all` false keeps offline areas |
+| `map_offline_plan` / `map_offline_start` | `area: {provider, south, west, north, east, min_zoom, max_zoom}` | `Result<tile_download::Plan, String>` | count, size, time, refusal with the reason; start refuses what the plan refuses |
+| `map_offline_status` / `map_offline_cancel` | - | `JobStatus` / - | progress of the current or last download |
+| `map_offline_areas` / `map_offline_delete` | - / `id: u64` | `Vec<OfflineArea>` / `Result` | forgetting an area keeps its tiles as ordinary cache tiles |
+| `map_open_attribution` | `id` | `Result<(), String>` | opens a known provider's attribution link (http/https only) in the system browser |
+| `map_offline_plan_terrain` | `area` (with `terrain: <provider id>`) | `Result<Plan, String>` | the area's terrain at the provider's sample zoom; `map_offline_start` with `terrain` downloads it after the map area |
+| `map_set_terrain` | `provider: String` (`""` first, `off`), `clearance: f32` | `Result<(), String>` | stored in `map.json` |
+| `map_terrain_ground` / `map_terrain_vehicle` / `map_terrain_profile` | `points: [{lat, lon}]` / `vehicle: VehicleInput` / `home: {lat, lon}, route: [{n, e, alt, item}]` | `GroundAnswer` / `AglAnswer` / `ProfileAnswer` | async, on the blocking pool (a tile may be fetched); unknown values come back as `null` with the reason ([map.md](map.md#terrain-elevation)) |
 | `flight_log_open`, `flight_log_open_downloaded`, `flight_log_summary`, `flight_log_window`, `flight_log_at`, `flight_log_close` | see [log-viewer.md](log-viewer.md#commands) | | The LOG tab: `LogViewer` state (apart from the hub), `oxl` + `log_view`; decoding runs in `spawn_blocking` |
 
 ## Events to the webview
@@ -625,8 +641,9 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 `battery_pct`, `rc_ok`, `rc_channels[16]` (65535 = unused), `rc_count`,
 `rate_rps[3]`, `motor_out[8]`, `rc_lq_pct` (255 = unknown), `gnss_sats`,
 `vehicle_critical`, `logging`, `params_received`, `params_total`,
-`status_text` (string), `reported { mode, battery, battery_pct, position,
-gnss, rc }`. `battery_pct` is meaningful only with `reported.battery_pct`
+`status_text` (string), `lat_1e7`, `lon_1e7`, `home_lat_1e7`,
+`home_lon_1e7` (the map), `reported { mode, battery, battery_pct, position,
+horizontal, gnss, rc, global, home, home_from_vehicle }`. `battery_pct` is meaningful only with `reported.battery_pct`
 (the vehicle may send a voltage with -1 "unknown" for the percentage).
 
 A field whose `reported` flag is false holds a start-up placeholder and the

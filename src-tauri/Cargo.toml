@@ -41,6 +41,15 @@ futures-util = { version = "0.3", default-features = false }
 uuid = { version = "1", default-features = false }
 # Reads the Bluetooth LE profiles (ble-profiles/*.toml; MIT OR Apache-2.0).
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+# Map tiles over HTTPS (MIT OR Apache-2.0). TLS through the platform
+# (`native-tls`: SChannel on Windows, the system's OpenSSL on Linux,
+# Security.framework on macOS) with the system's root certificates: no
+# rustls/ring (ring needs a C compiler this toolchain does not have) and no
+# bundled root list (webpki-root-certs is CDLA-Permissive-2.0).
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+# Decodes elevation tiles (Terrarium / Terrain-RGB PNG; MIT OR Apache-2.0,
+# pure Rust). Already in the tree through Tauri's icon handling.
+png = "0.18"
 
 # The native "Save as" dialog for a downloaded vehicle log (MIT): on Windows
 # it only calls the system's IFileSaveDialog through windows-sys, which

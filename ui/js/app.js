@@ -34,6 +34,14 @@
   const osd = window.OxiOsd.create();
   const logview = window.OxiLogView.create();
   logview.onWantShow = () => selectTab("log");
+  // The map (FLIGHT -> Map, key 4) shares Follow and Clear trail with the
+  // 3D view; its settings are SETTINGS -> MAP.
+  const mapView = window.OxiMap.create($("map"), $("map-offline"));
+  const terrain = window.OxiTerrain.create();
+  mapView.setTerrain(terrain);
+  mission.setTerrain(terrain);
+  const mapSettings = window.OxiMapSettings.create(mapView);
+  mapView.onFollowChange = (on) => { if (mapView.visible) $("btn-follow").classList.toggle("active", on); };
   view.onFollowChange = (on) => $("btn-follow").classList.toggle("active", on);
   $("btn-follow").classList.add("active");
 
@@ -197,6 +205,8 @@
     const f = shown();
     if (!f) return;
     view.update(f, live);
+    mapView.update(f, live);
+    if (mapView.visible) $("offscreen").hidden = true;
     const alt = -f.pos_ned_m[2];
     // A frame without a live link: instruments greyed, numbers blanked.
     const on = isLive(f);
@@ -272,7 +282,7 @@
   function onFrame(f) {
     // Time can go back when the source changes: reset the history.
     if (lastFrame && (f.time_us < lastFrame.time_us || f.source !== lastFrame.source)) {
-      history.length = 0; view.clearTrail(); setLive(true);
+      history.length = 0; view.clearTrail(); mapView.clearTrail(); setLive(true);
     }
     const sourceChanged = !lastFrame || f.source !== lastFrame.source;
     lastFrame = f;
@@ -284,6 +294,7 @@
     vehicle.update(f);
     osd.update(f);
     mission.update(f);
+    terrain.update(f);
     const scrub = $("scrub");
     scrub.max = String(history.length - 1);
     if (live) scrub.value = scrub.max;
@@ -298,7 +309,8 @@
     // SETTINGS changes the 3D scene, so it keeps the FLIGHT workspace.
     const v = name === "settings" ? "flight" : name;
     $("app").dataset.view = v;
-    if (v === "flight") view.setMission(mission.route());
+    if (v === "flight") { view.setMission(mission.route()); mapView.setMission(mission.route()); }
+    if (name === "settings") mapSettings.refresh();
     document.querySelectorAll("main.view").forEach((m) => { m.hidden = m.dataset.view !== v; });
     if (v === "mission") mission.shown();
     if (v === "vehicle") { vehicle.shown(); osd.shown(); }
@@ -554,20 +566,46 @@
     hopTick();
   });
 
-  $("btn-follow").addEventListener("click", () => { view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow); });
-  $("btn-clear-trail").addEventListener("click", () => view.clearTrail());
+  $("btn-follow").addEventListener("click", () => {
+    if (mapView.visible) { mapView.setFollow(!mapView.follow); $("btn-follow").classList.toggle("active", mapView.follow); return; }
+    view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow);
+  });
+  $("btn-clear-trail").addEventListener("click", () => { view.clearTrail(); mapView.clearTrail(); });
   $("view-home").addEventListener("click", () => view.home());
   // ---------- 3D view: camera modes, layers, instruments ----------
   const camButtons = document.querySelectorAll("#navbar [data-cam]");
   const markCam = (m) => camButtons.forEach((x) => x.classList.toggle("active", x.dataset.cam === m));
-  view.onCameraChange = (m) => { markCam(m); store("oxideck.view.camera", m); };
-  camButtons.forEach((b) => b.addEventListener("click", () => view.setCamera(b.dataset.cam)));
+  let camera3d = "free";
+  view.onCameraChange = (m) => { camera3d = m; if (!mapView.visible) markCam(m); store("oxideck.view.camera", m); };
+  // Map on: the 3D scene and its view-only controls give way to the map;
+  // the instruments (numbers, compass, horizon) stay on top of it.
+  function setMap(on) {
+    mapView.show(on);
+    for (const id of ["scene", "viewcube", "view-home", "gridscale"]) $(id).hidden = on;
+    if (on) $("offscreen").hidden = true;
+    $("btn-map").classList.toggle("active", on);
+    if (on) camButtons.forEach((x) => x.classList.remove("active")); else markCam(camera3d);
+    $("btn-follow").classList.toggle("active", on ? mapView.follow : view.follow);
+    store("oxideck.view.map", on ? "1" : "0");
+  }
+  camButtons.forEach((b) => b.addEventListener("click", () => { setMap(false); view.setCamera(b.dataset.cam); }));
+  $("btn-map").addEventListener("click", () => setMap(!mapView.visible));
+  const fillProviders = (list) => {
+    const sel = $("map-provider");
+    sel.innerHTML = list.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>").join("");
+    sel.value = mapView.provider() || "";
+  };
+  $("map-provider").addEventListener("change", (e) => mapView.setProvider(e.target.value));
+  $("map-provider").addEventListener("focus", () => fillProviders(mapView.providers()));
+  $("btn-offline").addEventListener("click", () => { $("layers").hidden = true; if (!mapView.visible) setMap(true); mapView.offlinePanel(); });
+  mapView.loadProviders().then(fillProviders);
   for (const b of document.querySelectorAll("#navbar [data-nav]")) {
     b.addEventListener("click", () => {
       const n = b.dataset.nav;
-      if (n === "zoom-in") view.zoom(0.8);
-      else if (n === "zoom-out") view.zoom(1.25);
-      else if (n === "fit") view.fit();
+      const target = mapView.visible ? mapView : view;
+      if (n === "zoom-in") target.zoom(0.8);
+      else if (n === "zoom-out") target.zoom(1.25);
+      else if (n === "fit") target.fit();
     });
   }
   $("btn-layers").addEventListener("click", (e) => { e.stopPropagation(); $("layers").hidden = !$("layers").hidden; });
@@ -578,6 +616,7 @@
     const o = {};
     for (const k of LAYERS) o[k] = $("opt-" + k).checked;
     view.show(o);
+    mapView.layers({ trail: o.trail, mission: o.mission });
     $("hud").hidden = !o.hud; $("compass").hidden = !o.compass; $("horizon").hidden = !o.horizon;
     store("oxideck.view.layers", JSON.stringify(o));
   };
@@ -605,17 +644,20 @@
     const t = e.target.tagName;
     if (t === "INPUT" || t === "SELECT" || t === "TEXTAREA" || e.ctrlKey || e.altKey || e.metaKey) return;
     if ($("workspace").hidden) return;
-    if (e.key === "1") view.setCamera("chase");
-    else if (e.key === "2") view.setCamera("top");
-    else if (e.key === "3") view.setCamera("free");
-    else if (e.key === "f" || e.key === "F") view.fit();
-    else if (e.key === "h" || e.key === "H") view.home();
+    if (e.key === "1") { setMap(false); view.setCamera("chase"); }
+    else if (e.key === "2") { setMap(false); view.setCamera("top"); }
+    else if (e.key === "3") { setMap(false); view.setCamera("free"); }
+    else if (e.key === "4") setMap(true);
+    else if (e.key === "f" || e.key === "F") (mapView.visible ? mapView : view).fit();
+    else if (e.key === "h" || e.key === "H") (mapView.visible ? mapView : view).home();
   });
   sceneOpts();
   view.setMission(mission.route());
+  mapView.setMission(mission.route());
   try {
     const m = localStorage.getItem("oxideck.view.camera");
     if (m === "chase" || m === "top") view.setCamera(m);
+    if (localStorage.getItem("oxideck.view.map") === "1") setMap(true);
   } catch (e) { /* storage off: free camera */ }
   $("opt-accent").addEventListener("change", (e) => {
     document.documentElement.dataset.accent = e.target.value;
