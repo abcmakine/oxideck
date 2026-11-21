@@ -27,7 +27,11 @@
 //!   providers as data, `map-providers/*.toml`, and the user's own),
 //!   [`tile_cache`] (tiles on disk), [`tile_download`] (offline-area
 //!   planner and download), [`map_service`] (fetching over HTTPS, the
-//!   `tile:` protocol the map view loads tiles from, settings).
+//!   `tile:` protocol the map view loads tiles from, settings);
+//!   [`terrain`] (elevation tiles decoded, ground heights, the mission
+//!   profile and the vehicle's height above ground) and
+//!   [`terrain_service`] (the same from the chosen elevation provider
+//!   through the tile cache).
 //!
 //! The front end gets a `telemetry` event at ~30 Hz, `gcs-events` when there
 //! are new log lines, `status-text` with every STATUSTEXT in order and
@@ -53,6 +57,8 @@ pub mod preflight;
 pub mod recorder;
 pub mod sticks;
 pub mod telemetry;
+pub mod terrain;
+pub mod terrain_service;
 pub mod tile_cache;
 pub mod tile_download;
 pub mod tile_math;
@@ -220,6 +226,9 @@ struct MapArea {
     east: f64,
     min_zoom: u8,
     max_zoom: u8,
+    /// Also download the terrain of the area from this elevation provider.
+    #[serde(default)]
+    terrain: Option<String>,
 }
 
 impl MapArea {
@@ -292,7 +301,25 @@ fn map_offline_start(
     map: tauri::State<'_, map_service::MapService>,
     area: MapArea,
 ) -> Result<tile_download::Plan, String> {
-    map.start_download(&area.provider, area.bbox(), area.min_zoom, area.max_zoom)
+    map.start_download_with(
+        &area.provider,
+        area.bbox(),
+        area.min_zoom,
+        area.max_zoom,
+        area.terrain.as_deref(),
+    )
+    .map(|(p, _)| p)
+}
+
+/// What downloading the terrain of the area would do (the elevation
+/// provider `area.terrain`, at its sample zoom).
+#[tauri::command]
+fn map_offline_plan_terrain(
+    map: tauri::State<'_, map_service::MapService>,
+    area: MapArea,
+) -> Result<tile_download::Plan, String> {
+    let t = area.terrain.as_deref().ok_or("no elevation provider")?;
+    map.plan_terrain(t, area.bbox())
 }
 
 #[tauri::command]
@@ -318,6 +345,57 @@ fn map_offline_delete(
     id: u64,
 ) -> Result<(), String> {
     map.delete_area(id)
+}
+
+// ---------- terrain elevation (terrain.rs, terrain_service.rs) ----------
+// Off the UI thread: a tile may have to be fetched first.
+
+/// Chooses the elevation provider (`""`: the first, `off`: none) and the
+/// mission clearance.
+#[tauri::command]
+fn map_set_terrain(
+    map: tauri::State<'_, map_service::MapService>,
+    provider: String,
+    clearance: f32,
+) -> Result<(), String> {
+    map.set_terrain(&provider, clearance)
+}
+
+/// Ground heights at points (the cursor).
+#[tauri::command]
+async fn map_terrain_ground(
+    terrain: tauri::State<'_, terrain_service::TerrainService>,
+    points: Vec<terrain_service::LatLon>,
+) -> Result<terrain_service::GroundAnswer, String> {
+    let t = terrain.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || t.ground(&points))
+        .await
+        .map_err(|e| format!("terrain: {e}"))
+}
+
+/// The vehicle's height above ground.
+#[tauri::command]
+async fn map_terrain_vehicle(
+    terrain: tauri::State<'_, terrain_service::TerrainService>,
+    vehicle: terrain::VehicleInput,
+) -> Result<terrain_service::AglAnswer, String> {
+    let t = terrain.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || t.vehicle(vehicle))
+        .await
+        .map_err(|e| format!("terrain: {e}"))
+}
+
+/// The ground along the mission route from home.
+#[tauri::command]
+async fn map_terrain_profile(
+    terrain: tauri::State<'_, terrain_service::TerrainService>,
+    home: terrain::Home,
+    route: Vec<terrain::PlanPoint>,
+) -> Result<terrain_service::ProfileAnswer, String> {
+    let t = terrain.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || t.profile(home, &route, None))
+        .await
+        .map_err(|e| format!("terrain: {e}"))
 }
 
 /// Opens a provider's attribution link in the system browser (the map
@@ -947,6 +1025,7 @@ pub fn run() {
                 .unwrap_or_else(|_| cache_dir.join("map.json"));
             match map_service::MapService::open(&cache_dir, &config) {
                 Ok(m) => {
+                    app.manage(terrain_service::TerrainService::new(m.clone()));
                     app.manage(m);
                 }
                 Err(e) => {
@@ -1045,6 +1124,11 @@ pub fn run() {
             map_offline_cancel,
             map_offline_areas,
             map_offline_delete,
+            map_offline_plan_terrain,
+            map_set_terrain,
+            map_terrain_ground,
+            map_terrain_vehicle,
+            map_terrain_profile,
             map_open_attribution
         ])
         .run(tauri::generate_context!())

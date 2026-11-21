@@ -35,6 +35,9 @@
   // The map (FLIGHT -> Map, key 4) shares Follow and Clear trail with the
   // 3D view; its settings are SETTINGS -> MAP.
   const mapView = window.OxiMap.create($("map"), $("map-offline"));
+  const terrain = window.OxiTerrain.create();
+  mapView.setTerrain(terrain);
+  mission.setTerrain(terrain);
   const mapSettings = window.OxiMapSettings.create(mapView);
   mapView.onFollowChange = (on) => { if (mapView.visible) $("btn-follow").classList.toggle("active", on); };
   view.onFollowChange = (on) => $("btn-follow").classList.toggle("active", on);
@@ -289,6 +292,7 @@
     vehicle.update(f);
     osd.update(f);
     mission.update(f);
+    terrain.update(f);
     const scrub = $("scrub");
     scrub.max = String(history.length - 1);
     if (live) scrub.value = scrub.max;

@@ -11,6 +11,8 @@ window.OxiMapSettings = (function () {
   const $ = (id) => document.getElementById(id);
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const fmtBytes = (b) => b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.round(b / 1e3) + " kB";
+  // Encodings a provider may use; the last two make it a terrain (elevation) provider.
+  const FORMAT = { png: "png", jpeg: "jpeg", webp: "webp", "terrarium-png": "terrain: Terrarium PNG", "mapbox-rgb-png": "terrain: Terrain-RGB PNG" };
   const RULE = { forbidden: "offline download not allowed", limited: "offline download limited", allowed: "offline download allowed" };
 
   function create(mapView) {
@@ -32,6 +34,22 @@ window.OxiMapSettings = (function () {
           (s.kept_tiles ? " (" + s.kept_tiles.toLocaleString() + " in offline areas)" : "");
         $("map-cache-use").title = "Cache folder: " + settings.cache_dir;
       }
+      fillTerrain();
+    }
+
+    // SETTINGS -> MAP -> Terrain: the elevation provider heights come from.
+    function fillTerrain() {
+      const sel = $("map-terrain");
+      if (!sel || !settings) return;
+      const list = mapView.allProviders().filter((p) => p.kind === "elevation");
+      sel.innerHTML = '<option value="off">Off</option>' + list.map((p) => '<option value="' + esc(p.id) + '">' + esc(p.name) + "</option>").join("");
+      sel.value = settings.terrain_active || "off";
+    }
+    async function saveTerrain() {
+      const r = await B.mapCall("set_terrain", { provider: $("map-terrain").value, clearance: settings ? settings.clearance_m : 30 });
+      if (r.error) alert("Terrain: " + r.error);
+      await refresh();
+      if (window.OxiTerrainHub) window.OxiTerrainHub.changed();
     }
 
     async function saveOptions() {
@@ -45,7 +63,8 @@ window.OxiMapSettings = (function () {
     // ---------- providers dialog ----------
     function providerRow(p) {
       const policy = p.user ? "your own provider" : 'terms read ' + esc(p.policy_checked) + ': <span class="mono">' + esc(p.policy_url) + "</span>";
-      return '<div class="mp-row"><div><b>' + esc(p.name) + '</b> <span class="muted">' + esc(p.coverage) + ", zoom " + p.min_zoom + "-" + p.max_zoom + "</span>" +
+      const kind = p.kind === "elevation" ? ' <span class="chip">terrain, ' + esc(FORMAT[p.format] || p.format) + ", read at zoom " + p.sample_zoom + "</span>" : "";
+      return '<div class="mp-row"><div><b>' + esc(p.name) + "</b>" + kind + ' <span class="muted">' + esc(p.coverage) + ", zoom " + p.min_zoom + "-" + p.max_zoom + "</span>" +
         '<div class="muted">' + esc(p.attribution) + "</div>" +
         '<div class="muted">' + RULE[p.offline.mode] + (p.offline.mode === "limited" ? " (" + p.offline.max_tiles + " tiles)" : "") + " · " + policy + "</div></div>" +
         (p.user ? '<div class="mp-act"><button class="btn" data-edit="' + esc(p.id) + '">Edit</button><button class="btn" data-del="' + esc(p.id) + '">Delete</button></div>' : "") +
@@ -62,7 +81,7 @@ window.OxiMapSettings = (function () {
         '<div class="mp-inline"><label>Zoom <input id="mp-zmin" type="number" min="0" max="24" value="' + d.min_zoom + '"></label>' +
         '<label>to <input id="mp-zmax" type="number" min="0" max="24" value="' + d.max_zoom + '"></label>' +
         '<label>Tile <select id="mp-size"><option value="256"' + (d.tile_size === 256 ? " selected" : "") + '>256 px</option><option value="512"' + (d.tile_size === 512 ? " selected" : "") + ">512 px</option></select></label>" +
-        '<label>Format <select id="mp-fmt">' + ["png", "jpeg", "webp"].map((f) => '<option value="' + f + '"' + (d.format === f ? " selected" : "") + ">" + f + "</option>").join("") + "</select></label></div>" +
+        '<label title="A terrain encoding makes it an elevation provider (not drawn; heights read at its deepest zoom)">Format <select id="mp-fmt">' + Object.keys(FORMAT).map((f) => '<option value="' + f + '"' + (d.format === f ? " selected" : "") + ">" + FORMAT[f] + "</option>").join("") + "</select></label></div>" +
         '<label>Attribution (shown on the map) <input id="mp-attr" value="' + esc(d.attribution) + '"></label>' +
         '<label>Attribution link <input id="mp-attrurl" value="' + esc(d.attribution_url) + '" placeholder="https://..."></label>' +
         '<label title="Stored in your configuration on this computer, never shown again">Key for {key} <input id="mp-key" type="password" autocomplete="off" placeholder="' + (d.has_key ? "stored: leave empty to keep" : "only if the URL has {key}") + '"></label>' +
@@ -78,7 +97,8 @@ window.OxiMapSettings = (function () {
     }
 
     async function renderDialog() {
-      const providers = await mapView.loadProviders();
+      await mapView.loadProviders();
+      const providers = mapView.allProviders();
       await refresh();
       const user = settings ? settings.user_providers : [];
       const def = editing ? user.find((u) => u.id === editing) : null;
@@ -126,6 +146,7 @@ window.OxiMapSettings = (function () {
     $("map-dlg").addEventListener("click", (e) => { if (e.target === $("map-dlg")) $("map-dlg").hidden = true; });
     window.addEventListener("keydown", (e) => { if (e.key === "Escape") $("map-dlg").hidden = true; });
     for (const id of ["map-limit", "map-expiry", "map-network"]) $(id).addEventListener("change", saveOptions);
+    $("map-terrain").addEventListener("change", saveTerrain);
     $("map-clear").addEventListener("click", async () => {
       if (!confirm("Delete the cached map tiles? Tiles in saved offline areas are kept.")) return;
       await B.mapCall("cache_clear", { all: false });

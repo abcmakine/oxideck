@@ -619,6 +619,9 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 | `map_offline_status` / `map_offline_cancel` | - | `JobStatus` / - | progress of the current or last download |
 | `map_offline_areas` / `map_offline_delete` | - / `id: u64` | `Vec<OfflineArea>` / `Result` | forgetting an area keeps its tiles as ordinary cache tiles |
 | `map_open_attribution` | `id` | `Result<(), String>` | opens a known provider's attribution link (http/https only) in the system browser |
+| `map_offline_plan_terrain` | `area` (with `terrain: <provider id>`) | `Result<Plan, String>` | the area's terrain at the provider's sample zoom; `map_offline_start` with `terrain` downloads it after the map area |
+| `map_set_terrain` | `provider: String` (`""` first, `off`), `clearance: f32` | `Result<(), String>` | stored in `map.json` |
+| `map_terrain_ground` / `map_terrain_vehicle` / `map_terrain_profile` | `points: [{lat, lon}]` / `vehicle: VehicleInput` / `home: {lat, lon}, route: [{n, e, alt, item}]` | `GroundAnswer` / `AglAnswer` / `ProfileAnswer` | async, on the blocking pool (a tile may be fetched); unknown values come back as `null` with the reason ([map.md](map.md#terrain-elevation)) |
 
 ## Events to the webview
 

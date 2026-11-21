@@ -30,7 +30,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | [docs/ui.md](docs/ui.md) | Tabs, every VEHICLE card (parameters, messages, STATUSTEXT patterns), the render cache, the live-parameter write flow, UI conventions |
 | [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
 | [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
-| [docs/map.md](docs/map.md) | The map: providers and what their terms allow, the tile cache, offline areas, user providers, how terrain elevation would fit |
+| [docs/map.md](docs/map.md) | The map: providers and what their terms allow, the tile cache, offline areas, user providers, terrain elevation (ground heights, AGL, the mission profile's clearance check) |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
 | [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan: Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with Stop motors and the heartbeat as keep-alive (take-off on board since 2026-11-19), later gamepad flight (the device's numbers are in `ble-profiles/crazyflie-2.toml`) |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
@@ -47,7 +47,7 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
 | VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters**, **Logs** (the vehicle's flight logs: list, download to `.oxl`). `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png`, `docs/screenshots/vehicle-logs.png` |
-| SETTINGS tab | Ribbon only (the FLIGHT workspace stays): theme accent; MAP: cache limit, refresh age, *Use the network*, cache usage, *Clear cache*, *Providers* (bundled open sources and your own) |
+| SETTINGS tab | Ribbon only (the FLIGHT workspace stays): theme accent; MAP: cache limit, refresh age, *Use the network*, cache usage, *Clear cache*, *Providers* (bundled open sources and your own), *Terrain* (the elevation provider, or off) |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -298,6 +298,8 @@ end stay as they are.
 | `src-tauri/tests/preflight_and_logs.rs` | The checklist logic (missing, stale and refused data never "ready") and the log download against a fake vehicle that drops and reorders chunks, also end to end over UDP. |
 | `src-tauri/tests/ble_and_hop.rs` | BLE fragmentation, the tunnel, sticks timing, every abort path of the stick hop, and end-to-end runs through a fake carrier against a fake vehicle (pre-arm report, charging refusal, height, landing, link loss, kill; the commanded flight, the heartbeat during a parameter download, a lost ACK, `RC_NEED`). |
 | `src-tauri/tests/flight.rs` | The commanded flight state machine against a fake vehicle: answers, refusals, retries, the idle disarm, link loss, Land and Stop motors in every phase; the thrust hop (its line standing for a lost ACK, `already so`, the vehicle's own end and its reason, tilt, lost telemetry, another mode, a lost link, the overrun warning, the settings and the bench cap). |
+| `src-tauri/src/terrain.rs`, `terrain_service.rs` | Terrain elevation: elevation tiles decoded, ground heights, the mission profile and clearance check, the vehicle's height above ground; served from the map's cache ([docs/map.md](docs/map.md#terrain-elevation)). |
+| `src-tauri/tests/terrain.rs` | Terrain: encodings, tile edges, missing tiles, voids, the antimeridian, high latitudes, profiles, AGL refusals, the service from its cache; one ignored network test. |
 | `src-tauri/tests/map.rs` | Tile math, provider files and user providers, the cache (expiry, eviction, offline areas), the offline planner and download, the map service from its cache without a network; one ignored test fetching one tile per bundled provider. |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
 | `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, VEHICLE sections, status bar. |
@@ -308,6 +310,7 @@ end stay as they are.
 | `ui/js/vehicle.js` | VEHICLE tab: board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
 | `ui/js/mission.js` | MISSION tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
 | `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes and view cube. |
+| `ui/js/terrain.js` | Terrain for the page: the HUD's AGL, ground heights for the map, the mission profile ([docs/map.md](docs/map.md#terrain-elevation)). |
 | `ui/js/map.js`, `ui/js/mapsettings.js` | FLIGHT → Map (Leaflet): vehicle, home, track, plan, provider switcher, attribution, offline area panel; SETTINGS → MAP and the providers dialog. |
 | `ui/js/charts.js` | Canvas strip charts (height, climb, roll/pitch) over the last 30 s. |
 | `ui/vendor/leaflet/` | Leaflet 1.9.4 (BSD-2-Clause), unmodified: `leaflet.js`, `leaflet.css`, `LICENSE`, `KAYNAK.txt` (source, date, SHA-256). |
@@ -609,9 +612,10 @@ built (VEHICLE → Logs); they are saved as the vehicle stores them.
    (SYS_STATUS sensor bits, `prearm:` lines, the reset cause in every boot
    line: [docs/contract.md](docs/contract.md#pre-flight-checklist)) and can
    turn green; to be checked against a real board.
-3. **Map:** built (FLIGHT → Map, [docs/map.md](docs/map.md)); next: terrain
-   elevation tiles for the plan's height checks, the plan edited on the
-   map, map tiles under the 3D scene.
+3. **Map:** built (FLIGHT → Map, [docs/map.md](docs/map.md)), with terrain
+   elevation (ground heights, AGL, the plan's clearance check); next: the
+   plan edited on the map, map tiles under the 3D scene, vehicle-side
+   terrain (MAVLink TERRAIN_*).
 4. An ADR decision for the MPL-2.0 dependencies (see the licence notes
    above).
 5. Remove the shims with a real `windres`/`as` or MSVC; VERSIONINFO.

@@ -15,7 +15,7 @@
 //! asks; no `Cache-Control: no-cache` is sent, and an expired tile is asked
 //! for with `If-Modified-Since`.
 
-use crate::map_provider::{self, Provider, TileFormat, UserProvider};
+use crate::map_provider::{self, Provider, TileFormat, TileKind, UserProvider};
 use crate::tile_cache::{CacheStats, OfflineArea, TileCache};
 use crate::tile_download::{self, Job, JobState, JobStatus, Outcome, Plan};
 use crate::tile_math::{Bbox, TileId};
@@ -104,7 +104,21 @@ pub struct MapSettings {
     /// The user's own providers.
     #[serde(default)]
     pub user_providers: Vec<UserProvider>,
+    /// The elevation provider terrain heights come from: an id, empty for
+    /// the first one available, `off` for none.
+    #[serde(default)]
+    pub terrain_provider: String,
+    /// Height above ground the mission profile warns below, m.
+    #[serde(default = "default_clearance")]
+    pub clearance_m: f32,
 }
+
+fn default_clearance() -> f32 {
+    30.0
+}
+
+/// Allowed clearance, m.
+pub const CLEARANCE_M_RANGE: (f32, f32) = (0.0, 1000.0);
 
 fn default_limit() -> u32 {
     500
@@ -128,6 +142,8 @@ impl Default for MapSettings {
             expiry_days: default_expiry(),
             use_network: true,
             user_providers: Vec::new(),
+            terrain_provider: String::new(),
+            clearance_m: default_clearance(),
         }
     }
 }
@@ -143,6 +159,15 @@ impl MapSettings {
             .expiry_days
             .clamp(EXPIRY_DAYS_RANGE.0, EXPIRY_DAYS_RANGE.1);
         self.user_providers.retain(|u| u.to_provider().is_ok());
+        self.clearance_m = if self.clearance_m.is_finite() {
+            self.clearance_m
+                .clamp(CLEARANCE_M_RANGE.0, CLEARANCE_M_RANGE.1)
+        } else {
+            default_clearance()
+        };
+        if self.terrain_provider != "off" && !map_provider::valid_id(&self.terrain_provider) {
+            self.terrain_provider.clear();
+        }
         self
     }
 }
@@ -174,6 +199,14 @@ pub struct SettingsView {
     pub expiry_days_range: (u32, u32),
     /// Where the cache is.
     pub cache_dir: String,
+    /// The chosen elevation provider (`""`: the first one, `off`: none).
+    pub terrain_provider: String,
+    /// The elevation provider in use (`None`: off or none available).
+    pub terrain_active: Option<String>,
+    /// Mission clearance, m.
+    pub clearance_m: f32,
+    /// Clearance range, m.
+    pub clearance_m_range: (f32, f32),
 }
 
 /// Where a served tile came from.
@@ -362,6 +395,72 @@ impl MapService {
             limit_mb_range: LIMIT_MB_RANGE,
             expiry_days_range: EXPIRY_DAYS_RANGE,
             cache_dir: self.0.cache_dir.display().to_string(),
+            terrain_provider: s.terrain_provider.clone(),
+            terrain_active: self.terrain_provider().map(|p| p.id),
+            clearance_m: s.clearance_m,
+            clearance_m_range: CLEARANCE_M_RANGE,
+        }
+    }
+
+    /// The elevation provider terrain heights come from: the chosen one,
+    /// else the first available (bundled first); `None` when the user
+    /// turned terrain off or there is none.
+    pub fn terrain_provider(&self) -> Option<Provider> {
+        let chosen = lock(&self.0.settings).terrain_provider.clone();
+        if chosen == "off" {
+            return None;
+        }
+        let all: Vec<Provider> = self
+            .providers()
+            .into_iter()
+            .filter(|p| p.kind == TileKind::Elevation)
+            .collect();
+        all.iter()
+            .find(|p| p.id == chosen)
+            .or_else(|| all.first())
+            .cloned()
+    }
+
+    /// Chooses the elevation provider (`""`: the first, `off`: none) and
+    /// the mission clearance, and stores them.
+    ///
+    /// # Errors
+    /// An unknown provider, or the settings cannot be written.
+    pub fn set_terrain(&self, provider: &str, clearance_m: f32) -> Result<(), String> {
+        let known = provider.is_empty()
+            || provider == "off"
+            || self
+                .providers()
+                .iter()
+                .any(|p| p.id == provider && p.kind == TileKind::Elevation);
+        if !known {
+            return Err(format!("no elevation provider {provider}"));
+        }
+        let s = {
+            let mut s = lock(&self.0.settings);
+            s.terrain_provider = provider.to_string();
+            s.clearance_m = clearance_m;
+            *s = s.clone().sanitized();
+            s.clone()
+        };
+        self.save_settings(&s)
+    }
+
+    /// A tile's bytes for the back end itself (elevation tiles): from the
+    /// cache (expired too), or, with `fetch`, the way the map gets a tile
+    /// (fresh from the cache, else fetched and stored, within the
+    /// provider's connection limit; an expired tile when offline).
+    ///
+    /// # Errors
+    /// Not cached and not fetched, with the reason.
+    pub fn tile_bytes(&self, p: &Provider, t: TileId, fetch: bool) -> Result<Vec<u8>, String> {
+        if !fetch {
+            let c = lock(&self.0.cache).get(&p.id, t, now_s(), u64::MAX);
+            return c.map(|c| c.data).ok_or_else(|| "not in the cache".into());
+        }
+        match self.obtain(p, t, false)? {
+            Some(s) => Ok(s.body),
+            None => Err("not in the cache".into()),
         }
     }
 
@@ -603,11 +702,66 @@ impl MapService {
         min_zoom: u8,
         max_zoom: u8,
     ) -> Result<Plan, String> {
+        self.start_download_with(provider, bbox, min_zoom, max_zoom, None)
+            .map(|(p, _)| p)
+    }
+
+    /// What downloading the terrain of `bbox` from elevation provider
+    /// `terrain` would do: its sample zoom only, through the same planner
+    /// and caps as a map area.
+    ///
+    /// # Errors
+    /// Unknown provider, or not an elevation provider.
+    pub fn plan_terrain(&self, terrain: &str, bbox: Bbox) -> Result<Plan, String> {
+        let p = self
+            .provider(terrain)
+            .filter(|p| p.kind == TileKind::Elevation)
+            .ok_or_else(|| format!("no elevation provider {terrain}"))?;
+        self.plan(terrain, bbox, p.sample_zoom, p.sample_zoom)
+    }
+
+    /// As [`Self::start_download`], and then, when the map area is done,
+    /// the terrain of the same area from elevation provider `terrain` (its
+    /// sample zoom) as a second offline area. Both plans must pass, and
+    /// together stay within [`map_provider::MAX_JOB_TILES`].
+    ///
+    /// # Errors
+    /// As [`Self::start_download`], or the terrain plan refuses.
+    pub fn start_download_with(
+        &self,
+        provider: &str,
+        bbox: Bbox,
+        min_zoom: u8,
+        max_zoom: u8,
+        terrain: Option<&str>,
+    ) -> Result<(Plan, Option<Plan>), String> {
         if !lock(&self.0.settings).use_network {
             return Err("\"Use the network\" is off in SETTINGS".into());
         }
         let plan = self.plan(provider, bbox, min_zoom, max_zoom)?;
         let p = self.provider(provider).ok_or("unknown provider")?;
+        let second = match terrain {
+            Some(t) => {
+                let tp = self.plan_terrain(t, bbox)?;
+                if !tp.ok {
+                    return Err(format!(
+                        "terrain: {}",
+                        tp.note.clone().unwrap_or_else(|| "not allowed".into())
+                    ));
+                }
+                if plan.tiles.saturating_add(tp.tiles) > map_provider::MAX_JOB_TILES {
+                    return Err(format!(
+                        "{} map and {} terrain tiles: at most {} per download",
+                        plan.tiles,
+                        tp.tiles,
+                        map_provider::MAX_JOB_TILES
+                    ));
+                }
+                let terrain_p = self.provider(t).ok_or("unknown provider")?;
+                Some((tp, terrain_p))
+            }
+            None => None,
+        };
         let mut slot = lock(&self.0.job);
         if slot
             .as_ref()
@@ -632,11 +786,43 @@ impl MapService {
         *slot = Some(job);
         drop(slot);
         let svc = self.clone();
+        let terrain_plan = second.as_ref().map(|(tp, _)| tp.clone());
         std::thread::Builder::new()
             .name("map-download".into())
-            .spawn(move || svc.run_download(&p, area_id))
+            .spawn(move || {
+                svc.run_download(&p, area_id);
+                if let Some((tp, terrain_p)) = second {
+                    svc.chain_download(&tp, &terrain_p, bbox);
+                }
+            })
             .map_err(|e| e.to_string())?;
-        Ok(plan)
+        Ok((plan, terrain_plan))
+    }
+
+    /// Runs a second download (the terrain of the area) after the first
+    /// finished; not when it was cancelled or stopped.
+    fn chain_download(&self, plan: &Plan, p: &Provider, bbox: Bbox) {
+        let first_done = lock(&self.0.job)
+            .as_ref()
+            .is_some_and(|j| j.status().state == JobState::Done);
+        if !first_done {
+            return;
+        }
+        let Some(job) = Job::new(plan) else { return };
+        let Ok(area_id) = lock(&self.0.cache).add_area(OfflineArea {
+            id: 0,
+            provider: p.id.clone(),
+            bbox: plan.bbox.unwrap_or(bbox),
+            min_zoom: plan.min_zoom,
+            max_zoom: plan.max_zoom,
+            created_s: now_s(),
+            tiles: plan.tiles,
+        }) else {
+            return;
+        };
+        *lock(&self.0.last_status) = job.status().clone();
+        *lock(&self.0.job) = Some(job);
+        self.run_download(p, area_id);
     }
 
     fn run_download(&self, p: &Provider, area_id: u64) {

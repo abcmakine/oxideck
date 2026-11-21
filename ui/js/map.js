@@ -9,6 +9,11 @@
 // data (map-providers/*.toml plus the user's own, SETTINGS -> MAP); nothing
 // here is specific to one. The attribution of the shown provider is always
 // on the map (bottom right); its link opens in the system browser.
+//
+// Terrain (terrain.js, the back end's terrain.rs): the ground under the
+// cursor and under the vehicle, bottom left, with the terrain provider's
+// name (its attribution on hover, its link on click); the offline panel can
+// add the area's terrain tiles to a download.
 "use strict";
 
 window.OxiMap = (function () {
@@ -25,11 +30,13 @@ window.OxiMap = (function () {
 
   function create(el, panel) {
     const B = window.OxiBridge, L = window.L;
-    let map = null, layer = null, providers = [], providerId = load("oxideck.map.provider");
+    let map = null, layer = null, providers = [], all = [], providerId = load("oxideck.map.provider");
     let follow = true, visible = false, opts = { trail: true, mission: true };
     let vehicle = null, heading = 0, home = null, route = [];
     const track = [];
     let trackLine, vehicleMarker, homeMarker, missionLine, missionMarks, areaRects, noFix;
+    let terrain = null, groundBox = null, cursorText = "", groundTimer = 0, groundSeq = 0;
+    const CURSOR_MIN_ZOOM = 10; // no cursor heights on a world view (each one may cost a tile)
     const api = { onFollowChange: null };
 
     // ---------- the map ----------
@@ -67,8 +74,52 @@ window.OxiMap = (function () {
       noFix.className = "map-nofix";
       noFix.textContent = "No position from the vehicle (GLOBAL_POSITION_INT with a fix)";
       el.appendChild(noFix);
+      groundBox = document.createElement("div");
+      groundBox.className = "map-ground";
+      groundBox.hidden = true;
+      groundBox.addEventListener("click", (e) => {
+        if (!e.target.closest("[data-terrain-link]") || !terrain) return;
+        e.preventDefault();
+        terrain.openAttribution();
+      });
+      el.appendChild(groundBox);
+      map.on("mousemove", (e) => cursorGround(e.latlng));
+      map.on("mouseout", () => { clearTimeout(groundTimer); groundSeq++; cursorText = ""; showGround(); });
       setLayer(providerId);
       return true;
+    }
+
+    // ---------- terrain readout ----------
+    function unknownHtml(why) { return '<span class="muted" title="' + esc(why || "not known") + '">-</span>'; }
+    function showGround() {
+      if (!groundBox || !terrain) return;
+      const info = terrain.info();
+      const v = terrain.vehicle();
+      let h = "";
+      if (cursorText) h += "<div><span>Ground at cursor</span><b>" + cursorText + "</b></div>";
+      if (vehicle) {
+        h += "<div><span>Ground under vehicle</span><b>" + (v && v.ground_m != null ? Math.round(v.ground_m) + " m" : unknownHtml(v && v.why)) + "</b></div>";
+        h += "<div><span>Above ground</span><b>" + (v && v.agl_m != null ? v.agl_m.toFixed(0) + " m" : unknownHtml(v && v.why)) + "</b></div>";
+      }
+      if (!h) { groundBox.hidden = true; return; }
+      h += info
+        ? '<a href="#" data-terrain-link title="' + esc(info.attribution) + '">Terrain: ' + esc(info.name) + "</a>"
+        : '<span class="muted">Terrain off (SETTINGS → MAP)</span>';
+      groundBox.innerHTML = h;
+      groundBox.hidden = false;
+    }
+    function cursorGround(ll) {
+      if (!terrain) return;
+      clearTimeout(groundTimer);
+      if (map.getZoom() < CURSOR_MIN_ZOOM) { cursorText = '<span class="muted">zoom in</span>'; showGround(); return; }
+      groundTimer = setTimeout(async () => {
+        const seq = ++groundSeq;
+        const r = await terrain.ground(ll.lat, ll.lng);
+        if (seq !== groundSeq) return; // a newer position was asked, or the cursor left
+        const p = r.value && r.value.points[0];
+        cursorText = r.error ? unknownHtml(r.error) : p && p.m != null ? Math.round(p.m) + " m" : unknownHtml(p && p.text);
+        showGround();
+      }, 200);
     }
 
     function provider(id) { return providers.find((p) => p.id === id) || null; }
@@ -154,9 +205,26 @@ window.OxiMap = (function () {
       const lo = panel.querySelector("#mo-zmin"), hi = panel.querySelector("#mo-zmax");
       return { lo: Number(lo && lo.value), hi: Number(hi && hi.value) };
     }
-    function areaArgs() {
+    let withTerrain = load("oxideck.map.offlineTerrain") !== "0", terrainPlan = null, expectTerrain = null;
+    function terrainId() { const i = terrain && terrain.info(); return i ? i.id : null; }
+    function areaArgs(withT) {
       const b = map.getBounds(), z = zoomInputs();
-      return { area: { provider: providerId, south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast(), min_zoom: z.lo, max_zoom: z.hi } };
+      const area = { provider: providerId, south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast(), min_zoom: z.lo, max_zoom: z.hi };
+      if (withT && terrainId()) area.terrain = terrainId();
+      return { area };
+    }
+    async function replanTerrain() {
+      const box = panel.querySelector("#mo-tplan");
+      terrainPlan = null;
+      if (!box) return;
+      if (!withTerrain) { box.textContent = ""; return; }
+      const r = await B.mapCall("offline_plan_terrain", areaArgs(true));
+      if (r.error) { box.innerHTML = '<span class="bad">' + esc(r.error) + "</span>"; return; }
+      terrainPlan = r.value;
+      const p = r.value;
+      box.innerHTML = p.ok
+        ? p.tiles.toLocaleString() + " terrain tiles at zoom " + p.min_zoom + ", about " + fmtBytes(p.est_bytes) + ", up to " + fmtTime(p.est_seconds)
+        : '<span class="bad">' + esc(p.note || "not possible") + "</span>";
     }
     function renderPanel() {
       const p = provider(providerId);
@@ -172,12 +240,15 @@ window.OxiMap = (function () {
         '<div class="mo-zoom"><label>Zoom <input id="mo-zmin" type="number" min="' + p.min_zoom + '" max="' + p.max_zoom + '" value="' + Math.max(p.min_zoom, Math.min(p.max_zoom, z) - 4) + '"></label>' +
         '<label>to <input id="mo-zmax" type="number" min="' + p.min_zoom + '" max="' + p.max_zoom + '" value="' + Math.max(p.min_zoom, Math.min(p.max_zoom, z)) + '"></label></div>' +
         '<div id="mo-plan" class="mo-plan">…</div>' +
+        (terrainId() ? '<label class="mo-terrain" title="Also download the terrain heights of the area (one zoom) as a second saved area, within the terrain provider\'s own limits"><input type="checkbox" id="mo-with-terrain"' + (withTerrain ? " checked" : "") + "> Also terrain heights</label><div id=\"mo-tplan\" class=\"mo-why\"></div>" : "") +
         '<div class="mo-btns"><button class="btn primary" id="mo-start">Download</button><button class="btn" id="mo-cancel" hidden>Cancel</button></div>' +
         '<div id="mo-progress" hidden><div class="bar"><i id="mo-bar" style="width:0%"></i></div><div id="mo-count" class="mo-why"></div></div>' +
         '<div class="hop-head mo-sub">SAVED AREAS</div><div id="mo-areas"></div>';
       panel.querySelector("#mo-close").addEventListener("click", () => showPanel(false));
       panel.querySelector("#mo-zmin").addEventListener("input", replan);
       panel.querySelector("#mo-zmax").addEventListener("input", replan);
+      const wt = panel.querySelector("#mo-with-terrain");
+      if (wt) wt.addEventListener("change", () => { withTerrain = wt.checked; store("oxideck.map.offlineTerrain", withTerrain ? "1" : "0"); replan(); });
       panel.querySelector("#mo-start").addEventListener("click", start);
       panel.querySelector("#mo-cancel").addEventListener("click", () => B.mapCall("offline_cancel"));
       replan();
@@ -189,7 +260,8 @@ window.OxiMap = (function () {
       planTimer = setTimeout(async () => {
         if (!map || panel.hidden) return;
         const box = panel.querySelector("#mo-plan");
-        const r = await B.mapCall("offline_plan", areaArgs());
+        replanTerrain();
+        const r = await B.mapCall("offline_plan", areaArgs(false));
         plan = r.value || null;
         if (!box) return;
         if (r.error) { box.innerHTML = '<div class="mo-note bad">' + esc(r.error) + "</div>"; return; }
@@ -206,8 +278,10 @@ window.OxiMap = (function () {
     }
     let running = false;
     async function start() {
-      const r = await B.mapCall("offline_start", areaArgs());
+      const withT = !!(withTerrain && terrainPlan && terrainPlan.ok);
+      const r = await B.mapCall("offline_start", areaArgs(withT));
       if (r.error) { const box = panel.querySelector("#mo-plan"); if (box) box.insertAdjacentHTML("beforeend", '<div class="mo-note bad">' + esc(r.error) + "</div>"); return; }
+      expectTerrain = withT ? terrainId() : null;
       pollStatus();
     }
     async function pollStatus() {
@@ -223,7 +297,8 @@ window.OxiMap = (function () {
         prog.hidden = s.state === "idle";
         const pct = s.total ? (100 * s.done / s.total) : 0;
         panel.querySelector("#mo-bar").style.width = pct.toFixed(1) + "%";
-        const label = { running: "Downloading", done: "Done", cancelled: "Cancelled", failed: "Stopped", idle: "" }[s.state];
+        const label = { running: "Downloading", done: "Done", cancelled: "Cancelled", failed: "Stopped", idle: "" }[s.state] +
+          (s.provider && !provider(s.provider) ? " (terrain)" : "");
         panel.querySelector("#mo-count").textContent = label + ": " + s.done.toLocaleString() + " of " + s.total.toLocaleString() +
           " (" + s.fetched + " fetched, " + s.skipped + " already cached, " + s.failed + " failed, " + fmtBytes(s.bytes) + ")" +
           (s.message ? " - " + s.message : "");
@@ -231,8 +306,11 @@ window.OxiMap = (function () {
         const st = panel.querySelector("#mo-start");
         st.disabled = running || !(plan && plan.ok);
       }
-      if (wasRunning && !running) { loadAreas(); replan(); }
-      if (running) poll = setTimeout(pollStatus, 500);
+      // The terrain part starts right after the map part is done.
+      const terrainNext = !running && !!expectTerrain && s.state === "done" && s.provider !== expectTerrain;
+      if (!running && !terrainNext) expectTerrain = null;
+      if (wasRunning && !running && !terrainNext) { loadAreas(); replan(); }
+      if (running || terrainNext) poll = setTimeout(pollStatus, 500);
     }
     async function loadAreas() {
       const r = await B.mapCall("offline_areas");
@@ -283,12 +361,15 @@ window.OxiMap = (function () {
       // Providers from the back end (bundled, then the user's).
       async loadProviders() {
         const r = await B.mapCall("providers");
-        providers = (r.value || []).filter((p) => p.kind === "image");
+        all = r.value || [];
+        providers = all.filter((p) => p.kind === "image");
         if (!provider(providerId)) providerId = providers.length ? providers[0].id : null;
         if (map) setLayer(providerId);
         return providers;
       },
       providers() { return providers; },
+      // Every provider, terrain (elevation) ones too.
+      allProviders() { return all; },
       provider() { return providerId; },
       setProvider(id) { setLayer(id); },
       // A frame (live or from history). The track grows only from live frames.
@@ -307,6 +388,8 @@ window.OxiMap = (function () {
         draw();
       },
       setMission(points) { route = points || []; drawMission(); },
+      // The terrain hub (terrain.js): ground under the cursor and the vehicle.
+      setTerrain(t) { terrain = t; t.onChange(() => { if (visible) showGround(); }); },
       layers(o) { opts = Object.assign(opts, o); drawMission(); draw(); },
       clearTrail() { track.length = 0; draw(); },
       setFollow,

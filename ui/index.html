@@ -163,6 +163,9 @@
           <span class="rfield map-use">Cached<b id="map-cache-use">-</b></span>
           <button class="rbtn" id="map-clear" title="Delete the cached tiles (saved offline areas are kept)"><i class="ic ic-erase"></i><span>Clear cache</span></button>
           <button class="rbtn" id="map-provs" title="Map providers: the bundled open sources, what their terms allow, and your own"><i class="ic ic-sliders"></i><span>Providers</span></button>
+          <label class="rfield" title="Where terrain heights come from (ground under the cursor and the vehicle, height above ground, the mission profile). Off: no terrain request leaves the computer">Terrain
+            <select id="map-terrain"><option value="off">Off</option></select>
+          </label>
         </div>
         <div class="rlabel">MAP</div>
       </div>
@@ -205,6 +208,7 @@
         <div class="hud-row"><span>G/S</span><b id="hud-gs">0.0</b><small>m/s</small></div>
         <div class="hud-row"><span>HDG</span><b id="hud-hdg">000</b><small>°</small></div>
         <div class="hud-row" title="Distance and bearing from the vehicle to home"><span>HOME</span><b id="hud-home">0</b><small id="hud-homedir">m</small></div>
+        <div class="hud-row" id="hud-agl-row" title="Height above ground from the terrain model"><span>AGL</span><b id="hud-agl">-</b><small>m</small></div>
       </div>
       <div id="compass" title="Heading"><div id="compass-tape"></div><i></i></div>
       <svg id="horizon" viewBox="-50 -50 100 100" aria-label="Attitude">
@@ -296,7 +300,9 @@
         <div class="overlay bl" id="mi-hint"></div>
       </div>
       <div class="mprofile">
-        <div class="tl-head">HEIGHT PROFILE <span class="muted">above home, along the track</span></div>
+        <div class="tl-head">HEIGHT PROFILE <span class="muted">above home, along the track</span>
+          <label class="mi-clear-in" title="Height above ground a leg must keep (terrain model); legs below it are flagged in CHECKS">Clearance <input id="mi-clearance" type="number" min="0" max="1000" step="5" value="30"> m</label>
+          <span class="mi-terrain" id="mi-terrain"></span></div>
         <canvas id="mi-profile"></canvas>
       </div>
     </section>
@@ -510,6 +516,7 @@
 <script src="js/mission.js"></script>
 <script src="js/vehicle.js"></script>
 <script src="js/osd.js"></script>
+<script src="js/terrain.js"></script>
 <script src="js/map.js"></script>
 <script src="js/mapsettings.js"></script>
 <script src="js/app.js"></script>

@@ -2466,6 +2466,7 @@ dependencies = [
  "btleplug",
  "futures-util",
  "mavlink",
+ "png",
  "rfd",
  "serde",
  "serde_json",

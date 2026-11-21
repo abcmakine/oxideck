@@ -52,7 +52,7 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — | none: needs `oxi-log` access from CI |
 | GCS log (.tlog + events) | — | — | works |
 | AI interface (MCP, read-only) | — | — | works |
-| Map (lat/lon tiles) | — | GLOBAL_POSITION_INT, HOME_POSITION | works: FLIGHT → Map with provider list, tile cache and offline areas ([map.md](map.md)); terrain elevation not built |
+| Map (lat/lon tiles) | — | GLOBAL_POSITION_INT, HOME_POSITION | works: FLIGHT → Map with provider list, tile cache and offline areas ([map.md](map.md)); terrain elevation: ground heights, AGL, mission clearance check ([map.md](map.md#terrain-elevation)) |
 | Calibration | accelerometer (six sides) and gyro: yes; compass and level trim: no | PREFLIGHT_CALIBRATION, STATUSTEXT progress | works (VEHICLE → Sensors); compass and level: none |
 | DShot / motor test | yes (ADR-0015) | DO_MOTOR_TEST, SERVO_OUTPUT_RAW | works (VEHICLE → Motors, with live outputs) |
 | Analog OSD layout (MAX7456) | yes (ADR-0027, E21) | parameters of component 157 | built, host-tested only (VEHICLE → Video / OSD) |
@@ -134,9 +134,10 @@ first flight, first.
   for confirmation).
 - **Flashing from OxiDeck**: firmware + board image + `fwstamp` check
   through DFU; today dfu-util runs outside the app.
-- **Map**: built ([map.md](map.md)). Next: terrain elevation tiles and
-  height-above-ground checks in the plan; editing the plan on the map;
-  an open aerial source outside the US if one qualifies.
+- **Map**: built ([map.md](map.md)), with terrain elevation (ground
+  heights, AGL, the plan's clearance check). Next: editing the plan on the
+  map; an open aerial source outside the US if one qualifies; vehicle-side
+  terrain (MAVLink TERRAIN_*, [map.md](map.md#vehicle-side-terrain-not-built)).
 
 ## Known gaps found while checking
 

@@ -30,39 +30,54 @@ pub const BUNDLED: &[(&str, &str)] = &[
         "usgs-imagery.toml",
         include_str!("../../map-providers/usgs-imagery.toml"),
     ),
+    (
+        "aws-terrain-terrarium.toml",
+        include_str!("../../map-providers/aws-terrain-terrarium.toml"),
+    ),
 ];
 
 /// Most tiles one offline download may hold, whatever the provider allows
 /// (about 1 GB of typical raster tiles).
 pub const MAX_JOB_TILES: u64 = 50_000;
 
-/// What a provider's tiles hold. Only map images today; terrain elevation
-/// would be a second kind with its own formats (`docs/map.md`, "Terrain
-/// elevation later").
+/// What a provider's tiles hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TileKind {
     /// A picture to draw (street map, topographic map, aerial imagery).
     Image,
+    /// Terrain heights, encoded in the pixels (never drawn; read by
+    /// `terrain.rs`, `docs/map.md` "Terrain elevation").
+    Elevation,
 }
 
 /// How a tile is encoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
 pub enum TileFormat {
     /// PNG.
+    #[serde(rename = "png")]
     Png,
     /// JPEG.
+    #[serde(rename = "jpeg")]
     Jpeg,
     /// WebP.
+    #[serde(rename = "webp")]
     Webp,
+    /// Elevation in an RGB PNG, Terrarium encoding:
+    /// `h = R * 256 + G + B / 256 - 32768` metres.
+    #[serde(rename = "terrarium-png")]
+    TerrariumPng,
+    /// Elevation in an RGB PNG, Mapbox Terrain-RGB encoding:
+    /// `h = -10000 + (R * 65536 + G * 256 + B) * 0.1` metres.
+    #[serde(rename = "mapbox-rgb-png")]
+    MapboxRgbPng,
 }
 
 impl TileFormat {
     /// File extension in the cache.
     pub fn ext(self) -> &'static str {
         match self {
-            Self::Png => "png",
+            Self::Png | Self::TerrariumPng | Self::MapboxRgbPng => "png",
             Self::Jpeg => "jpg",
             Self::Webp => "webp",
         }
@@ -71,9 +86,17 @@ impl TileFormat {
     /// MIME type served to the map view.
     pub fn mime(self) -> &'static str {
         match self {
-            Self::Png => "image/png",
+            Self::Png | Self::TerrariumPng | Self::MapboxRgbPng => "image/png",
             Self::Jpeg => "image/jpeg",
             Self::Webp => "image/webp",
+        }
+    }
+
+    /// What tiles in this format hold.
+    pub fn kind(self) -> TileKind {
+        match self {
+            Self::Png | Self::Jpeg | Self::Webp => TileKind::Image,
+            Self::TerrariumPng | Self::MapboxRgbPng => TileKind::Elevation,
         }
     }
 
@@ -156,6 +179,9 @@ pub struct Provider {
     pub max_zoom: u8,
     /// Tile edge, pixels.
     pub tile_size: u16,
+    /// Elevation: the zoom heights are read at (the deepest zoom for an
+    /// image provider).
+    pub sample_zoom: u8,
     /// Attribution shown on the map, always.
     pub attribution: String,
     /// Where the attribution links to.
@@ -194,6 +220,8 @@ struct RawFile {
     min_zoom: u8,
     max_zoom: u8,
     tile_size: u16,
+    #[serde(default)]
+    sample_zoom: Option<u8>,
     attribution: String,
     attribution_url: String,
     coverage: String,
@@ -290,6 +318,24 @@ impl Provider {
         let r: RawFile = toml::from_str(text).map_err(|e| fail(e.to_string()))?;
         check_url(&r.url, &r.subdomains).map_err(fail)?;
         check_zoom(r.min_zoom, r.max_zoom, r.tile_size).map_err(fail)?;
+        if r.format.kind() != r.kind {
+            return Err(fail(format!(
+                "format {:?} does not hold kind {:?} tiles",
+                r.format, r.kind
+            )));
+        }
+        let sample_zoom = match (r.kind, r.sample_zoom) {
+            (TileKind::Image, None) => r.max_zoom,
+            (TileKind::Image, Some(_)) => {
+                return Err(fail("sample_zoom is for elevation providers".into()));
+            }
+            (TileKind::Elevation, Some(z)) if (r.min_zoom..=r.max_zoom).contains(&z) => z,
+            (TileKind::Elevation, _) => {
+                return Err(fail(
+                    "an elevation provider needs sample_zoom within its zoom range".into(),
+                ));
+            }
+        };
         if r.name.trim().is_empty() || r.attribution.trim().is_empty() {
             return Err(fail("name and attribution must not be empty".into()));
         }
@@ -323,6 +369,7 @@ impl Provider {
             min_zoom: r.min_zoom,
             max_zoom: r.max_zoom,
             tile_size: r.tile_size,
+            sample_zoom,
             attribution: r.attribution,
             attribution_url: r.attribution_url,
             coverage: r.coverage,
@@ -392,7 +439,8 @@ pub struct UserProvider {
     /// 256 or 512.
     #[serde(default = "default_tile_size")]
     pub tile_size: u16,
-    /// Image encoding.
+    /// Encoding: an image format, or an elevation encoding (which makes it
+    /// an elevation provider, read at its deepest zoom).
     #[serde(default = "default_format")]
     pub format: TileFormat,
     /// Shown on the map, always.
@@ -464,13 +512,14 @@ impl UserProvider {
         Ok(Provider {
             id: self.id.clone(),
             name: self.name.trim().to_string(),
-            kind: TileKind::Image,
+            kind: self.format.kind(),
             format: self.format,
             url: self.url.clone(),
             subdomains,
             min_zoom: self.min_zoom,
             max_zoom: self.max_zoom,
             tile_size: self.tile_size,
+            sample_zoom: self.max_zoom,
             attribution: self.attribution.trim().to_string(),
             attribution_url: self.attribution_url.trim().to_string(),
             coverage: "user-defined".into(),

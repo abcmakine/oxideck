@@ -47,6 +47,9 @@ toml = { version = "1", default-features = false, features = ["std", "parse", "s
 # rustls/ring (ring needs a C compiler this toolchain does not have) and no
 # bundled root list (webpki-root-certs is CDLA-Permissive-2.0).
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+# Decodes elevation tiles (Terrarium / Terrain-RGB PNG; MIT OR Apache-2.0,
+# pure Rust). Already in the tree through Tauri's icon handling.
+png = "0.18"
 
 # The native "Save as" dialog for a downloaded vehicle log (MIT): on Windows
 # it only calls the system's IFileSaveDialog through windows-sys, which

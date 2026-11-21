@@ -27,6 +27,9 @@ fn typical_bytes(format: TileFormat) -> u64 {
         TileFormat::Png => 20_000,
         TileFormat::Jpeg => 25_000,
         TileFormat::Webp => 15_000,
+        // Elevation PNGs are noisy in the low bits: about 50 kB (a
+        // Terrarium tile at zoom 12-13).
+        TileFormat::TerrariumPng | TileFormat::MapboxRgbPng => 50_000,
     }
 }
 
