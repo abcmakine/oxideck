@@ -1,6 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # The map
 
+Terrain elevation (ground heights, height above ground, the mission
+profile's clearance check) is in [Terrain elevation](#terrain-elevation).
+
 FLIGHT → **Map** (navbar button, key 4) shows the vehicle, its home, the
 flown track and the MISSION plan on a real map. Tiles come from a list of
 providers the user chooses from, are kept in a local cache, and an area can
@@ -164,31 +167,130 @@ not part of the cache path.
 
 ![Providers](screenshots/map-providers.png)
 
-## Terrain elevation later
+## Terrain elevation
 
-Not built. A later package (terrain profile and height-above-ground checks
-in the MISSION plan) would add elevation tiles without restructuring:
+The map's second step: ground heights from an **elevation provider**, a
+provider file like the tile providers, with `kind = "elevation"`. Ground
+station side only; the vehicle knows nothing of it.
 
-- **Provider definitions**: elevation sources (Terrarium or Mapbox
-  Terrain-RGB encoded PNG, or raw formats) get `kind = "elevation"` and a
-  `format` naming the encoding (for example `terrarium-png`). That is a new
-  value of the `TileKind` and `TileFormat` enums in `map_provider.rs`;
-  the file layout, the URL template, the zoom range, the attribution and
-  the offline rules stay as they are. The map's layer list already shows
-  only `kind == "image"`; elevation providers would be chosen in the plan
-  view, not drawn.
-- **Cache**: it does not know what a tile holds. Elevation tiles are
-  another provider id under `tiles/`, keyed by z/x/y like images, with the
-  same expiry, size limit and offline areas (downloading the plan's area at
-  one elevation zoom is the same planner call). Only the `Content-Type`
-  check in `map_service.rs` would accept the elevation encoding's type.
-- **Use**: a decoder (pure, unit-tested: tile pixel → metres) and a
-  sampler (lat/lon → bilinear height from the cached tile at a chosen
-  zoom) on the back end, exposed as a command that returns heights along a
-  path; the MISSION tab's height profile draws the ground under the route
-  and flags legs below a clearance. Sources need the same terms check as
-  above (open candidates to check: AWS Terrain Tiles / Mapzen Terrarium,
-  Copernicus DEM derived tiles).
+### What it shows
+
+| Where | What | Shown only when |
+|---|---|---|
+| FLIGHT → Map, bottom left | *Ground at cursor* (model height, m), *Ground under vehicle*, *Above ground*, and the terrain provider's name (its full attribution on hover, its link on click) | Cursor: map zoom 10 or more (each reading may cost a tile). Vehicle rows: a position fix |
+| HUD, all views | *AGL*: the vehicle's height above ground, about once a second; the tooltip says how it is made, or why there is none | See "Height above ground" below; otherwise `-` |
+| MISSION → height profile | The ground under the track (brown), the clearance above it (dashed), each item's height above ground, the track in red where it comes below the clearance, a grey band where the ground is not known; *Clearance* (m) in the profile header; the provider's name and attribution | A home position (from the vehicle) and a terrain provider |
+| MISSION → CHECKS | One red line per leg below the clearance (its lowest height above ground and where), one warning per leg with unknown terrain ("not checked there"), or "every leg stays at least N m above the terrain model". Take-off and landing (climbs in place) are not checked | As above; otherwise a warning says why terrain is not checked |
+| MISSION → item | *Above ground: N m (terrain +M m from home)*, or *not known* with the reason | As above |
+| SETTINGS → MAP | *Terrain*: the elevation provider, or *Off* (then no terrain request leaves the computer) | |
+| Layers → *Offline area…* | *Also terrain heights*: the area's terrain tiles at the provider's sample zoom, with their own count, size and time | A terrain provider |
+
+### Height references, and when a number is not shown
+
+Everything is computed in the back end (`terrain.rs`); the page shows what
+comes back and **shows nothing rather than a number it cannot back**.
+
+- **Ground height** at a point: bilinear between the four model pixel
+  centres around it, at the provider's `sample_zoom`. Unknown (no number)
+  when a tile needed is not cached and cannot be fetched, a pixel is a void
+  (Terrarium fill values; anything outside -12 000..9 000 m; a transparent
+  pixel) or the point is past 85.05° N/S (the Web Mercator edge). Points
+  near a tile edge read the neighbouring tile; longitudes wrap at the
+  antimeridian.
+- **Mission plan**: its heights are **above home**, as the MISSION tab plans
+  them. The ground is put on the same axis with the model's height at home:
+  `ground above home = model(point) - model(home)`, `height above ground =
+  planned height above home - ground above home`. The model's datum (EGM96
+  geoid for SRTM) cancels out. North/east are turned into latitude/longitude
+  with the map's constant (111 320 m per degree), as the map draws the plan.
+  The route is sampled about once per model pixel (at least 5 m apart, at
+  most 3 000 samples); both ends of a leg count.
+- **The vehicle's height above ground**: `AGL = the vehicle's height above
+  home + model(home) - model(under the vehicle)`. The height above home is
+  the frame's height, `-z` of `LOCAL_POSITION_NED` or
+  `GLOBAL_POSITION_INT.relative_alt` (not the AMSL altitude: GPS altitude
+  and the model's absolute heights each carry errors of metres to tens of
+  metres; the difference of two model heights near each other is better).
+  **Not shown** when: there is no fix, no height, no home, a model height
+  is unknown, or the home may not be where the height counts from on the
+  ground. The home is trusted when it is the vehicle's own `HOME_POSITION`,
+  or the session's first fix taken while the vehicle was disarmed at about
+  zero height; a home taken in flight (OxiDeck connected to a flying
+  vehicle without `HOME_POSITION`) gives no AGL. An autopilot whose local
+  origin is not its home would make the value wrong by that difference.
+- **What the model is not**: bare-earth heights at 15-30 m resolution
+  (finer where national models exist), blended from several sources; no
+  trees, buildings or masts, narrow ridges are smoothed. The clearance has
+  to cover that. Not for landing or terrain following.
+
+### Tiles: the same cache, the same rules
+
+- Elevation tiles go through the map's cache (`tiles/<provider>/z/x/y.png`,
+  same expiry, size limit, offline areas, "Use the network") and its fetch
+  (User-Agent, the provider's connection limit). An expired tile is still
+  used without a network.
+- So that a moving cursor or a long plan never turns into a burst of
+  requests: a ground-height request (cursor, vehicle) may fetch at most 2
+  new tiles, a profile 24; a tile that failed is not asked for again for
+  30 s; cursor readings wait 200 ms after the mouse stops; the vehicle is
+  asked about once a second. Decoded tiles stay in memory (the last 48).
+  A profile that hit those limits says so ("some tiles missing") and its
+  unknown parts are warned about, never passed.
+- **Offline areas**: *Also terrain heights* plans the visible area at the
+  provider's sample zoom through the same planner (refusal, the provider's
+  cap, its pace); the download starts after the map area is done, as a
+  second saved area. Both must pass, and together stay within the
+  50 000-tile cap.
+
+### Bundled terrain provider
+
+Only open sources, and only those whose terms allow use from a desktop
+application with attribution and without a key. Terms read on
+**2026-11-21**:
+
+| Provider (id) | Data | Pages read | What they say | Offline download in OxiDeck |
+|---|---|---|---|---|
+| Terrain Tiles on AWS Open Data (`aws-terrain-terrarium`) | Terrarium-encoded PNG, Web Mercator, z0-15, read at z13 (about 15-19 m per pixel); built by Mapzen from SRTM, 3DEP (NED), GMTED2010, ETOPO1, EU-DEM, ArcticDEM and national models (Australia, Austria, Canada, Mexico, New Zealand, Norway, UK) | <https://registry.opendata.aws/terrain-tiles/>, <https://github.com/tilezen/joerd/blob/master/docs/attribution.md>, <https://github.com/tilezen/joerd/blob/master/docs/use-service.md>, <https://github.com/tilezen/joerd/blob/master/docs/formats.md> | Registry: public S3 bucket, read without an AWS account; licence = the attribution page. Attribution page: each source's licence (public domain, CC BY 3.0/4.0, Open Government Licences, INEGI free use) and the wording each asks for; attribution "in a place reasonable to the medium". No rate limit or use restriction stated. The use-service page notes the S3 tiles are "meant for efficient networking with EC2 resources" (written when Mapzen ran its own CDN, which is gone) | **Limited**: 5 000 tiles per download, 4 per second, 2 connections (see the open question) |
+
+The attribution string in the provider file carries every source's own
+wording; it is shown in full on hover of the provider's name (map) and in
+the providers dialog, and the link opens the attribution page.
+
+### Candidates left out
+
+| Candidate | Why it is not bundled | Open question |
+|---|---|---|
+| Copernicus DEM GLO-30 / GLO-90 (on AWS, `copernicus-dem-30m`) | Not tiles: 1° Cloud Optimized GeoTIFFs (needs a TIFF/DEFLATE decoder and a lat/lon grid, a second sampling path). A surface model (buildings, trees), not bare earth. The data page (<https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM>, read 2026-11-21) says GLO-30/90 are free worldwide and names the notice text; the licence PDF it links could not be read (no PDF reader here), so commercial use and redistribution of derived tiles were not confirmed | Read the ESA licence; whether a GeoTIFF encoding is worth adding |
+| SRTM (NASA / USGS) | Public domain, but served from NASA Earthdata (login) as 1° HGT files, not tiles; SRTM is already one of Terrain Tiles' sources | - |
+| Mapbox Terrain-RGB, MapTiler terrain-rgb | Commercial, need an account key | A user can add them (format *terrain: Terrain-RGB PNG*, `{key}`) under their own terms |
+| Open-Elevation, OpenTopography and similar APIs | Point/area APIs, not tiles; limits per key or per day; nothing to cache with the map | - |
+
+### Adding an elevation provider
+
+**Bundled**: a provider file with `kind = "elevation"`, `format =
+"terrarium-png"` or `"mapbox-rgb-png"` and `sample_zoom` (the zoom heights
+are read at, within `min_zoom..max_zoom`); the rest as for a tile provider.
+The encoding must match the kind; an image provider must not have
+`sample_zoom`. Encodings: Terrarium `h = R*256 + G + B/256 - 32768`,
+Terrain-RGB `h = -10000 + (R*65536 + G*256 + B) * 0.1` (metres).
+
+**The user's own**: SETTINGS → MAP → *Providers*, format *terrain:
+Terrarium PNG* or *terrain: Terrain-RGB PNG* (it is then read at its deepest
+zoom), with its key and attribution, stored in `map.json` like any user
+provider; then choose it under *Terrain*.
+
+### Vehicle-side terrain (not built)
+
+MAVLink's terrain protocol lets the autopilot keep its own grid:
+`TERRAIN_REQUEST` (the vehicle asks for 4x4 grids of 30 m spacing around a
+point, a bit mask of missing ones), `TERRAIN_DATA` (the GCS answers with
+16 heights per message), `TERRAIN_CHECK` / `TERRAIN_REPORT` (state and the
+height under a point). OxiDeck would need: answering requests from the same
+model (resampled to the vehicle's grid spacing at the requested origin,
+WGS-84 metres, not Web Mercator), sending at a rate the link allows,
+reporting progress from `TERRAIN_REPORT`, and terrain-relative mission
+frames (`MAV_FRAME_GLOBAL_TERRAIN_ALT`) once missions are uploaded. Oxipilot
+has no terrain database today; the controller would decide first.
 
 ## Source files
 
@@ -200,11 +302,16 @@ in the MISSION plan) would add elevation tiles without restructuring:
 | `src-tauri/src/tile_cache.rs` | The on-disk cache: index, expiry, LRU eviction outside offline areas, areas list |
 | `src-tauri/src/tile_download.rs` | The offline planner (count, size, time, refusal) and the download state machine (pace, skip, cancel, stop after failures), without I/O |
 | `src-tauri/src/map_service.rs` | Settings, HTTPS fetch, serving tiles, the download thread |
-| `src-tauri/src/lib.rs` | The `tile:` protocol, its worker threads, the `map_*` commands |
-| `ui/js/map.js` | The map view and the offline area panel |
-| `ui/js/mapsettings.js` | SETTINGS → MAP and the providers dialog |
+| `src-tauri/src/terrain.rs` | Elevation encodings, PNG tiles decoded, bilinear ground height, the mission profile and clearance check, the vehicle's height above ground; pure |
+| `src-tauri/src/terrain_service.rs` | The same from the chosen elevation provider through the cache: fetch budgets, retry pause, decoded tiles in memory |
+| `src-tauri/src/lib.rs` | The `tile:` protocol, its worker threads, the `map_*` commands (`map_terrain_*` off the UI thread) |
+| `ui/js/map.js` | The map view, the ground readout and the offline area panel |
+| `ui/js/terrain.js` | Asks the back end for the vehicle's AGL (HUD), ground heights and the profile; tracks whether home is on the ground |
+| `ui/js/mission.js` | The MISSION tab, with the ground in the profile and the terrain checks |
+| `ui/js/mapsettings.js` | SETTINGS → MAP (Terrain too) and the providers dialog |
 | `ui/vendor/leaflet/` | Leaflet 1.9.4 (BSD-2-Clause), unmodified, with its licence and source note |
 | `src-tauri/tests/map.rs` | Unit tests: tile math, provider parsing, cache, planner, download, the service offline; one ignored test against the real servers |
+| `src-tauri/tests/terrain.rs` | Unit tests: encodings, PNG fixtures (voids, broken files), tile edges, missing tiles, the antimeridian, high latitudes, profiles and clearance, AGL refusals, provider files, the service from its cache; one ignored test (Everest, one or two tiles) |
 
 ## Why Leaflet
 

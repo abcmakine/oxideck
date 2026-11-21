@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Terrain elevation provider (format: osm-standard.toml plus `sample_zoom`,
+# docs/map.md "Terrain elevation").
+#
+# This provider: Terrain Tiles, the global elevation tiles Mapzen built from
+# open sources (SRTM, 3DEP, GMTED2010, ETOPO1, EU-DEM, national models),
+# published on the Registry of Open Data on AWS in a public S3 bucket, no
+# key, Terrarium-encoded PNG (h = R*256 + G + B/256 - 32768 m). Bare-earth
+# heights in Web Mercator tiles, zoom 0..15.
+
+name = "Terrain Tiles (AWS Open Data)"
+kind = "elevation"
+format = "terrarium-png"
+url = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
+min_zoom = 0
+max_zoom = 15
+tile_size = 256
+# Heights are read at zoom 13: about 19 m per pixel at the equator, 15 m at
+# 40 degrees, as fine as SRTM's 30 m (1 arc-second) where no finer national
+# model exists; one tile covers about 4.9 km x 4.9 km at the equator.
+sample_zoom = 13
+# The wording each source asks for, from the Terrain Tiles attribution page.
+attribution = "Terrain Tiles (Mapzen, Registry of Open Data on AWS). 3DEP (formerly NED), GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey. Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration. Produced using Copernicus data and information funded by the European Union - EU-DEM layers. ArcticDEM: DEM(s) were created from DigitalGlobe, Inc., imagery and funded under National Science Foundation awards 1043681, 1559691, and 1542736. © Commonwealth of Australia (Geoscience Australia) 2017. © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich. Contains information licensed under the Open Government Licence – Canada. Source: INEGI, Continental relief, 2016. Copyright 2011 Crown copyright (c) Land Information New Zealand and the New Zealand Government. All rights reserved. © Kartverket. © Environment Agency copyright and/or database right 2015. All rights reserved."
+attribution_url = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+coverage = "World (heights to 85° N/S; finer where national models exist)"
+max_connections = 2
+
+[offline]
+# The data's sources allow use with attribution; the bucket is public with
+# no stated rate limit. The Terrain Tiles documentation notes the S3 tiles
+# are "meant for efficient networking with EC2 resources": downloads are kept
+# modest and slow (docs/map.md, open question).
+mode = "limited"
+max_tiles = 5000
+rate_per_s = 4.0
+reason = "public AWS Open Data bucket; its documentation says the S3 tiles are meant for use from AWS, so downloads are kept to 5000 tiles, four per second"
+
+[policy]
+url = "https://github.com/tilezen/joerd/blob/master/docs/attribution.md"
+checked = "2026-11-21"

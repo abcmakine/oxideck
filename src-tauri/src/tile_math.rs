@@ -99,13 +99,15 @@ impl Bbox {
     }
 }
 
-/// Fractional tile column of a longitude at zoom `z`.
-fn x_frac(lon: f64, z: u8) -> f64 {
+/// Fractional tile column of a longitude at zoom `z` (no clamping: the
+/// caller keeps the longitude in -180..=180).
+pub fn x_frac(lon: f64, z: u8) -> f64 {
     (lon + 180.0) / 360.0 * f64::from(1u32 << z)
 }
 
-/// Fractional tile row of a latitude at zoom `z`.
-fn y_frac(lat: f64, z: u8) -> f64 {
+/// Fractional tile row of a latitude at zoom `z` (clamped to the Mercator
+/// edge).
+pub fn y_frac(lat: f64, z: u8) -> f64 {
     let r = lat.clamp(-MAX_LAT_DEG, MAX_LAT_DEG).to_radians();
     (1.0 - (r.tan() + 1.0 / r.cos()).ln() / std::f64::consts::PI) / 2.0 * f64::from(1u32 << z)
 }
