@@ -1,14 +1,14 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-# The flight log viewer (LOG tab)
+# The flight log viewer (ANALYZE → Flight log)
 
 OxiDeck opens an Oxipilot `.oxl` flight log from a file and shows it: an
 overview of the whole flight (modes, the armed part, events), chart groups
 over a time window you zoom and pan, the values under the cursor and the
 event list. Oxipilot roadmap E6. The log comes from the vehicle
-(VEHICLE → Logs, or Oxipilot's `logget`), from a USB stream capture, or
+(ANALYZE → Logs on the vehicle, or Oxipilot's `logget`), from a USB stream capture, or
 from the SITL (`sim-runner --log`).
 
-![The LOG tab with a SITL flight](screenshots/log-viewer.png)
+![The log viewer with a SITL flight (outdated: shows the old LOG tab, now ANALYZE → Flight log)](screenshots/log-viewer.png)
 
 *The page with the full SITL log of `tests/data/viewer_flight.toml`: the
 back end's real answers for that file (summary and a whole-log window),
@@ -60,7 +60,7 @@ Oxipilot's `logdec` of the version that wrote it). What differs:
 | 25 | `gyro_clipped u8` after `temp_c` in every IMU sample of a `STEP` record (a `BLOCK` item does not carry it) | `step_imu_gyro_clipped` |
 | 26 | `accel_clipped u8` after `gyro_clipped` in a `STEP` IMU sample | `step_imu_accel_clipped` |
 | 26 | a flags byte after `temp_c` in a `BLOCK` IMU item: bit 0 `gyro_clipped`, bit 1 `accel_clipped`, other bits zero (an item with another bit set is refused) | `block_imu_flags` |
-| 26 | events `ArmedWithoutPosition` (34, *Armed without a position: horizontal fence and Return off*) and `HomeSetInAir` (35, *Home set in the air, not at the take-off point*), both warnings; reject reason `NoPosition` (28, *no position (ARM_POS_REQ 1)*). Older schemas refuse these tags (the frame is undecodable, never misnamed) | `last_event`, `last_reason` |
+| 26 | events `ArmedWithoutPosition` (34, *Armed without a position: horizontal fence and Return off*) and `HomeSetInAir` (35, *Home set in the air, not at the take-off point*), both warnings; reject reason `NoPosition` (28, *no position (ARM_POS_REQ 0)*). Older schemas refuse these tags (the frame is undecodable, never misnamed) | `last_event`, `last_reason` |
 | 26 | `ARM_POS_REQ` at the end of the header's parameter table | none: the table is read by name |
 | 27 | events `GeofenceEscalated` (36: zone, then whether the descent is level; *Geofence escalated (zone 0): forced landing*) and `ReturnStalled` (37: whether the climb stalled; *Return stalled (no progress toward home): landing here*), both failsafe events. Nothing else changes | `last_event` |
 
@@ -71,7 +71,7 @@ A flag a record does not carry is unknown, not "not clipped": schema-25
 firmware turns the two events into STATUSTEXT warnings (*no position:
 horizontal fence and Return off*, *home set in the air, not the take-off
 point*) and the refusal into its `prearm:` line (*no position (ARM_POS_REQ
-1)*), and OxiDeck shows STATUSTEXT as text without a code table. The
+0)*), and OxiDeck shows STATUSTEXT as text without a code table. The
 pre-arm checklist files that refusal under *Vehicle's own arming checks*
 (it has no position item).
 
@@ -180,7 +180,7 @@ ones replace those waiting. The viewer reads files up to 512 MB
 | Right | CURSOR: mode, armed, segment (with several), time since that segment's boot and every shown series' value (a sample older than 1 s says so in its tooltip); EVENTS: filtered (*Arming, modes, failsafes, refusals* by default, resets included, *All*, *Commands and parameters*, *Warnings and information*); a click centres the window on the event and puts the cursor there; the event at or before the cursor is highlighted |
 
 Mouse: wheel zooms around the pointer, drag pans, double click shows the
-whole log, the cursor follows the pointer. Keys (with the LOG tab shown):
+whole log, the cursor follows the pointer. Keys (with the log viewer shown):
 `+` / `-` zoom, arrows pan by a tenth, `Home` the whole log.
 
 Chart groups, in order (`log_view::GROUPS`; only those with data are
@@ -191,7 +191,7 @@ full scale, only where the log carries the flags), Motors (command), Thrust dema
 (m/s), Battery voltage (V), Battery current (A, when measured), RC
 channels 1-4 (us), Step time (us). Series ids are `<group>.<column>`.
 
-VEHICLE → Logs offers *Open in LOG tab* after a download
+ANALYZE → Logs on the vehicle offers *Open in the viewer* after a download
 (`flight_log_open_downloaded`, the path comes from the back end).
 
 **Start-up and previews:** `OXIDECK_OPEN_LOG=<file.oxl>` opens a log when
@@ -203,7 +203,7 @@ opens the tab. In a plain browser the tab says the decoder needs the app.
 | Command | Args | Returns |
 |---|---|---|
 | `flight_log_open` | - | `Result<Option<Summary>, String>`: the "Open" dialog, then the decode; `null` when the dialog was closed |
-| `flight_log_open_downloaded` | - | `Result<Summary, String>`: the last log VEHICLE → Logs saved |
+| `flight_log_open_downloaded` | - | `Result<Summary, String>`: the last log ANALYZE → Logs on the vehicle saved |
 | `flight_log_summary` | - | `Option<Summary>`: the open log (`null`: none) |
 | `flight_log_window` | `ids: string[], t0, t1: f64, buckets: usize` | `Result<Vec<WindowSeries>, String>`: `{id, t[], v[], reduced}` (a NaN value is `null`) |
 | `flight_log_at` | `ids: string[], t: f64` | `Result<Cursor, String>`: `{t, mode, armed, segment, since_boot_s, values: [{id, t, v}]}` |

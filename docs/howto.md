@@ -23,7 +23,7 @@ Contents:
 
 1. [Add a telemetry field](#add-a-telemetry-field)
 2. [Add a command](#add-a-command)
-3. [Add a VEHICLE card](#add-a-vehicle-card)
+3. [Add a SETUP card](#add-a-setup-card)
 4. [Add a parameter-backed setting](#add-a-parameter-backed-setting)
 5. [Parse a new STATUSTEXT](#parse-a-new-statustext)
 6. [Add a test](#add-a-test)
@@ -53,10 +53,10 @@ A value the vehicle sends in a MAVLink message, shown in the UI.
    4. Add the message to the list in the module doc at the top of the
       file.
 3. **UI**
-   - FLIGHT: read `f.your_field` in `ui/js/app.js` (`redraw()` for HUD and
+   - FLY: read `f.your_field` in `ui/js/app.js` (`redraw()` for HUD and
      status bar, `renderProps()` for the properties panel, using
      `group()`; `null` as a row value shows "not reported").
-   - VEHICLE: read `frame.your_field` in a card function in
+   - SETUP: read `frame.your_field` in a card function in
      `ui/js/vehicle.js` **and add it to the key array at the top of
      `render()`**. A field not in the key never causes a redraw.
 4. **Tests** (`src-tauri/tests/birim.rs`, module `mavlink_link`): encode
@@ -69,7 +69,9 @@ A value the vehicle sends in a MAVLink message, shown in the UI.
    the README MAVLink list.
 
 The MCP tool `get_vehicle_status` serialises the whole frame, so it gets
-the field without changes.
+the field without changes. (The MCP tools and their 2026-11 changes,
+the hop commands removed and `takeoff` defaulting to `TKO_ALT_MAX`, are
+listed in [architecture.md](architecture.md#mcp-server).)
 
 ## Add a command
 
@@ -147,7 +149,7 @@ name: `do_thing`.
 7. **Docs:** [contract.md](contract.md#commands-sent), the Tauri command
    table in [architecture.md](architecture.md#tauri-commands).
 
-## Add a VEHICLE card
+## Add a SETUP card
 
 1. **`ui/index.html`**: inside the right `.vsec[data-sec="..."]`, add
    ```html
@@ -175,8 +177,8 @@ name: `do_thing`.
 3. **`ui/style.css`**: only if the card needs a new component; reuse
    `.prow`, `.ports`, `.porthead`, `.rcbars`, `.mwarn`, `.mbad`, `.pnote`.
 4. **Try it** with the stubbed bridge ([below](#test-the-ui-in-a-browser-with-a-stubbed-bridge))
-   using `index.html#vehicle`.
-5. **Docs:** the card tables in [ui.md](ui.md#vehicle-cards), the README
+   using `index.html#setup`.
+5. **Docs:** the card tables in [ui.md](ui.md#setup-cards), the README
    feature list, [roadmap.md](roadmap.md) if it changes a feature's state.
 
 ## Add a parameter-backed setting
@@ -390,11 +392,11 @@ The checklist card and the Logs section poll `preflight` and `log_status`:
 add `case "preflight": return { state, ready, items: [...] };` and
 `case "log_status": return { phase, entries, id, size, received, ... };`
 (the shapes of `preflight::Checklist` and `vehicle_logs::LogStatus`) to
-show them; `#vehicle/logs` opens the Logs section directly.
+show them; `#analyze/vehicle-logs` opens ANALYZE → Logs on the vehicle directly.
 
 Change the frame (`armed`, `rc_channels`, `reported`...) or the parameter
 list to put a card into the state you want; set `outcomes` (or never
-emit) to test refusals and timeouts. VEHICLE cards read STATUSTEXT from
+emit) to test refusals and timeouts. SETUP cards read STATUSTEXT from
 the `status-text` event, not from the frame's `status_text`. From
 the console, `__TAURI__.emit("gcs-events", [{ time_us: 0, kind: "Rejected", text: "test" }])`
 adds an event-log line.
@@ -406,9 +408,9 @@ Loading it without touching the repository:
 2. In the copy's `index.html`, add `<script src="stub-bridge.js"></script>`
    directly before `<script src="js/bridge.js"></script>`.
 3. Serve the folder (`python -m http.server 8799 --bind 127.0.0.1` in it)
-   and open `http://127.0.0.1:8799/index.html#vehicle`. Opening the file
+   and open `http://127.0.0.1:8799/index.html#setup`. Opening the file
    directly also works in a normal browser.
-4. Press *Connect* (FLIGHT ribbon) so the stub reports a source.
+4. Press *Connect* (FLY ribbon) so the stub reports a source.
 
 With a browser driver, inject the same code as an init script instead
 (Playwright `page.addInitScript`), which runs before the page's scripts.

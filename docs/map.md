@@ -4,13 +4,13 @@
 Terrain elevation (ground heights, height above ground, the mission
 profile's clearance check) is in [Terrain elevation](#terrain-elevation).
 
-FLIGHT → **Map** (navbar button, key 4) shows the vehicle, its home, the
+FLY → **Map** (navbar button, key 4) shows the vehicle, its home, the
 flown track and the MISSION plan on a real map. Tiles come from a list of
 providers the user chooses from, are kept in a local cache, and an area can
 be downloaded in advance for use without internet in the field, where the
 provider's terms allow it. Oxipilot roadmap item D9.
 
-![Map](screenshots/map.png)
+![Map (outdated: the tab and ribbon names are from before the 2026-11 restructure; FLIGHT is now FLY)](screenshots/map.png)
 
 ## What it shows
 
@@ -19,7 +19,7 @@ provider's terms allow it. Oxipilot roadmap item D9.
 | Vehicle (arrow, turns with the heading) | `GLOBAL_POSITION_INT` `lat`/`lon` with a fix → frame `lat_1e7`, `lon_1e7`, `reported.global`; heading from `ATTITUDE` yaw | Without a fix the map says so at the top and shows no vehicle |
 | Home (`H`) | `HOME_POSITION` if the vehicle sends it (`reported.home_from_vehicle`), else the session's first fix (the origin of north/east) → `home_lat_1e7`, `home_lon_1e7`, `reported.home` | A vehicle restart without `HOME_POSITION` takes the next fix as home, as north/east do |
 | Track | Live frames, a point every 0.5 m, at most 20 000 points | *Clear trail* (ribbon) clears it and the 3D trail; a new source clears it |
-| Mission plan (dashed, numbered) | MISSION tab's local plan (north/east from home) placed with the home position (111 320 m per degree, the back end's and the SITL's constant) | Drawn only when home is known; numbers are the route order (take-off point = home) |
+| Mission plan (dashed, numbered) | PLAN tab's local plan (north/east from home) placed with the home position (111 320 m per degree, the back end's and the SITL's constant) | Drawn only when home is known; numbers are the route order (take-off point = home) |
 | Attribution | The shown provider's text, bottom right, above the view's control bar, always | Clicking it opens the provider's link in the system browser |
 
 Controls: *Follow* (ribbon) keeps the vehicle centred; dragging the map
@@ -89,7 +89,7 @@ back into range at start.
 
 *Layers* → *Offline area…* opens a panel on the map:
 
-![Offline area](screenshots/map-offline.png)
+![Offline area (outdated tab names: FLIGHT is now FLY)](screenshots/map-offline.png)
 
 - The area is **the visible map**; pick a zoom range (cut to what the
   provider serves).
@@ -113,7 +113,7 @@ back into range at start.
   finished areas are listed under SAVED AREAS with *Show* and *Forget*
   (forgetting makes its tiles ordinary cache tiles).
 
-![Refused](screenshots/map-offline-refused.png)
+![Refused (outdated tab names: FLIGHT is now FLY)](screenshots/map-offline-refused.png)
 
 ## Bundled providers
 
@@ -165,7 +165,7 @@ in that file on this computer; it is never sent back to the page (the
 field shows "stored", an empty field keeps it, a tick removes it) and is
 not part of the cache path.
 
-![Providers](screenshots/map-providers.png)
+![Providers (outdated tab names: FLIGHT is now FLY)](screenshots/map-providers.png)
 
 ## Terrain elevation
 
@@ -177,7 +177,7 @@ station side only; the vehicle knows nothing of it.
 
 | Where | What | Shown only when |
 |---|---|---|
-| FLIGHT → Map, bottom left | *Ground at cursor* (model height, m), *Ground under vehicle*, *Above ground*, and the terrain provider's name (its full attribution on hover, its link on click) | Cursor: map zoom 10 or more (each reading may cost a tile). Vehicle rows: a position fix |
+| FLY → Map, bottom left | *Ground at cursor* (model height, m), *Ground under vehicle*, *Above ground*, and the terrain provider's name (its full attribution on hover, its link on click) | Cursor: map zoom 10 or more (each reading may cost a tile). Vehicle rows: a position fix |
 | HUD, all views | *AGL*: the vehicle's height above ground, about once a second; the tooltip says how it is made, or why there is none | See "Height above ground" below; otherwise `-` |
 | MISSION → height profile | The ground under the track (brown), clearance + model margin above it (dashed), the **path the vehicle flies** (solid; red where it comes below the clearance, amber where it is above the clearance but inside clearance + model margin), the straight line between the points faint and dashed for reference, the rates the path was modelled with, each item's height above ground, a grey band where the ground is not known; *Clearance* (m) in the profile header; the provider's name and attribution | A home position (from the vehicle) and a terrain provider |
 | MISSION → CHECKS | Three levels per leg. **Red, a failure**: the flown path comes below the clearance (its lowest height above the terrain model and where). **Amber, a caution, not a failure**: above the clearance but inside clearance + model margin; the line says the terrain model may be wrong by up to that many metres there (the source's stated 90 % error at home plus at the point) and leaves the decision to the pilot. **Green**: "the flown path stays at least N m above the terrain model, with its M m error margin on top" (or, with cautions only, "above the N m clearance everywhere"). One warning per leg with unknown terrain ("not checked there"), unchanged. Take-off, landing and Return's climb (climbs in place) are not checked | As above; otherwise a warning says why terrain is not checked |
@@ -201,7 +201,7 @@ comes back and **shows nothing rather than a number it cannot back**.
   pixel) or the point is past 85.05° N/S (the Web Mercator edge). Points
   near a tile edge read the neighbouring tile; longitudes wrap at the
   antimeridian.
-- **Mission plan**: its heights are **above home**, as the MISSION tab plans
+- **Mission plan**: its heights are **above home**, as the PLAN tab plans
   them. The ground is put on the same axis with the model's height at home:
   `ground above home = model(point) - model(home)`, `height above ground =
   flown height above home - ground above home`. The model's datum (EGM96
@@ -388,7 +388,7 @@ has no terrain database today; the controller would decide first.
 | `src-tauri/src/lib.rs` | The `tile:` protocol, its worker threads, the `map_*` commands (`map_terrain_*` off the UI thread) |
 | `ui/js/map.js` | The map view, the ground readout and the offline area panel |
 | `ui/js/terrain.js` | Asks the back end for the vehicle's AGL (HUD), ground heights and the profile; tracks whether home is on the ground |
-| `ui/js/mission.js` | The MISSION tab, with the ground in the profile and the terrain checks |
+| `ui/js/mission.js` | The PLAN tab, with the ground in the profile and the terrain checks |
 | `ui/js/mapsettings.js` | SETTINGS → MAP (Terrain too) and the providers dialog |
 | `ui/vendor/leaflet/` | Leaflet 1.9.4 (BSD-2-Clause), unmodified, with its licence and source note |
 | `src-tauri/tests/map.rs` | Unit tests: tile math, provider parsing, cache, planner, download, the service offline; one ignored test against the real servers |

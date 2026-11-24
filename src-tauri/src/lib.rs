@@ -9,10 +9,6 @@
 //! - [`ble_profile`]: the Bluetooth LE device profiles as data
 //!   (`ble-profiles/*.toml`: UUIDs, sizes, framing, timing),
 //!   [`crtp_tunnel`]: the `crtp` framing, MAVLink in CRTP over a carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
-//! - [`flight`]: the commanded flight (arm, the vehicle's own take-off,
-//!   hold, land; the Hop panel's Take off),
-//! - [`sticks`]: the virtual sticks stream, [`hop`]: the stick-driven
-//!   take-off / hover / land state machine (kept, no panel control),
 //! - [`hub`]: the active source and the event backlog,
 //! - [`recorder`]: the GCS log (`.tlog`) of every connection,
 //! - [`preflight`]: the pre-flight checklist built from what the vehicle
@@ -50,9 +46,7 @@
 pub mod ble_link;
 pub mod ble_profile;
 pub mod crtp_tunnel;
-pub mod flight;
 pub mod flown_path;
-pub mod hop;
 pub mod hub;
 pub mod log_view;
 pub mod map_provider;
@@ -63,7 +57,6 @@ pub mod osd;
 pub mod oxl;
 pub mod preflight;
 pub mod recorder;
-pub mod sticks;
 pub mod telemetry;
 pub mod terrain;
 pub mod terrain_service;
@@ -77,7 +70,7 @@ use hub::{Hub, SourceKind};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
-use telemetry::{Command, Event, FlightMode, HopCommand};
+use telemetry::{Command, Event, FlightMode};
 
 /// Telemetry send period (~30 Hz).
 pub const TICK: Duration = Duration::from_micros(33_333);
@@ -277,72 +270,30 @@ async fn ble_scan() -> Result<Vec<ble_link::BleDevice>, String> {
         .map_err(|e| format!("Bluetooth scan: {e}"))?
 }
 
-/// Take off (the Hop panel): the commanded flight with the confirmed
-/// settings: `method` "thrust" (the thrust hop: `thrust_pct`, `ramp_s`,
-/// `thrust_hold_s`) or "height" (`height_m`, `hold_s`).
+/// Take off: one `NAV_TAKEOFF` to `height_m` (the page sends the
+/// vehicle's `TKO_ALT_MAX`); the vehicle must be armed and on the ground.
 #[tauri::command]
-#[allow(clippy::too_many_arguments, reason = "one argument per panel field")]
-fn flight_takeoff(
-    state: tauri::State<'_, AppState>,
-    method: String,
-    height_m: f32,
-    hold_s: f32,
-    thrust_pct: f32,
-    ramp_s: f32,
-    thrust_hold_s: f32,
-) -> Result<(), String> {
-    let method =
-        flight::HopMethod::parse(&method).ok_or_else(|| format!("unknown hop method: {method}"))?;
-    state.hub().hop(HopCommand::Takeoff(flight::FlightSettings {
-        method,
-        height_m,
-        hold_s,
-        thrust_pct,
-        ramp_s,
-        thrust_hold_s,
-    }))
+fn takeoff(state: tauri::State<'_, AppState>, height_m: f32) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::Takeoff { height_m })
 }
 
-/// The stick-driven hop (no control in the panel; kept callable).
+/// Land where it is: one `NAV_LAND`.
 #[tauri::command]
-fn hop_start(
-    state: tauri::State<'_, AppState>,
-    height_m: f32,
-    hover_s: f32,
-    climb_s: f32,
-) -> Result<(), String> {
-    state.hub().hop(HopCommand::Start(hop::HopSettings {
-        height_m,
-        hover_s,
-        climb_s,
-    }))
-}
-
-/// Land: ends the running flight (or stick hop), or lands an armed vehicle.
-#[tauri::command]
-fn hop_land(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.hub().hop(HopCommand::Land)
+fn land(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::Land)
 }
 
 /// Stop motors: forced disarm repeated until disarmed (no confirmation).
 #[tauri::command]
-fn hop_kill(state: tauri::State<'_, AppState>) -> Result<(), String> {
-    state.hub().hop(HopCommand::Kill)
+fn stop_motors(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().stop_motors()
 }
 
-/// The virtual sticks switch.
+/// What the fly view shows besides the frame: link quality, take-off
+/// height, Stop motors (`None` without a MAVLink source).
 #[tauri::command]
-fn sticks_enable(state: tauri::State<'_, AppState>, on: bool) -> Result<(), String> {
-    state.hub().hop(HopCommand::Sticks(on))
-}
-
-/// The page pings every 100 ms; sticks stop when it does not (300 ms).
-/// Returns what the Hop panel shows.
-#[tauri::command]
-fn hop_ping(state: tauri::State<'_, AppState>) -> Option<hop::HopPanel> {
-    let mut hub = state.hub();
-    hub.ui_ping();
-    hub.hop_panel()
+fn fly_status(state: tauri::State<'_, AppState>) -> Option<telemetry::FlyStatus> {
+    state.hub().fly_status()
 }
 
 // ---------- map (tiles, cache, offline areas) ----------
@@ -938,7 +889,7 @@ impl mcp::Context for AppState {
     }
 
     fn flight(&self) -> serde_json::Value {
-        serde_json::to_value(self.hub().hop_panel()).unwrap_or_default()
+        serde_json::to_value(self.hub().fly_status()).unwrap_or_default()
     }
 
     fn logs(&self) -> serde_json::Value {
@@ -981,24 +932,10 @@ impl mcp::Context for AppState {
                 .and_then(serde_json::Value::as_f64)
                 .map(|v| v as f32)
         };
-        // The Hop panel's controls: the same path as the buttons.
-        let panel = match name {
-            "hop" => Some(HopCommand::Takeoff(flight::FlightSettings::height_of(
-                number("height_m").unwrap_or(flight::HEIGHT_DEFAULT_M),
-                number("hold_s").unwrap_or(flight::HOLD_DEFAULT_S),
-            ))),
-            "thrust_hop" => Some(HopCommand::Takeoff(flight::FlightSettings::thrust(
-                number("thrust_pct").unwrap_or(flight::THRUST_PCT_DEFAULT),
-                number("ramp_s").unwrap_or(flight::RAMP_DEFAULT_S),
-                number("hold_s").unwrap_or(flight::THRUST_HOLD_DEFAULT_S),
-            ))),
-            "stop_motors" => Some(HopCommand::Kill),
-            _ => None,
-        };
-        if let Some(p) = panel {
+        if name == "stop_motors" {
             let mut hub = self.hub();
             hub.note(telemetry::EventKind::Link, format!("AI (MCP): {name}"));
-            hub.hop(p).inspect_err(|e| {
+            hub.stop_motors().inspect_err(|e| {
                 hub.note_rejected(format!("AI (MCP) {name} refused: {e}"));
             })?;
             return Ok(serde_json::json!({
@@ -1008,18 +945,11 @@ impl mcp::Context for AppState {
         }
         let cmd = match name {
             "takeoff" => Command::Takeoff {
-                height_m: number("height_m").ok_or("takeoff needs a numeric `height_m`")?,
+                height_m: number("height_m")
+                    .or_else(|| self.hub().fly_status().and_then(|s| s.tko_alt_max_m))
+                    .ok_or("takeoff needs `height_m` until the vehicle's TKO_ALT_MAX is read")?,
             },
             "land" => Command::Land,
-            // The single command, no gate, no sequence: for a bench test of
-            // the vehicle's own answer (it must already be armed).
-            "thrust_hop_command" => Command::ThrustHop {
-                ceiling: number("thrust_pct")
-                    .ok_or("thrust_hop_command needs a numeric `thrust_pct`")?
-                    / 100.0,
-                ramp_s: number("ramp_s").unwrap_or(flight::RAMP_DEFAULT_S),
-                hold_s: number("hold_s").unwrap_or(flight::THRUST_HOLD_DEFAULT_S),
-            },
             "arm" => Command::Arm,
             "disarm" => Command::Disarm,
             "force_disarm" => Command::ForceDisarm,
@@ -1289,12 +1219,10 @@ pub fn run() {
             flight_log_at,
             flight_log_close,
             ble_scan,
-            flight_takeoff,
-            hop_start,
-            hop_land,
-            hop_kill,
-            sticks_enable,
-            hop_ping,
+            takeoff,
+            land,
+            stop_motors,
+            fly_status,
             map_providers,
             map_settings,
             map_set_options,

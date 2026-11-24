@@ -38,7 +38,7 @@ Code: `src-tauri/src/mavlink_link.rs` (back end), `ui/js/vehicle.js`
 | `SERVO_OUTPUT_RAW` | `servo1_raw`..`servo8_raw` | `motor_out` (Motors card bars) |
 | `STATUSTEXT` | `severity`, `text` | `status_text` (latest); every line in order as the `status-text` event (VEHICLE cards); an event-log line once per kind (see [STATUSTEXT](#statustext)) |
 | `PARAM_VALUE` | `param_id`, `param_value`, `param_type`, `param_index`, `param_count` | the sender's (system, component) table, by index; `updates` count; `params_received` / `params_total` count the autopilot's table only. Component 157 is the OSD ([OSD settings](#osd-settings-component-157)) |
-| `LOG_ENTRY` | `id`, `num_logs`, `size`, `time_utc` | the log list (VEHICLE → Logs); `num_logs` 0 = no logs |
+| `LOG_ENTRY` | `id`, `num_logs`, `size`, `time_utc` | the log list (ANALYZE → Logs on the vehicle); `num_logs` 0 = no logs |
 | `LOG_DATA` | `id`, `ofs`, `count`, `data` | a downloaded log, kept by offset (90-byte pieces; repeats, other logs and misaligned pieces ignored) |
 | `COMMAND_ACK` | `command`, `result` | resolves the oldest pending command with that id; `IN_PROGRESS` restarts its timeout. Within 1 s after an ACCEPTED save or bootloader reboot, a second answer for it is matched to the same ticket: a refusal is logged and handed to the UI |
 
@@ -55,7 +55,7 @@ Everything else is decoded, written to the `.tlog` and otherwise ignored.
 | `HEARTBEAT` | 2 Hz while a peer (UDP), port (serial) or tunnel (Bluetooth; an urgent frame there) exists, whatever else is being sent |
 | `PARAM_REQUEST_LIST` | When the vehicle is first seen, and again whenever 1.5 s pass without progress and no index is known to be missing; on *Reload* (`request_params`); after an accelerometer calibration |
 | `PARAM_REQUEST_READ` | Up to 16 missing indices (by index, empty `param_id`) after 1.5 s without progress |
-| `PARAM_SET` | `set_param`; `param_type` is the one the vehicle reported for that name (`REAL32` if unknown). To component 157: a drop, a checkbox or a selector on VEHICLE → Video / OSD (`osd_place`, `osd_set`), `param_type` from its table |
+| `PARAM_SET` | `set_param`; `param_type` is the one the vehicle reported for that name (`REAL32` if unknown). To component 157: a drop, a checkbox or a selector on SETUP → Video / OSD (`osd_place`, `osd_set`), `param_type` from its table |
 | `PARAM_REQUEST_LIST` / `PARAM_REQUEST_READ` to component 157 | when the Video / OSD page opens (`osd_request`) or on its *Reload*; then like the autopilot's list, but a silent component is asked 3 times only |
 | `COMMAND_LONG` | The commands below |
 | `LOG_REQUEST_LIST` | *List logs* (`start` 0, `end` 0xFFFF), and at the start of every download (same session, fresh sizes); again for the first missing run of ids after 500 ms without a new entry |
@@ -92,9 +92,8 @@ vehicle; unlisted params are 0.
 | `Disarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 0 | none |
 | `ForceDisarm` | `COMPONENT_ARM_DISARM` (400) | p1 0, p2 21196 (forced: the motors stop even in the air) | none; UI: offered only after a Disarm was DENIED, behind a `confirm()` |
 | `SetMode(m)` | `DO_SET_MODE` (176) | p1 1 (custom mode enabled), p2 = custom mode | not `SafetyOverride`, not `Disarmed`; parameter list complete; UI: Land only while armed and linked |
-| `Takeoff { height_m }` | `NAV_TAKEOFF` (22) | p7 the height above the ground the vehicle stands on, m | a positive number; parameter list complete; the commanded flight's gate (Hop panel) |
-| `ThrustHop { ceiling, ramp_s, hold_s }` | `MAV_CMD_USER_3` (31012, Oxipilot's thrust hop, ADR-0024 6.7) | p1 the ceiling, the level motor command `(0, 1]`; p2 the ramp, s; p3 the hold, s | ceiling in (0, 1], ramp and hold numbers (the vehicle clamps ramp 0.2..5 s, hold 0..10 s, the ceiling to its bench cap); parameter list complete; the commanded flight's gate with the thrust hop (Hop panel) |
-| `Land` | `NAV_LAND` (21) | none (during a thrust hop: the vehicle ramps down; ACK ACCEPTED, the mode stays Stabilize) | none (never waits for the parameters) |
+| `Takeoff { height_m }` | `NAV_TAKEOFF` (22) | p7 the height above the ground the vehicle stands on, m (FLY's Take off sends the vehicle's `TKO_ALT_MAX`; never NaN, which today's firmware refuses) | a positive number; parameter list complete |
+| `Land` | `NAV_LAND` (21) | none | none (never waits for the parameters) |
 | `RebootToBootloader` | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | p1 3 | none (UI asks for confirmation) |
 | `SaveParams` | `PREFLIGHT_STORAGE` (245) | p1 1 | parameter list complete; the bridge waits 400 ms after ACCEPTED for a second answer |
 | `CalibrateGyro` | `PREFLIGHT_CALIBRATION` (241) | p1 1 | UI: linked and disarmed |
@@ -160,7 +159,7 @@ tables, refused while armed. There is no reset-to-defaults command.
 
 ## STATUSTEXT
 
-The event log takes any STATUSTEXT. The VEHICLE tab depends on these
+The event log takes any STATUSTEXT. The SETUP tab depends on these
 prefixes and formats (checked against the oxipilot firmware sources named
 in the last column):
 
@@ -181,7 +180,7 @@ in the last column):
 | `gyrocal` | `gyro calibration done`, `gyro calibration failed: vehicle moved` | `notices.rs` |
 | `accside` | `accel cal <k>/6: <side> done [<6 x/- flags>]`, flags in the order level, upside down, nose up, nose down, left, right | `notices.rs` |
 | `acccal` | `accel calibration done: Save to keep it`, `accel calibration failed: nothing changed` | `notices.rs` |
-| `hop` | `thrust hop: to <pct>%, ramp <s> s, hold <s> s` (started), `thrust hop: <hold done\|Land\|link lost\|battery critical\|attitude lost>, ramping down`, `thrust hop ended: <disarmed\|another mode took over>`; `TILT CUT-OFF: <deg> deg, motors stopped` (critical): read by the commanded flight's thrust hop (the start, the vehicle's reason for an early end) | `oxi_report` (`hop_started_text`, `hop_ended_text`, `tilt_cutoff_text`), sent by `notices.rs` and the SITL bridge |
+| `hop` | `thrust hop: ...`, `TILT CUT-OFF: <deg> deg, motors stopped` (critical): the vehicle's own thrust hop and tilt cut-off; OxiDeck no longer starts a thrust hop and shows these as event-log lines only | `oxi_report` (`hop_started_text`, `hop_ended_text`, `tilt_cutoff_text`), sent by `notices.rs` and the SITL bridge |
 
 Severity: 0..3 (emergency..error) is logged as `Failsafe`, the rest as
 `Link`. A line of a kind already seen (kind = text without digits + an
@@ -302,8 +301,7 @@ support it).
 | Link counts as lost | 2 s without a vehicle message (`LINK_TIMEOUT_US`) | `mavlink_link.rs` |
 | On link loss | parameter list dropped and read again; UI clears STATUSTEXT lines, pending and unsaved writes | `step`, `vehicle.js update` |
 | GCS heartbeat | 0.5 s (`HEARTBEAT_PERIOD_US`) | `mavlink_link.rs` |
-| Commanded flight: tries per command | 3 (`SEND_TRIES`), the next one after a NoAnswer | `flight.rs` |
-| Thrust hop defaults and bounds | ceiling 20 % (1..100), ramp 1.5 s (0.2..5), hold 1 s (0..10); bench cap 50 % (`BENCH_CAP_PCT`, the vehicle's value); overrun warning 5 s after the planned end (`HOP_OVERRUN_US`) | `flight.rs` |
+| Stop motors | a forced disarm every 100 ms (`STOP_REPEAT_US`) until accepted or disarmed, 2 s at most (`STOP_WINDOW_US`) | `mavlink_link.rs` |
 | COMMAND_ACK wait | 1.5 s (`ACK_TIMEOUT_US`), restarted by `IN_PROGRESS` | `mavlink_link.rs` |
 | Bridge gives up on a ticket | 4 s (`ANSWER_WAIT_MS`) | `bridge.js` |
 | Second answer after an accepted save / bootloader reboot | matched for 1 s (`SECOND_ACK_WINDOW_US`); the bridge waits 400 ms (`SECOND_ANSWER_MS`) | `mavlink_link.rs`, `bridge.js` |
@@ -352,10 +350,9 @@ and the roadmap statements once listed here have been corrected.
    OxiDeck also matches a `no SmartAudio answer` wording the firmware does
    not send.
 5. **Not used by OxiDeck** although in the contract: `SET_MODE`,
-   `MISSION_START`, `USER_1` (ESC beep), the mission protocol;
-   `MANUAL_CONTROL` only by the stick-driven hop, which has no control in
-   the page since 2026-11-19 (the commanded flight uses `NAV_TAKEOFF` and
-   `NAV_LAND`).
+   `MISSION_START`, `USER_1` (ESC beep), `USER_3` (the vehicle's thrust
+   hop), `MANUAL_CONTROL` (virtual sticks), the mission protocol. Flying
+   without RC uses `NAV_TAKEOFF` and `NAV_LAND`.
 6. **Unknown parameter names get no answer** (contract). OxiDeck's live
    writes report "no answer" after 2.5 s; the Parameters page and
    *Save and reboot* send without waiting for an echo, so a write to an

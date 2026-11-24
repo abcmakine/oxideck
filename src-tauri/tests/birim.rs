@@ -1007,54 +1007,6 @@ mod mavlink_link {
             assert!(src.command(Command::Takeoff { height_m: bad }).is_err());
         }
     }
-
-    #[test]
-    fn the_thrust_hop_is_user_command_3_with_ceiling_ramp_and_hold() {
-        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
-        let mut pkt = vehicle_frame(&armed_heartbeat(2));
-        pkt.extend(vehicle_frame(&param_value(0, 1)));
-        vehicle.send_to(&pkt, src.local_addr().unwrap()).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(30));
-        let _ = src.step(0.01);
-        let _ = received(&vehicle);
-        src.command(Command::ThrustHop {
-            ceiling: 0.2,
-            ramp_s: 1.5,
-            hold_s: 1.0,
-        })
-        .unwrap();
-        assert!(src.take_ticket().is_some(), "answered by a COMMAND_ACK");
-        let cmds: Vec<_> = received(&vehicle)
-            .into_iter()
-            .filter_map(|m| match m {
-                MavMessage::COMMAND_LONG(c) => Some(c),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(cmds.len(), 1);
-        assert_eq!(cmds[0].command, MavCmd::MAV_CMD_USER_3);
-        assert_eq!(cmds[0].command as u32, 31_012);
-        assert_eq!(
-            [cmds[0].param1, cmds[0].param2, cmds[0].param3],
-            [0.2, 1.5, 1.0]
-        );
-        // What the vehicle would refuse never leaves OxiDeck.
-        for (c, r, h) in [
-            (0.0, 1.0, 1.0),
-            (1.5, 1.0, 1.0),
-            (f32::NAN, 1.0, 1.0),
-            (0.2, f32::NAN, 1.0),
-            (0.2, 1.0, f32::INFINITY),
-        ] {
-            let cmd = Command::ThrustHop {
-                ceiling: c,
-                ramp_s: r,
-                hold_s: h,
-            };
-            assert!(src.command(cmd).is_err(), "{c} {r} {h}");
-        }
-    }
 }
 
 mod hub {

@@ -90,11 +90,13 @@ window.OxiBridge = (function () {
     },
 
     // Command: {kind: "arm"} | {kind: "disarm"} | {kind: "force_disarm"}
-    // | {kind: "reboot_bootloader"} | {kind: "mode", mode: "Land"}. null when
-    // the vehicle accepted it, else the reason.
+    // | {kind: "reboot_bootloader"} | {kind: "mode", mode: "AltHold"}
+    // | {kind: "takeoff", heightM: 2.5} | {kind: "land"}. null when the
+    // vehicle accepted it, else the reason.
     async command(cmd) {
       if (!hasTauri) return "Not connected (browser page)";
       if (cmd.kind === "mode") return tracked("set_mode", { mode: cmd.mode });
+      if (cmd.kind === "takeoff") return tracked("takeoff", { heightM: cmd.heightM });
       return tracked(cmd.kind, undefined, cmd.kind === "reboot_bootloader");
     },
     // Emergency stop: disarms even in the air (the caller asks first).
@@ -244,42 +246,18 @@ window.OxiBridge = (function () {
       catch (e) { return { error: String(e), devices: [] }; }
     },
 
-    // Hop panel. hopPing() tells the back end the page is alive (a running
-    // flight lands when the page stops answering; virtual sticks stop 300 ms
-    // after the last ping) and returns what the panel shows (null without a
-    // MAVLink source). The others resolve with null when done, else the
-    // reason. flightTakeoff starts the commanded flight; hopStart and
-    // sticks drive the kept stick hop (no control in the page).
-    async hopPing() {
+    // FLY view. flyStatus() is what the fly view shows besides the frame
+    // (Bluetooth LE link quality, TKO_ALT_MAX, Stop motors running; null
+    // without a MAVLink source). stopMotors() is the forced disarm the back
+    // end repeats until the vehicle reports disarmed (at most 2 s): null
+    // when sent, else the reason.
+    async flyStatus() {
       if (!hasTauri) return null;
-      try { return await tauri.core.invoke("hop_ping"); } catch (e) { return null; }
+      try { return await tauri.core.invoke("fly_status"); } catch (e) { return null; }
     },
-    // s: { method: "thrust" | "height", heightM, holdS, thrustPct, rampS, thrustHoldS }.
-    async flightTakeoff(s) {
-      if (!hasTauri) return "Take off needs the OxiDeck app";
-      try {
-        await tauri.core.invoke("flight_takeoff", {
-          method: s.method, heightM: s.heightM, holdS: s.holdS,
-          thrustPct: s.thrustPct, rampS: s.rampS, thrustHoldS: s.thrustHoldS,
-        });
-        return null;
-      } catch (e) { return String(e); }
-    },
-    async hopStart(heightM, hoverS, climbS) {
-      if (!hasTauri) return "The hop needs the OxiDeck app";
-      try { await tauri.core.invoke("hop_start", { heightM, hoverS, climbS }); return null; } catch (e) { return String(e); }
-    },
-    async hopLand() {
-      if (!hasTauri) return "Land needs the OxiDeck app";
-      try { await tauri.core.invoke("hop_land"); return null; } catch (e) { return String(e); }
-    },
-    async hopKill() {
+    async stopMotors() {
       if (!hasTauri) return "Stop motors needs the OxiDeck app";
-      try { await tauri.core.invoke("hop_kill"); return null; } catch (e) { return String(e); }
-    },
-    async sticks(on) {
-      if (!hasTauri) return "Virtual sticks need the OxiDeck app";
-      try { await tauri.core.invoke("sticks_enable", { on }); return null; } catch (e) { return String(e); }
+      try { await tauri.core.invoke("stop_motors"); return null; } catch (e) { return String(e); }
     },
 
     // Map (map_service.rs). tileUrl(id) is the Leaflet URL template of a

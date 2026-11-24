@@ -8,8 +8,8 @@
 //!
 //! Bench commands are an opt-in of the operator: when OxiDeck is started
 //! with `OXIDECK_MCP_COMMANDS=1` one more tool, `send_command`, appears
-//! (arm, disarm, forced disarm, mode, take-off, land, the Hop panel's
-//! commanded flight and Stop motors, parameter set, save, parameter read,
+//! (arm, disarm, forced disarm, Stop motors, mode, take-off, land,
+//! parameter set, save, parameter read,
 //! gyro and accelerometer calibration; the list is in the tool's
 //! description). It is meant for bench work with the propellers off; every
 //! use is written to the event log as "AI (MCP)". There is deliberately no
@@ -52,8 +52,8 @@ pub trait Context: Send + Sync {
     fn preflight(&self) -> Value {
         Value::Null
     }
-    /// The Hop panel as JSON: the commanded flight's phase, step, reason
-    /// and warning, why Take off is blocked, the height, `RC_NEED`.
+    /// The fly view's state as JSON (`FlyStatus`): height, battery,
+    /// `RC_NEED`, `TKO_ALT_MAX`, Stop motors, the Bluetooth LE link.
     fn flight(&self) -> Value {
         Value::Null
     }
@@ -107,7 +107,7 @@ fn tools(commands: bool) -> Value {
         },
         {
             "name": "get_flight_status",
-            "description": "The Hop panel: the commanded flight (flight.phase Idle / Arming / HopStarting / Hopping / TakingOff / Climbing / Holding / Landing / LinkLost / StoppingMotors / Landed / Aborted / MotorsStopped, step, reason, warning, tries of the waiting command, settings with method Thrust or Height, target_m), why Take off is blocked (start_blocked for the thrust hop, height_start_blocked for the height take-off) and what the thrust hop starts with as warnings (start_warnings), whether the vehicle reports its bench profile (bench_profile, bench_cap_pct), the reported height and its age, battery, armed, RC_NEED and TKO_ALT_MAX as the vehicle reports them, the Bluetooth link's measurements, and the stick-driven hop's state (hop). null without a MAVLink source. Read-only.",
+            "description": "The fly view's state besides the frame: armed, mode, the reported height (LOCAL_POSITION_NED) and its age, battery, RC_NEED and TKO_ALT_MAX as the vehicle reports them (TKO_ALT_MAX is the height takeoff climbs to when no height_m is given), whether the parameter list is complete, whether Stop motors is repeating its forced disarm (stopping_motors), and the Bluetooth LE link's measurements (link, null on serial and UDP). null without a MAVLink source. Read-only.",
             "inputSchema": no_args
         },
         {
@@ -128,15 +128,12 @@ fn tools(commands: bool) -> Value {
     if commands && let Some(a) = list.as_array_mut() {
         a.push(json!({
             "name": "send_command",
-            "description": "Bench only (propellers off), enabled by the operator with OXIDECK_MCP_COMMANDS=1. Sends one command to the vehicle; the vehicle's answer (accepted, denied and why) appears in get_events. Commands: arm, disarm, force_disarm (one forced disarm: the motors stop even in the air), set_mode (mode), takeoff (height_m: NAV_TAKEOFF once; the vehicle must be armed and on the ground and clamps the height to TKO_ALT_MAX), land (NAV_LAND once), hop (height_m 0.05..1.0, default 0.1; hold_s 1..10, default 3: the Hop panel's Take off with the height take-off selected, the whole commanded flight with its gate and retries; follow it with get_flight_status), thrust_hop (thrust_pct 1..100, default 20; ramp_s 0.2..5, default 1.5; hold_s 0..10, default 1: the Hop panel's Take off with the thrust hop selected, the whole sequence: gate (an uncalibrated accelerometer is a warning, not a block), arm, Oxipilot's thrust hop 31012 until answered, watch; the vehicle ramps down and disarms by itself; follow it with get_flight_status), thrust_hop_command (thrust_pct, ramp_s, hold_s: the single 31012 command once, no gate, no arm; the vehicle must already be armed and on the ground), stop_motors (the Hop panel's Stop motors: forced disarm repeated until disarmed, at most 2 s), set_param (name, value; with component, a parameter of that component: for the OSD, component 157, either the packed value or column, row and shown), save_params (the board restarts; it stores the OSD settings too), request_params (with component: that component's list, e.g. 157), calibrate_gyro, calibrate_accel.",
+            "description": "Bench only (propellers off), enabled by the operator with OXIDECK_MCP_COMMANDS=1. Sends one command to the vehicle; the vehicle's answer (accepted, denied and why) appears in get_events. Commands: arm, disarm, force_disarm (one forced disarm: the motors stop even in the air), stop_motors (forced disarm repeated every 100 ms while the vehicle reports armed, at most 2 s; follow it with get_flight_status), set_mode (mode), takeoff (NAV_TAKEOFF once; height_m, default the vehicle's TKO_ALT_MAX; the vehicle must be armed and on the ground), land (NAV_LAND once), set_param (name, value; with component, a parameter of that component: for the OSD, component 157, either the packed value or column, row and shown), save_params (the board restarts; it stores the OSD settings too), request_params (with component: that component's list, e.g. 157), calibrate_gyro, calibrate_accel.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "command": {"type": "string"},
-                    "height_m": {"type": "number", "description": "For takeoff and hop: height above the ground the vehicle stands on, m."},
-                    "hold_s": {"type": "number", "description": "For hop: time held at the height before Land, s. For thrust_hop and thrust_hop_command: time held at the ceiling, s."},
-                    "thrust_pct": {"type": "number", "description": "For thrust_hop and thrust_hop_command: the ceiling, percent of the motor range (the level motor command the vehicle ramps to)."},
-                    "ramp_s": {"type": "number", "description": "For thrust_hop and thrust_hop_command: ramp time from idle to the ceiling, s (the ramp down takes as long)."},
+                    "height_m": {"type": "number", "description": "For takeoff: height above the ground the vehicle stands on, m (default: the vehicle's TKO_ALT_MAX)."},
                     "mode": {"type": "string", "description": "For set_mode: Manual, Stabilize, AltHold, PositionHold, Mission, Return, Land."},
                     "name": {"type": "string", "description": "For set_param: parameter name."},
                     "value": {"type": "number", "description": "For set_param: new value (an OSD position packed as shown*1024 + row*32 + column)."},

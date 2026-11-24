@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// VEHICLE tab: board and firmware, pre-flight checklist, failsafe chain,
-// estimator, core events, compliance, the setup sections, and the
-// vehicle's flight logs.
+// SETUP tab (the "vehicle" view): board and firmware, pre-flight checklist,
+// estimator, core events, compliance and the setup pages (sensors, radio,
+// flight modes, motors, ports, safety, tuning, VTX, parameters); and the
+// flight logs on the vehicle, a card shown in ANALYZE.
 //
 // Only three things here are live: the STATUSTEXT lines Oxipilot firmware
 // rotates at 1 Hz (boot, reset cause, firmware CRC, parameter storage, baro,
@@ -125,8 +126,7 @@ window.OxiVehicle = (function () {
       h += '<div class="pnote">Green only when every item is ready. <i>Unknown</i> means the vehicle does not report it (yet), or the report is older than its rotation; it never counts as ready. ' +
         "An arming refusal from the vehicle (\"arm refused: ...\") marks its item for 10 s; its pre-arm reason (\"prearm: ...\", every 2 s while it would refuse) marks it until the lines stop. The vehicle's own checks decide when you arm.</div>";
       if (hoverUnlearned()) {
-        h += '<div class="pnote">A new vehicle\'s first flight should be in Stabilize, a few seconds of hover above 1 m, so the hover thrust is learned (<i>THR_HOVER</i> is still at its base value) before height hold or a commanded take-off. ' +
-          "A thrust hop does not learn it.</div>";
+        h += '<div class="pnote">A new vehicle\'s first flight should be in Stabilize, a few seconds of hover above 1 m, so the hover thrust is learned (<i>THR_HOVER</i> is still at its base value) before height hold or a commanded take-off.</div>';
       }
       return h;
     }
@@ -159,7 +159,7 @@ window.OxiVehicle = (function () {
       h += row("GCS link, low battery", NA("none in the core yet"));
       h += "</div>";
       const have = Object.keys(params).length > 0;
-      h += '<div class="pnote">' + (have ? "Values are the vehicle's parameters." : "Parameter values appear once the vehicle's parameters are read (on connect; VEHICLE → Parameters → Reload reads them again).") +
+      h += '<div class="pnote">' + (have ? "Values are the vehicle's parameters." : "Parameter values appear once the vehicle's parameters are read (on connect; SETUP → Parameters → Reload reads them again).") +
         " The active failsafe stage is not sent over MAVLink: awaiting controller support.</div>";
       return h;
     }
@@ -870,7 +870,7 @@ window.OxiVehicle = (function () {
       h += "</div>";
       h += liveSave();
       h += '<div class="pnote">Manual mode turns the sticks into rotation rates: the curve shows the rate for each stick position (the dot is the stick now). ' +
-        "Expo softens the centre for fine control and keeps the full rate at the end of the stick. Same curve as PX4 (MC_ACRO_EXPO). Stabilize is set by STAB_TILT_MAX and STAB_YAW_RATE.</div>";
+        "Expo softens the centre for fine control and keeps the full rate at the end of the stick. Stabilize is set by STAB_TILT_MAX and STAB_YAW_RATE.</div>";
       return h;
     }
     document.addEventListener("change", (e) => {
@@ -1225,10 +1225,10 @@ window.OxiVehicle = (function () {
       }
       if (s && s.phase === "Done" && s.path) {
         h += row("Saved to", s.path, "good");
-        h += '<div class="lgtools"><button class="btn" id="lg-reveal">Show in folder</button> <button class="btn" id="lv-open-saved" title="Open this log in the LOG tab">Open in LOG tab</button></div>';
+        h += '<div class="lgtools"><button class="btn" id="lg-reveal">Show in folder</button> <button class="btn" id="lv-open-saved" title="Open this log in ANALYZE → Flight log">Open in the viewer</button></div>';
       }
       h += '<div class="pnote">One log per boot, oldest first; the last one is this boot. While a list or a download runs the vehicle logs nothing (this boot\'s log is frozen, so its size stays true), and every transfer ends the session so logging resumes. ' +
-        "Missing pieces are asked for again until the log is complete. The file is the vehicle's <i>.oxl</i> as stored; look at it in the LOG tab, or decode or replay it with Oxipilot's <i>logdec</i> / <i>replay</i>.</div>";
+        "Missing pieces are asked for again until the log is complete. The file is the vehicle's <i>.oxl</i> as stored; look at it in ANALYZE &rarr; Flight log, or decode or replay it with Oxipilot's <i>logdec</i> / <i>replay</i>.</div>";
       return h;
     }
     async function pollLogs() {
@@ -1254,8 +1254,7 @@ window.OxiVehicle = (function () {
       key = ""; render();
     });
     setInterval(() => {
-      if (document.getElementById("vehicle-view").hidden) return;
-      if (section === "logs") pollLogs();
+      if (logsShown()) pollLogs();
     }, 250);
     setInterval(async () => {
       if (document.getElementById("vehicle-view").hidden || section !== "summary") return;
@@ -1264,6 +1263,12 @@ window.OxiVehicle = (function () {
     }, 500);
 
     // ---------- sections ----------
+    // The flight logs card lives in ANALYZE -> Logs on the vehicle; the
+    // other cards in SETUP. Cards render only while one of them is shown.
+    function logsShown() {
+      return !document.getElementById("log-view").hidden && !document.querySelector('.asec[data-asec="vehicle-logs"]').hidden;
+    }
+    function pageShown() { return !document.getElementById("vehicle-view").hidden || logsShown(); }
     let section = "summary";
     try { section = localStorage.getItem("oxideck.vehicle.section") || section; } catch (e) { /* optional */ }
     function showSection(name) {
@@ -1393,7 +1398,7 @@ window.OxiVehicle = (function () {
         }
         frame = f;
         detectStep();
-        if (document.getElementById("vehicle-view").hidden) return;
+        if (!pageShown()) return;
         render();
       },
       // Every STATUSTEXT, in order ([{time_us, severity, text}]): a burst
@@ -1402,7 +1407,7 @@ window.OxiVehicle = (function () {
       status(list) {
         if (!linked()) return;
         for (const t of list || []) if (t && t.text) lines[kindOf(t.text)] = t.text;
-        if (document.getElementById("vehicle-view").hidden) return;
+        if (!pageShown()) return;
         render();
       },
       params(list) {

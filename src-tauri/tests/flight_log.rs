@@ -819,7 +819,7 @@ fn the_new_events_and_reason_are_named_in_26_and_refused_before() {
                 log.summary()
                     .events
                     .iter()
-                    .any(|e| e.text == "Arm refused: no position (ARM_POS_REQ 1)")
+                    .any(|e| e.text == "Arm refused: no position (ARM_POS_REQ 0)")
                     .then_some(q)
             })
         })

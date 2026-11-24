@@ -304,7 +304,7 @@ window.OxiLogView = (function () {
       if (!sum) {
         e.innerHTML = message ? esc(message) : window.OxiBridge.kind === "browser"
           ? "The log viewer needs the OxiDeck app: the decoder runs in its back end."
-          : "No log open. <b>Open</b> one in the ribbon, or download one in VEHICLE &rarr; Logs.";
+          : "No log open. <b>Open</b> one in the ribbon, or download one in <a href=\"#\" id=\"lv-to-vehicle-logs\">Logs on the vehicle</a>.";
       }
     }
     function renderAll() {

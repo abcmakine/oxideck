@@ -16,10 +16,12 @@
   <header id="titlebar">
     <div class="brand"><img class="logo" src="img/logo.svg" alt="">Oxipilot <b>GCS</b><span class="proto">prototype</span></div>
     <nav id="tabs">
-      <button class="tab active" data-tab="flight">FLIGHT</button>
-      <button class="tab" data-tab="mission">MISSION</button>
-      <button class="tab" data-tab="vehicle">VEHICLE</button>
-      <button class="tab" data-tab="log">LOG</button>
+      <!-- In the order a pilot works: set the vehicle up, plan, fly, look
+           back. FLY is the start view. -->
+      <button class="tab" data-tab="vehicle" title="Set the vehicle up: sensors, radio, flight modes, motors, safety, parameters">SETUP</button>
+      <button class="tab" data-tab="mission" title="Plan the flight: mission items and checks">PLAN</button>
+      <button class="tab active" data-tab="flight" title="Fly and watch: arm, take off, modes, land">FLY</button>
+      <button class="tab" data-tab="log" title="Look back: flight logs from a file or from the vehicle">ANALYZE</button>
       <button class="tab" data-tab="settings">SETTINGS</button>
     </nav>
     <div class="title-right"><span id="source-badge" class="badge" hidden>BROWSER PREVIEW: no data source</span></div>
@@ -54,8 +56,16 @@
         <div class="rbtns">
           <button class="rbtn" id="btn-arm" data-tip="Arm the motors (asks first)"><i class="ic ic-power"></i><span>Arm</span></button>
           <button class="rbtn" id="btn-disarm" data-tip="Disarm the motors; if the vehicle refuses (in the air), a forced disarm is offered"><i class="ic ic-stop"></i><span>Disarm</span></button>
+          <button class="rbtn" id="btn-stop" data-tip="Stop motors: forced disarm at once, repeated until the vehicle reports disarmed (at most 2 s); no confirmation, a flying vehicle falls" disabled><i class="ic ic-stop"></i><span>Stop motors</span></button>
         </div>
         <div class="rlabel">MOTORS</div>
+      </div>
+      <div class="rgroup">
+        <div class="rbtns">
+          <button class="rbtn" id="btn-takeoff" data-tip="Take off: the vehicle climbs to its TKO_ALT_MAX (asks first); needs the vehicle armed and on the ground" disabled><i class="ic ic-alt"></i><span>Take off</span></button>
+          <button class="rbtn" id="btn-land" data-tip="Land where it is (NAV_LAND); needs the vehicle armed" disabled><i class="ic ic-land"></i><span>Land</span></button>
+        </div>
+        <div class="rlabel">ACTIONS</div>
       </div>
       <div class="rgroup">
         <div class="rbtns" id="mode-buttons">
@@ -63,16 +73,8 @@
           <button class="rbtn" data-mode="AltHold" data-tip="Altitude hold (mode 3)"><i class="ic ic-alt"></i><span>AltHold</span></button>
           <button class="rbtn" data-mode="PositionHold" data-tip="Position hold (mode 4)"><i class="ic ic-pin"></i><span>PosHold</span></button>
           <button class="rbtn" data-mode="ReturnToLaunch" data-tip="Return to launch (mode 6)"><i class="ic ic-home"></i><span>Return</span></button>
-          <button class="rbtn" data-mode="Land" data-tip="Land is not available: no live link to the vehicle" disabled><i class="ic ic-land"></i><span>Land</span></button>
         </div>
         <div class="rlabel">MODE</div>
-      </div>
-      <div class="rgroup" id="hop-group" hidden>
-        <div class="rbtns">
-          <button class="rbtn" id="btn-hop-start" data-tip="Take off: arm, then the panel's way off the ground: the thrust hop (the vehicle ramps its motors up and down and disarms by itself) or the height take-off (its own take-off to the panel's height, hold, Land); asks first; needs the vehicle disarmed and ready to arm, no pre-flight item not ready (the thrust hop takes an uncalibrated accelerometer as a warning), a live link and no virtual sticks" disabled><i class="ic ic-alt"></i><span>Take off</span></button>
-          <button class="rbtn" id="btn-hop-land" data-tip="Land now (NAV_LAND, repeated until answered): ends the flight, or lands any armed vehicle" disabled><i class="ic ic-land"></i><span>Land</span></button>
-        </div>
-        <div class="rlabel">HOP <span class="chip plan">NOT TRIED ON A VEHICLE</span></div>
       </div>
       <div class="rgroup">
         <div class="rbtns">
@@ -151,7 +153,7 @@
         </div>
         <div class="rlabel">TIME WINDOW</div>
       </div>
-      <div class="rnote">Reads Oxipilot <i>.oxl</i> flight logs (schema 24 and 25) on this computer; nothing goes to the vehicle. Drag in the charts to pan, wheel to zoom, drag in the overview to choose a window; the cursor follows the mouse.</div>
+      <div class="rnote">Reads Oxipilot <i>.oxl</i> flight logs (schema 24 to 27) on this computer; nothing goes to the vehicle. Drag in the charts to pan, wheel to zoom, drag in the overview to choose a window; the cursor follows the mouse.</div>
     </div>
 
     <div class="ribbon-page" data-page="settings">
@@ -193,7 +195,7 @@
     </div>
   </section>
 
-  <!-- FLIGHT: browser tree, 3D view, properties -->
+  <!-- FLY: browser tree, 3D view, properties -->
   <main id="workspace" class="view" data-view="flight">
     <aside id="browser" class="panel">
       <div class="panel-head">BROWSER</div>
@@ -273,31 +275,6 @@
       </div>
       <div id="map-offline" hidden></div>
       <div id="replay-banner" hidden>VIEWING HISTORY: press LIVE to return</div>
-      <div id="hop-panel" hidden>
-        <div class="hop-head">FLIGHT <b id="hop-phase">Idle</b></div>
-        <div class="hop-step" id="hop-step">-</div>
-        <div class="hud-row" title="Reported height: -z of LOCAL_POSITION_NED"><span>HGT</span><b id="hop-height">-</b><small>m</small></div>
-        <div class="hud-row" title="Battery voltage (SYS_STATUS)"><span>BAT</span><b id="hop-batt">-</b><small>V</small></div>
-        <div class="hud-row" title="Answers per packet sent over the last second (the vehicle answers each one)"><span>LINK</span><b id="hop-link">-</b><small>%</small></div>
-        <div class="hop-settings">
-          <label title="Thrust hop: the vehicle ramps its motors up and down by itself, no height used (for a vehicle without a trusted height near the ground). Height take-off: the vehicle climbs to a height on its own height estimate">Way <select id="hop-method"><option value="thrust" selected>Thrust hop</option><option value="height">Height take-off</option></select></label>
-          <div id="hop-thrust-set">
-            <label title="Ceiling: the motor command every motor gets when level (0..100 % of the motor range); it is not a thrust fraction and does not use the hover thrust">Motor command <input id="hop-pct" type="number" min="1" max="100" step="1" value="20"> %</label>
-            <label title="Ramp from idle to the ceiling; the ramp down takes as long">Ramp <input id="hop-ramp" type="number" min="0.2" max="5" step="0.1" value="1.5"> s</label>
-            <label title="Time held at the ceiling (open loop: above the hover the vehicle keeps climbing)">Hold <input id="hop-th" type="number" min="0" max="10" step="0.1" value="1"> s</label>
-          </div>
-          <div id="hop-height-set" hidden>
-            <label>Height <input id="hop-h" type="number" min="0.05" max="1" step="0.05" value="0.1"> m</label>
-            <label>Hold <input id="hop-t" type="number" min="1" max="10" step="1" value="3"> s</label>
-          </div>
-        </div>
-        <div class="hop-why" id="hop-why" hidden></div>
-        <div class="hop-blocked" id="hop-blocked" hidden></div>
-        <div class="hop-note" id="hop-rcneed" hidden></div>
-        <div class="hop-note" id="hop-capnote" hidden></div>
-        <div class="hop-note" id="hop-drift">The take-off holds height only (AltHold), not position: with no position sensor the vehicle drifts sideways. Tether or net, nobody near it.</div>
-        <button class="hop-stop" id="hop-kill" title="Stop motors: forced disarm at once, no confirmation; a flying vehicle falls">Stop motors</button>
-      </div>
     </section>
 
     <aside id="props" class="panel">
@@ -306,7 +283,7 @@
     </aside>
   </main>
 
-  <!-- MISSION: item list, NED plan view + height profile, item properties -->
+  <!-- PLAN: item list, NED plan view + height profile, item properties -->
   <main id="mission-view" class="view" data-view="mission" hidden>
     <aside class="panel side-l">
       <div class="panel-head">ITEMS <span id="mi-count">0 / 64</span></div>
@@ -347,22 +324,25 @@
     </aside>
   </main>
 
-  <!-- VEHICLE: board and firmware, pre-flight checklist, failsafe chain, estimator, compliance; setup sections; flight logs -->
+  <!-- SETUP: summary (board and firmware, pre-flight checklist, estimator, compliance) and the setup pages -->
   <main id="vehicle-view" class="view" data-view="vehicle" hidden>
-    <!-- One topic at a time: the menu picks the section (setup pages will
-         keep coming: radio, VTX, motors, sensors...). -->
-    <nav id="vnav">
-      <div class="vnav-head">VEHICLE</div>
+    <!-- One page at a time, in the order a vehicle is set up: what it is,
+         its sensors, the radio and its modes, power, outputs, safety, then
+         tuning, video and the full parameter list. -->
+    <nav id="vnav" class="vnav">
+      <div class="vnav-head">SETUP</div>
       <button data-sec="summary" class="active">Summary</button>
-      <button data-sec="ports">Ports</button>
-      <button data-sec="radio">Radio</button>
-      <button data-sec="motors">Motors</button>
-      <button data-sec="tuning">Tuning</button>
       <button data-sec="sensors">Sensors</button>
+      <button data-sec="radio">Radio</button>
+      <button data-sec="modes">Flight modes</button>
+      <button data-sec="power" disabled title="Later: no battery page yet; the BAT_* parameters are in Parameters">Power (later)</button>
+      <button data-sec="motors">Motors</button>
+      <button data-sec="ports">Ports</button>
+      <button data-sec="safety">Safety</button>
+      <button data-sec="tuning">Tuning</button>
       <button data-sec="vtx">VTX</button>
       <button data-sec="osd">Video / OSD</button>
       <button data-sec="params">Parameters</button>
-      <button data-sec="logs">Logs</button>
     </nav>
     <div class="vsec" data-sec="summary">
       <div class="cards">
@@ -373,10 +353,6 @@
         <section class="card" id="card-preflight">
           <div class="panel-head">PRE-FLIGHT CHECKLIST <span class="chip part">PARTLY REPORTED</span></div>
           <div class="card-body" id="vh-preflight"></div>
-        </section>
-        <section class="card wide" id="card-failsafe">
-          <div class="panel-head">FAILSAFE CHAIN <span class="chip part">PARAMETERS ONLY</span></div>
-          <div class="card-body" id="vh-failsafe"></div>
         </section>
         <section class="card" id="card-est">
           <div class="panel-head">ESTIMATOR AND SENSORS <span class="chip plan">AWAITING CONTROLLER</span></div>
@@ -406,10 +382,6 @@
           <div class="panel-head">RECEIVER <span class="chip live">RC_PROTO</span></div>
           <div class="card-body" id="vh-rcproto"></div>
         </section>
-        <section class="card" id="card-modes">
-          <div class="panel-head">SWITCHES AND FLIGHT MODES <span class="chip live">RC_*_CH / RC_MODEn / RC_MAP_*</span></div>
-          <div class="card-body" id="vh-modes"></div>
-        </section>
         <section class="card" id="card-rates">
           <div class="panel-head">RATES AND EXPO (MANUAL MODE) <span class="chip live">ACRO_*</span></div>
           <div class="card-body" id="vh-rates"></div>
@@ -417,6 +389,22 @@
         <section class="card" id="card-rc">
           <div class="panel-head">RC INPUT <span class="chip live">RC_CHANNELS</span></div>
           <div class="card-body" id="vh-rc"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="modes" hidden>
+      <div class="cards single">
+        <section class="card" id="card-modes">
+          <div class="panel-head">SWITCHES AND FLIGHT MODES <span class="chip live">RC_*_CH / RC_MODEn / RC_MAP_*</span></div>
+          <div class="card-body" id="vh-modes"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="safety" hidden>
+      <div class="cards single">
+        <section class="card" id="card-failsafe">
+          <div class="panel-head">FAILSAFE CHAIN <span class="chip part">PARAMETERS ONLY</span></div>
+          <div class="card-body" id="vh-failsafe"></div>
         </section>
       </div>
     </div>
@@ -464,14 +452,6 @@
         </section>
       </div>
     </div>
-    <div class="vsec" data-sec="logs" hidden>
-      <div class="cards single">
-        <section class="card" id="card-logs">
-          <div class="panel-head">FLIGHT LOGS ON THE VEHICLE <span class="chip live">LOG_REQUEST_LIST / LOG_DATA</span></div>
-          <div class="card-body" id="vh-logs"></div>
-        </section>
-      </div>
-    </div>
     <div class="vsec" data-sec="params" hidden>
       <div class="cards single">
         <section class="card" id="card-params">
@@ -489,41 +469,56 @@
     </div>
   </main>
 
-  <!-- LOG: a flight log from a file (js/logview.js) -->
+  <!-- ANALYZE: a flight log from a file (js/logview.js) and the logs on the vehicle (js/vehicle.js) -->
   <main id="log-view" class="view" data-view="log" hidden>
-    <aside class="panel side-l">
-      <div class="panel-head">FLIGHT LOG <span id="lv-file"></span></div>
-      <div class="lvscroll">
-        <div id="lv-info"></div>
-        <div class="pgroup">
-          <div class="pgroup-head">CHARTS</div>
-          <div id="lv-groups"></div>
+    <nav id="anav" class="vnav">
+      <div class="vnav-head">ANALYZE</div>
+      <button data-asec="flight-log" class="active">Flight log</button>
+      <button data-asec="vehicle-logs">Logs on the vehicle</button>
+    </nav>
+    <div id="lv-main">
+      <aside class="panel side-l">
+        <div class="panel-head">FLIGHT LOG <span id="lv-file"></span></div>
+        <div class="lvscroll">
+          <div id="lv-info"></div>
+          <div class="pgroup">
+            <div class="pgroup-head">CHARTS</div>
+            <div id="lv-groups"></div>
+          </div>
         </div>
+      </aside>
+      <section class="lcenter">
+        <div class="tl-head">TIMELINE <span class="legend" id="lv-modes-legend"></span> <span class="muted" id="lv-window"></span></div>
+        <canvas id="lv-overview" title="Modes, the armed part and the events of the whole log; drag to choose a window, click to centre it"></canvas>
+        <canvas id="lv-axis"></canvas>
+        <div id="lv-charts-wrap"><canvas id="lv-charts"></canvas></div>
+        <div class="lvempty" id="lv-empty">No log open. <b>Open</b> one in the ribbon, or download one in <a href="#" id="lv-to-vehicle-logs">Logs on the vehicle</a>.</div>
+      </section>
+      <aside class="panel side-r lvright">
+        <div class="panel-head">CURSOR <span id="lv-cursor-time"></span></div>
+        <div id="lv-cursor"></div>
+        <div class="panel-head">EVENTS <span id="lv-ev-count"></span>
+          <select id="lv-evfilter" title="Which events to list">
+            <option value="main">Arming, modes, failsafes, refusals</option>
+            <option value="all">All events</option>
+            <option value="cmd">Commands and parameters</option>
+            <option value="warn">Warnings and information</option>
+          </select>
+        </div>
+        <ul id="lv-events"></ul>
+      </aside>
+    </div>
+    <div class="asec" data-asec="vehicle-logs" hidden>
+      <div class="cards single">
+        <section class="card" id="card-logs">
+          <div class="panel-head">FLIGHT LOGS ON THE VEHICLE <span class="chip live">LOG_REQUEST_LIST / LOG_DATA</span></div>
+          <div class="card-body" id="vh-logs"></div>
+        </section>
       </div>
-    </aside>
-    <section class="lcenter">
-      <div class="tl-head">TIMELINE <span class="legend" id="lv-modes-legend"></span> <span class="muted" id="lv-window"></span></div>
-      <canvas id="lv-overview" title="Modes, the armed part and the events of the whole log; drag to choose a window, click to centre it"></canvas>
-      <canvas id="lv-axis"></canvas>
-      <div id="lv-charts-wrap"><canvas id="lv-charts"></canvas></div>
-      <div class="lvempty" id="lv-empty">No log open. <b>Open</b> one in the ribbon, or download one in VEHICLE &rarr; Logs.</div>
-    </section>
-    <aside class="panel side-r lvright">
-      <div class="panel-head">CURSOR <span id="lv-cursor-time"></span></div>
-      <div id="lv-cursor"></div>
-      <div class="panel-head">EVENTS <span id="lv-ev-count"></span>
-        <select id="lv-evfilter" title="Which events to list">
-          <option value="main">Arming, modes, failsafes, refusals</option>
-          <option value="all">All events</option>
-          <option value="cmd">Commands and parameters</option>
-          <option value="warn">Warnings and information</option>
-        </select>
-      </div>
-      <ul id="lv-events"></ul>
-    </aside>
+    </div>
   </main>
 
-  <!-- Timeline (FLIGHT only) -->
+  <!-- Timeline (FLY only) -->
   <section id="timeline">
     <div class="tl-controls">
       <button id="btn-live" class="live on" title="Pause on the latest frame, or return to live">LIVE</button>
@@ -545,6 +540,7 @@
   <!-- Status bar: the one place for always-on vehicle state -->
   <footer id="statusbar">
     <span class="sb-item"><span class="dot" id="sb-link-dot"></span><span id="sb-link">No link</span></span>
+    <span class="sb-item" id="sb-quality-item" title="Bluetooth LE link: answers per packet sent over the last second (the vehicle answers each one)" hidden>Link: <b id="sb-quality">-</b></span>
     <span class="sb-item">Mode: <b id="sb-mode">-</b></span>
     <span class="sb-item"><b id="sb-arm" class="stale">ARM ?</b></span>
     <span class="sb-item">Battery: <span id="sb-batt">-</span></span>
