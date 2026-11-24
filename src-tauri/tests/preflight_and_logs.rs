@@ -724,7 +724,7 @@ mod preflight {
     #[test]
     fn over_the_radio_the_sys_status_bits_stand_in_for_rc_channels() {
         // The radio tunnel sends HEARTBEAT, ATTITUDE, SYS_STATUS and the
-        // STATUSTEXT lines, no RC_CHANNELS; OxiDeck's sticks are the RC.
+        // STATUSTEXT lines, no RC_CHANNELS; a ground station's sticks are the RC.
         let p = good_params();
         let mut pf = Preflight::new();
         pf.status(S, "Oxipilot ready, reset: power-on");

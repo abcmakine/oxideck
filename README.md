@@ -8,7 +8,7 @@ position, mode and events live, in a dark workspace in the style of
 Autodesk Fusion 360, on a 3D scene or a real map with terrain elevation
 (offline areas, height above ground, the mission's terrain clearance),
 sets the vehicle up (ports, radio, motors, sensors, VTX, parameters),
-downloads its flight logs and shows them in the LOG tab.
+downloads its flight logs and shows them in ANALYZE.
 
 It is the ground station of the [Oxipilot](https://github.com/abcmakine/oxipilot)
 autopilot. It lives in its own repository: the only contract with the
@@ -22,17 +22,20 @@ of the Oxipilot repository with `git subtree split`.
 simulated vehicle) and shows data only from a MAVLink source: Oxipilot
 firmware over USB/serial, or Oxipilot's SITL over UDP.
 
-![Screenshot](docs/ekran-goruntusu.png)
+![Screenshot (outdated: taken before the 2026-11 restructure, it shows the old FLIGHT / MISSION / VEHICLE / LOG tabs)](docs/ekran-goruntusu.png)
+
+*Screenshot outdated: it shows the tab names and the ribbon before the
+2026-11 restructure ([docs/restructure-2026-11.md](docs/restructure-2026-11.md)).*
 
 ## Developer documentation
 
 | Page | What it answers |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Threads, the hub, sources, the MAVLink link, recorder, MCP server; a serial byte's path to a pixel and a click's path to the vehicle |
-| [docs/ui.md](docs/ui.md) | Tabs, every VEHICLE card (parameters, messages, STATUSTEXT patterns), the render cache, the live-parameter write flow, UI conventions |
+| [docs/ui.md](docs/ui.md) | Tabs, every SETUP card (parameters, messages, STATUSTEXT patterns), the render cache, the live-parameter write flow, UI conventions |
 | [docs/howto.md](docs/howto.md) | Step guides: add a telemetry field, a command, a card, a parameter-backed setting, a STATUSTEXT parser, a test; test the UI in a browser with a stubbed bridge |
 | [docs/contract.md](docs/contract.md) | What OxiDeck expects from the vehicle (messages, modes, commands, STATUSTEXT, timeouts) and where it differs from the firmware's contract |
-| [docs/log-viewer.md](docs/log-viewer.md) | The LOG tab: how an `.oxl` flight log is decoded (schema 24 and 25, unknown versions refused), the series and events it shows, the reduced windows for large logs, adding a schema version |
+| [docs/log-viewer.md](docs/log-viewer.md) | ANALYZE → Flight log: how an `.oxl` flight log is decoded (schema 24 to 27, unknown versions refused), the series and events it shows, the reduced windows for large logs, adding a schema version |
 | [docs/map.md](docs/map.md) | The map: providers and what their terms allow, the tile cache, offline areas, user providers, terrain elevation (ground heights, AGL, the mission profile's clearance check) |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
 | [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan: Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with Stop motors and the heartbeat as keep-alive (take-off on board since 2026-11-19), later gamepad flight (the device's numbers are in `ble-profiles/crazyflie-2.toml`) |
@@ -42,16 +45,16 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 
 | Area | Content |
 |---|---|
-| Title bar | Tabs: **FLIGHT**, **MISSION**, **VEHICLE**, **LOG**, **SETTINGS** (accent colour orange/blue; scene layers are in the 3D view's Layers menu) |
-| Ribbon (FLIGHT) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP), port or address, Connect · MOTORS: Arm, Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after a confirmation) · MODE: Stabilize, AltHold, PosHold, Return, Land · VIEW: Follow, Clear trail |
+| Title bar | Tabs in the order a pilot works: **SETUP**, **PLAN**, **FLY** (the start view), **ANALYZE**, **SETTINGS** (accent colour orange/blue; scene layers are in the 3D view's Layers menu) |
+| Ribbon (FLY) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP, MAVLink Bluetooth LE), port, address or device, Connect · MOTORS: Arm, Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after a confirmation), Stop motors · ACTIONS: Take off (to the vehicle's `TKO_ALT_MAX`, asks first), Land · MODE: Stabilize, AltHold, PosHold, Return · VIEW: Follow, Clear trail |
 | Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Mission (Home) |
-| Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the MISSION tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. **Map** (key 4): the vehicle, home, track and plan on a real map instead of the scene; tile provider and *Offline area…* in Layers ([docs/map.md](docs/map.md)). |
+| Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the PLAN tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. **Map** (key 4): the vehicle, home, track and plan on a real map instead of the scene; tile provider and *Offline area…* in Layers ([docs/map.md](docs/map.md)). |
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
-| Bottom: timeline | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
-| MISSION tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. `docs/screenshots/mission.png` |
-| VEHICLE tab | A menu on the left, one section at a time (`ui/js/vehicle.js`, remembered between runs): **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, failsafe chain, estimator, core events, compliance), **Ports**, **Radio**, **Motors**, **Sensors** (accelerometer and gyro calibration), **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters**, **Logs** (the vehicle's flight logs: list, download to `.oxl`). `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png`, `docs/screenshots/vehicle-logs.png` |
-| LOG tab | An Oxipilot `.oxl` flight log from a file: overview of modes, the armed part and events; chart groups (attitude, rates against their setpoint, motors, height, vertical speed, battery, raw gyro, RC, step time) over a window to zoom and pan; cursor read-out; event list. Decoded in the back end, no link to Oxipilot code ([docs/log-viewer.md](docs/log-viewer.md)). `docs/screenshots/log-viewer.png` |
-| SETTINGS tab | Ribbon only (the FLIGHT workspace stays): theme accent; MAP: cache limit, refresh age, *Use the network*, cache usage, *Clear cache*, *Providers* (bundled open sources and your own), *Terrain* (the elevation provider, or off) |
+| Bottom: timeline (FLY) | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
+| SETUP tab | A menu on the left, one page at a time (`ui/js/vehicle.js`, remembered between runs), in the order a vehicle is set up: **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, estimator, core events, compliance), **Sensors** (accelerometer and gyro calibration), **Radio**, **Flight modes**, **Power** (later), **Motors**, **Ports**, **Safety** (failsafe chain), **Tuning**, **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters** (the full list, search, save). Screenshots, outdated (old VEHICLE tab): `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png` |
+| PLAN tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. Screenshot, outdated (old MISSION tab): `docs/screenshots/mission.png` |
+| ANALYZE tab | A menu: **Flight log**, an Oxipilot `.oxl` flight log from a file (overview of modes, the armed part and events; chart groups over a window to zoom and pan; cursor read-out; event list; decoded in the back end, no link to Oxipilot code, [docs/log-viewer.md](docs/log-viewer.md)), and **Logs on the vehicle** (list, download to `.oxl`). No MAVLink inspector yet. Screenshots, outdated (old LOG tab and VEHICLE → Logs): `docs/screenshots/log-viewer.png`, `docs/screenshots/vehicle-logs.png` |
+| SETTINGS tab | Ribbon only (the FLY workspace stays): theme accent; MAP: cache limit, refresh age, *Use the network*, cache usage, *Clear cache*, *Providers* (bundled open sources and your own), *Terrain* (the elevation provider, or off) |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -129,8 +132,8 @@ installed or changed on the system. With real MinGW binutils (`as`,
 - **Board over USB:** choose *MAVLink USB / serial* and pick the COM port
   from the list (refreshed while the serial source is selected; the last
   port used is chosen again). Oxipilot firmware reports its boot status as
-  STATUSTEXT (VEHICLE → Summary; a failed boot check also raises a
-  CRITICAL alert). *Bootloader* (VEHICLE ribbon) reboots the board into
+  STATUSTEXT (SETUP → Summary; a failed boot check also raises a
+  CRITICAL alert). *Bootloader* (SETUP ribbon) reboots the board into
   USB DFU for flashing (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 3).
   Serial I/O uses `serial2` (BSD-2-Clause OR Apache-2.0).
 - **Connect button** shows the link: grey *Connect* (no source), amber
@@ -141,16 +144,12 @@ installed or changed on the system. With real MinGW binutils (`as`,
   name once a second (`reopen_serial`), so the link returns by itself
   within a few seconds.
 
-### Bluetooth LE and the hop
+### Bluetooth LE
 
 > **Warning: nothing in this section has been tried on a real vehicle.**
-> The Bluetooth link reads a real vehicle on the desk; commands, the
-> take-off / hold / land sequence and Stop motors are built and tested
-> only against a fake carrier and a fake vehicle on the host. Several protocol details are assumptions until a
-> device is on the desk ([docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md#implementation-status)).
-> Do the desk checks below **with the propellers off** before any hop,
-> and fly the first hops tethered or over a net, at 0.3 m, with nobody
-> near the vehicle.
+> The Bluetooth link reads a real vehicle on the desk; commands over it
+> are tested only against a fake carrier and a fake vehicle on the host.
+> Do the desk checks below **with the propellers off**.
 
 - **Connect:** choose *MAVLink Bluetooth LE* in the Source list; the
   Device list scans (about 2.5 s) when you choose it and when you open
@@ -161,63 +160,27 @@ installed or changed on the system. With real MinGW binutils (`as`,
   With the bundled profile OxiDeck runs MAVLink in Oxipilot's CRTP tunnel
   (port 10, channel 0, 18-byte pieces) over the device's BLE service and
   keeps polling: the vehicle sends a packet only as an answer to one. The
-  USB cable must be out to fly (the vehicle refuses to arm on USB power or
+  status bar shows the link quality (answers per packet sent). The USB
+  cable must be out to fly (the vehicle refuses to arm on USB power or
   while charging); the stock radio firmware's BLE stops working after
   some other radio traffic until the device is power-cycled. The link is
   unauthenticated: fly only where nobody else can connect.
-- **The vehicle flies itself** (since 2026-11-19, Oxipilot ADR-0024 D2
-  option B): with the vehicle parameter `RC_NEED` 0 it arms without any
-  RC, takes off on `NAV_TAKEOFF` and lands on `NAV_LAND`; OxiDeck's
-  ground-station heartbeat (2 Hz, on every link, from connect to close)
-  is what keeps it flying: 3 s without one and it lands by itself. With
-  `RC_NEED` 1 it still arms only with RC frames; the Hop panel says so and
-  OxiDeck never changes the parameter.
-- **Take off** (HOP group) has two ways, chosen in the Hop panel
-  ("Way"). The **thrust hop** is the default (for a vehicle without a
-  trusted height near the ground, Oxipilot ADR-0024 6.7): a confirmation
-  with the motor command it ramps to (the ceiling: percent of the motor
-  range, default 20, 1..100; not a thrust fraction), the
-  ramp (1.5 s, 0.2..5) and the hold (1 s, 0..10), then OxiDeck arms and
-  sends the vehicle's thrust hop (`COMMAND_LONG` 31012) until answered;
-  the vehicle ramps its motors up, holds, ramps down and disarms by
-  itself, and OxiDeck only watches (armed, link, tilt, the vehicle's
-  `thrust hop` lines; no height). Land during it makes the vehicle ramp
-  down at once; with the link down it ramps down by itself after 3 s.
-  The thrust hop takes an uncalibrated accelerometer as a warning, not a
-  block, and warns when the ceiling is over the vehicle's bench cap (50 %)
-  while it reports its bench profile on. The **height take-off** asks for
-  a confirmation with the height
-  (default 0.1 m, 0.05..1.0) and the hold time (3 s, 1..10), then arms,
-  sends the take-off, watches the reported height while the vehicle
-  climbs and holds, sends Land and waits for the vehicle to disarm. Every
-  command is repeated until the vehicle answers (3 tries). It is enabled
-  only with a live link, the vehicle disarmed, its arming checks passed,
-  no pre-flight item not ready (items the link cannot report stay
-  "unknown" and do not block), no `prearm:` reason, the parameter list
-  complete and no virtual sticks (the vehicle would take them as its
-  transmitter); it never repeats itself. A refusal, no answer, lost
-  telemetry, a stale height, a tilt over 20 deg, a height 0.3 m over the
-  target or the vehicle leaving AltHold lands it; with the link down
-  nothing can be sent and the panel says the vehicle lands by itself.
-  **Land** works at any time while the vehicle is armed. The Hop panel in
-  the 3D view shows the phase, height, battery, link quality, the
-  vehicle's refusal text and a reminder that with no position sensor the
-  vehicle drifts sideways (it holds height only).
-- **Stop motors** (an ordinary button in the Hop panel, shown while the
-  vehicle is armed or a flight runs): one press, no dialog: a forced
-  disarm repeated every 100 ms until the vehicle reports disarmed (2 s at
-  most). The motors stop at once; a flying vehicle falls.
-- The **stick-driven hop** (virtual sticks, `MANUAL_CONTROL` at 25 Hz, the
-  ground station closing the height loop) is kept in the back end
-  (`hop.rs`, `sticks.rs`, the `hop_start` / `sticks_enable` commands) with
-  its tests, but has no control in the page; virtual sticks are off on
-  every link.
+- **Flying without RC:** with the vehicle parameter `RC_NEED` 0 it arms
+  without any RC, takes off on `NAV_TAKEOFF` and lands on `NAV_LAND`;
+  OxiDeck's ground-station heartbeat (2 Hz, on every link, from connect to
+  close) is what keeps it flying: 3 s without one and it lands by itself.
+  With `RC_NEED` 1 it arms only with RC frames; OxiDeck never changes the
+  parameter. In FLY: **Arm**, then **Take off** (one `NAV_TAKEOFF` to the
+  vehicle's `TKO_ALT_MAX`, after a confirmation), **Land** (one
+  `NAV_LAND`), and **Stop motors** (no dialog: a forced disarm repeated
+  every 100 ms until the vehicle accepts it or reports disarmed, 2 s at
+  most; a flying vehicle falls). OxiDeck no longer scripts hops (thrust
+  hop, take-off/hold/land sequence, virtual sticks): removed on 2026-11-24
+  ([docs/restructure-2026-11.md](docs/restructure-2026-11.md)).
 - **Desk checks first (props off, USB out, battery in):** the Device list
-  shows the vehicle with its profile name; telemetry and the status lines arrive; the parameter list
-  loads completely; link quality near 100 % in the Hop panel; the
-  pre-flight card turns green; Take off with the propellers off runs
-  Arming, Take-off, Climbing (the height does not come: a warning after
-  6 s, then the hold), Holding, Landing, Landed; Land and Stop motors
+  shows the vehicle with its profile name; telemetry and the status lines
+  arrive; the parameter list loads completely; link quality near 100 %
+  in the status bar; the pre-flight card turns green; Arm and Stop motors
   work; closing OxiDeck while armed makes the vehicle land and disarm by
   itself within about 3 s; USB in makes arming refuse with `charging or
   on USB power: unplug`; a power cycle reconnects by itself.
@@ -284,15 +247,12 @@ end stay as they are.
 | `src-tauri/src/ble_profile.rs` | The profile type, TOML parsing with validation (errors name the file), the bundled profiles (`include_str!`, checked against the directory by a test) and matching a device to a profile. |
 | `src-tauri/src/crtp_tunnel.rs` | The `crtp` framing and MAVLink in a CRTP tunnel, numbers from the profile: BLE fragmentation, pieces, null-packet polling, urgent frames, link quality and silence (pure), the `GattCarrier` trait and `CarrierLink`. |
 | `src-tauri/src/ble_link.rs` | The Bluetooth LE carrier on `btleplug`: scan, connect, notifications, writes, reconnect. Talks to the vehicle; never run against hardware yet. |
-| `src-tauri/src/flight.rs` | The commanded flight (the Hop panel's Take off): arm, then the vehicle's thrust hop (the default) or its own take-off, hold, land; each command repeated until answered, every failure ending in a defined way; pure, time as an argument. |
-| `src-tauri/src/sticks.rs` | Virtual sticks timing (`MANUAL_CONTROL` at 25 Hz, the page-alive rule); used by the stick-driven hop only. |
-| `src-tauri/src/hop.rs` | The stick-driven take-off / hover / land state machine with its limits and abort rules (kept, no control in the page); pure, time as an argument. |
 | `src-tauri/src/preflight.rs` | The pre-flight checklist: each readiness item (ready / not ready / unknown, with the reason) from HEARTBEAT, STATUSTEXT lines and arming refusals, RC_CHANNELS, ATTITUDE, SYS_STATUS and the parameters. Pure logic, time as an argument. |
 | `src-tauri/src/vehicle_logs.rs` | Listing and downloading the vehicle's flight logs with the MAVLink LOG_* protocol: retries of missing chunks, cancel, armed refusal. A state machine without I/O; the MAVLink source feeds it and writes the file. |
 | `src-tauri/src/recorder.rs` | The GCS log of each connection: `.tlog` (every MAVLink message received or sent) and `.events.txt`, under `Documents/OxiDeck/logs`. Arming is refused without it. |
 | `src-tauri/src/oxl.rs` | Reader for Oxipilot's `.oxl` flight log, written from the documented format: frames and CRC, the schema check (24 and 25; others refused), `STEP`, `BLOCK`, `OUTPUTS`, `NOTE` records and the events in words. Pure, no I/O. |
-| `src-tauri/src/log_view.rs` | The LOG tab's model: a decoded log as series, events and mode spans; windows reduced to the chart width (min/max per pixel column) and the cursor read-out. |
-| `src-tauri/src/mcp.rs` | AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, the pre-flight card, the Hop panel, logs, read-only; bench commands only when OxiDeck is started with `OXIDECK_MCP_COMMANDS=1` (the list: [architecture.md](docs/architecture.md#mcp-server)). |
+| `src-tauri/src/log_view.rs` | The log viewer's model: a decoded log as series, events and mode spans; windows reduced to the chart width (min/max per pixel column) and the cursor read-out. |
+| `src-tauri/src/mcp.rs` | AI interface (MCP over HTTP on `127.0.0.1`): status, events, parameters, the pre-flight card, the fly view's state, logs, read-only; bench commands only when OxiDeck is started with `OXIDECK_MCP_COMMANDS=1` (the list: [architecture.md](docs/architecture.md#mcp-server)). |
 | `map-providers/*.toml` | Map tile providers as data, one file per provider: URL template, zoom range, attribution, offline-download rule, the policy read and its date ([docs/map.md](docs/map.md)). |
 | `src-tauri/src/tile_math.rs`, `map_provider.rs`, `tile_cache.rs`, `tile_download.rs`, `map_service.rs` | The map back end: tile arithmetic; providers (bundled and the user's); the on-disk cache; the offline planner and download; HTTPS fetching, settings and the `tile:` protocol the map view loads from. Talks to tile servers, never to the vehicle. |
 | `src-tauri/src/webview_dir.rs` | Chooses a writable WebView2 data folder (probing candidates) so a locked default folder does not stop the window from opening. |
@@ -302,24 +262,23 @@ end stay as they are.
 | `src-tauri/tests/birim.rs` | Unit tests: telemetry types, MAVLink decoding, frames split across reads, COMMAND_ACK matching and timeouts, STATUSTEXT repeats, other GCS ignored, hub. |
 | `src-tauri/tests/log_and_mcp.rs` | The GCS log files, the arming interlock without a log, and the MCP server over a real socket. |
 | `src-tauri/tests/preflight_and_logs.rs` | The checklist logic (missing, stale and refused data never "ready") and the log download against a fake vehicle that drops and reorders chunks, also end to end over UDP. |
-| `src-tauri/tests/ble_and_hop.rs` | BLE fragmentation, the tunnel, sticks timing, every abort path of the stick hop, and end-to-end runs through a fake carrier against a fake vehicle (pre-arm report, charging refusal, height, landing, link loss, kill; the commanded flight, the heartbeat during a parameter download, a lost ACK, `RC_NEED`). |
-| `src-tauri/tests/flight.rs` | The commanded flight state machine against a fake vehicle: answers, refusals, retries, the idle disarm, link loss, Land and Stop motors in every phase; the thrust hop (its line standing for a lost ACK, `already so`, the vehicle's own end and its reason, tilt, lost telemetry, another mode, a lost link, the overrun warning, the settings and the bench cap). |
+| `src-tauri/tests/ble.rs` | BLE fragmentation, profiles, the tunnel, and end-to-end runs through a fake carrier and vehicle: polling, the GCS heartbeat, take-off and landing without RC, Stop motors. |
 | `src-tauri/src/terrain.rs`, `terrain_service.rs` | Terrain elevation: elevation tiles decoded, ground heights, the mission profile and clearance check, the vehicle's height above ground; served from the map's cache ([docs/map.md](docs/map.md#terrain-elevation)). |
 | `src-tauri/tests/terrain.rs` | Terrain: encodings, tile edges, missing tiles, voids, the antimeridian, high latitudes, profiles, AGL refusals, the service from its cache; one ignored network test. |
 | `src-tauri/tests/map.rs` | Tile math, provider files and user providers, the cache (expiry, eviction, offline areas), the offline planner and download, the map service from its cache without a network; one ignored test fetching one tile per bundled provider. |
 | `src-tauri/tests/flight_log.rs` | The log viewer: a real schema-25 SITL log against Oxipilot's `logdec` values, schema 24 and 25 layouts built frame by frame, unknown schemas refused, damage, frames before the header, repeated headers, the reduction and the cursor. |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
-| `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, VEHICLE sections, status bar. |
+| `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, SETUP pages, ANALYZE menu, status bar. |
 | `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
 | `ui/js/bridge.js` | The only link to the back end: Tauri events and `invoke` commands, waiting for the vehicle's answer to ticketed commands; in a plain browser it has no data source. |
 | `ui/js/app.js` | UI glue: history buffer, HUD and instruments, properties panel, event log, timeline, status bar, ribbon buttons (Arm asks for confirmation), connection picker, parameter polling. |
-| `ui/js/osd.js` | VEHICLE → Video / OSD: the vehicle's analog OSD layout (MAVLink component 157) on a 30 x 16 character grid, drag and arrow keys, shown / hidden, video standard and font, Save. |
-| `ui/js/vehicle.js` | VEHICLE tab: board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
-| `ui/js/mission.js` | MISSION tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
+| `ui/js/osd.js` | SETUP → Video / OSD: the vehicle's analog OSD layout (MAVLink component 157) on a 30 x 16 character grid, drag and arrow keys, shown / hidden, video standard and font, Save. |
+| `ui/js/vehicle.js` | SETUP tab (and ANALYZE → Logs on the vehicle): board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
+| `ui/js/mission.js` | PLAN tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
 | `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes and view cube. |
 | `ui/js/terrain.js` | Terrain for the page: the HUD's AGL, ground heights for the map, the mission profile ([docs/map.md](docs/map.md#terrain-elevation)). |
-| `ui/js/map.js`, `ui/js/mapsettings.js` | FLIGHT → Map (Leaflet): vehicle, home, track, plan, provider switcher, attribution, offline area panel; SETTINGS → MAP and the providers dialog. |
-| `ui/js/logview.js` | LOG tab: open / close, the overview, time axis and chart lanes on canvas, zoom and pan, cursor read-out, event list; asks the back end for reduced windows (`flight_log_*`). |
+| `ui/js/map.js`, `ui/js/mapsettings.js` | FLY → Map (Leaflet): vehicle, home, track, plan, provider switcher, attribution, offline area panel; SETTINGS → MAP and the providers dialog. |
+| `ui/js/logview.js` | ANALYZE → Flight log: open / close, the overview, time axis and chart lanes on canvas, zoom and pan, cursor read-out, event list; asks the back end for reduced windows (`flight_log_*`). |
 | `ui/js/charts.js` | Canvas strip charts (height, climb, roll/pitch) over the last 30 s. |
 | `ui/vendor/leaflet/` | Leaflet 1.9.4 (BSD-2-Clause), unmodified: `leaflet.js`, `leaflet.css`, `LICENSE`, `KAYNAK.txt` (source, date, SHA-256). |
 | `ui/vendor/three/` | three.js r160 (MIT), unmodified: `three.min.js`, its `LICENSE`, and `KAYNAK.txt`, the source note (download URL, version, date, why the UMD build). |
@@ -342,23 +301,23 @@ end stay as they are.
   calibration and the motor test never wait). The list is dropped when the
   link times out and read again when the vehicle is back, so a reboot never
   leaves stale values. Progress is in the status bar.
-- **Editing parameters:** VEHICLE → *Parameters*: search, change one or
+- **Editing parameters:** SETUP → *Parameters*: search, change one or
   more values (changed rows are marked), then *Save to the vehicle*: each
   change is written (`PARAM_SET`) and the table is stored
   (`MAV_CMD_PREFLIGHT_STORAGE`; Oxipilot restarts to store, the link comes
   back by itself). *Discard* or Escape drops edits. The vehicle answers
   with the value in effect, so a refused change shows the old value again.
-  *Save params* in the VEHICLE ribbon does the same.
+  *Save params* in the SETUP ribbon does the same.
 - **Serial ports** (ADR-0014 in the Oxipilot repository), two questions in
-  two places. VEHICLE → *Ports*: what is plugged into each UART, a role
+  two places. SETUP → *Ports*: what is plugged into each UART, a role
   (`SERn_FUNC`: board default, none, telemetry, RC receiver, GPS, VTX).
-  VEHICLE → *Radio*: which protocol the receiver speaks (`RC_PROTO`: board
+  SETUP → *Radio*: which protocol the receiver speaks (`RC_PROTO`: board
   default, CRSF / ExpressLRS, SBUS) and the live channels. The vehicle
   says what each port can carry (`SERn_ALLOW`, a bit per protocol), so only
   roles and protocols that fit are offered; OxiDeck has no copy of the
   board file. *Save and reboot* sends the changes and stores them; they
   apply at the vehicle's next boot.
-- **Motors** (Oxipilot ADR-0015, ADR-0016), VEHICLE → *Motors*:
+- **Motors** (Oxipilot ADR-0015, ADR-0016), SETUP → *Motors*:
   1. choose the **frame** (`FRAME_TYPE`: quad X/+, hexa X/+, octo X/+);
      the picture and the output list follow it;
   2. tick the "propellers removed" safety switch (it resets when the
@@ -375,7 +334,7 @@ end stay as they are.
   The frame tables are a copy of the vehicle's
   (`core_vehicle::Frame::geometry`); a self-check at start disables the
   section if a table is not a balanced frame.
-- **Tuning** (Oxipilot ADR-0030), VEHICLE → *Tuning*: the autopilot flies
+- **Tuning** (Oxipilot ADR-0030), SETUP → *Tuning*: the autopilot flies
   PX4's base values as they are; this section shows the parameters to look
   at if they do not hold: the rate gains (`RATE_RP_P/I/D`, `RATE_Y_P/I`),
   the two gyro cut-offs (`GYRO_LPF_HZ`, `GYRO_DLPF_HZ`) and the hover
@@ -386,8 +345,8 @@ end stay as they are.
   pre-flight card adds a note: a new vehicle's first flight should be in
   Stabilize, a few seconds of hover above 1 m, so the hover thrust is
   learned before height hold or a commanded take-off.
-- **Switches and flight modes** (Oxipilot ADR-0015, ADR-0017), VEHICLE →
-  *Radio*, as in QGroundControl: each function (Arm, Flight mode, Return,
+- **Switches and flight modes** (Oxipilot ADR-0015, ADR-0017), SETUP →
+  *Flight modes*: each function (Arm, Flight mode, Return,
   Kill) and each stick has a channel; press *Detect* and move the switch
   or stick on the transmitter and the channel that moved is taken
   (`detectStep` in `ui/js/vehicle.js`: the first channel that changes by
@@ -395,29 +354,29 @@ end stay as they are.
   with their pulse ranges; the slot the switch is in is highlighted. Two
   functions on one channel are flagged: the vehicle refuses to arm.
   Changes are live; *Save to the vehicle* stores them.
-- **Rates and expo**, VEHICLE → *Radio* → RATES AND EXPO: Manual (rate)
+- **Rates and expo**, SETUP → *Radio* → RATES AND EXPO: Manual (rate)
   mode turns the sticks into rotation rates; the curve shows the rate for
   every stick position (the dot is the stick now), from `ACRO_RATE`,
   `ACRO_YAW_RATE`, `ACRO_EXPO`, `ACRO_EXPO_Y` (PX4's curve
   `(1 - e) x + e x^3`). Manual is mode 1 in the mode slots.
-- **Accelerometer calibration**, VEHICLE → *Sensors*: the six-side
+- **Accelerometer calibration**, SETUP → *Sensors*: the six-side
   calibration (`MAV_CMD_PREFLIGHT_CALIBRATION`, param5 1). Six tiles show
   the sides (level, upside down, nose up, nose down, left, right); hold
   the vehicle still on each, in any order, and the vehicle ticks it off
   (STATUSTEXT "accel cal 3/6: nose up done [x-x--x]"). At the end the
   vehicle has written `ACC_OFF_*` / `ACC_SCALE_*`; the card reads them
   back and offers *Save to the vehicle*.
-- **Gyro calibration**, VEHICLE → *Sensors*: the live body rates
+- **Gyro calibration**, SETUP → *Sensors*: the live body rates
   (`ATTITUDE` roll/pitch/yaw speed) and a *Calibrate gyro* button
   (`MAV_CMD_PREFLIGHT_CALIBRATION`, param1 1). Oxipilot measures the gyro
   offset by itself at every start, so this is not a setup step: it repeats
   the measurement (disarmed, still, two seconds) and shows the vehicle's
   answer ("gyro calibration done" / "failed: vehicle moved"). Nothing is
   stored.
-- **Live motor outputs**, VEHICLE → *Motors*: what each output gets
+- **Live motor outputs**, SETUP → *Motors*: what each output gets
   (`SERVO_OUTPUT_RAW`), also while armed, so stick tests show which motor
   answers.
-- **Video transmitter** (ADR-0017), VEHICLE → *VTX*: what the transmitter
+- **Video transmitter** (ADR-0017), SETUP → *VTX*: what the transmitter
   reports (protocol, channel, frequency, power level, pit mode) and its
   settings: protocol (`VTX_PROTO`: SmartAudio or IRC Tramp), band and
   channel, power level (`VTX_LEVEL`, the levels the transmitter itself
@@ -427,7 +386,7 @@ end stay as they are.
   or *Import a Betaflight VTX table* (the `.json` files published for
   nearly every transmitter). A band of the standard table is sent as band
   and channel number, any other as a frequency (`VTX_FREQ`).
-- **Analog OSD** (Oxipilot ADR-0027), VEHICLE → *Video / OSD*: the OSD
+- **Analog OSD** (Oxipilot ADR-0027), SETUP → *Video / OSD*: the OSD
   layout read from the vehicle's OSD settings (MAVLink component 157, kept
   apart from the autopilot's parameters) on a 30 x 16 character grid (13
   rows on NTSC) with sample text. Drag an element or nudge it with the
@@ -436,7 +395,7 @@ end stay as they are.
   100 ms, *Save to the vehicle* stores it. A vehicle without an OSD says
   so instead of showing a grid. Not tried on a vehicle yet.
 - **Ports** lists every UART the board has, used or free.
-- **Pre-flight checklist** (Oxipilot roadmap B7), VEHICLE → *Summary*:
+- **Pre-flight checklist** (Oxipilot roadmap B7), SETUP → *Summary*:
   one card, green only when every item is ready: link, GCS log,
   parameters, boot and reset cause, firmware integrity, parameter
   storage, control loop load, accelerometer calibration, RC receiver,
@@ -449,7 +408,7 @@ end stay as they are.
   lists what each item reads and what the vehicle would have to send. The
   logic is in `src-tauri/src/preflight.rs` (unit-tested); the MCP tool
   `get_preflight_checklist` returns the same list.
-- **Flight logs on the vehicle**, VEHICLE → *Logs*: *List logs* asks the
+- **Flight logs on the vehicle**, ANALYZE → *Logs on the vehicle*: *List logs* asks the
   vehicle for its logs (MAVLink `LOG_REQUEST_LIST`; one log per boot, the
   last is this boot), *Download* asks where to save it (a native "Save as"
   dialog, `.oxl`), fetches it in 90-byte pieces (`LOG_REQUEST_DATA` /
@@ -457,7 +416,7 @@ end stay as they are.
   *Show in folder* reveals the file. *Cancel* stops it; every transfer
   ends the vehicle's session (`LOG_REQUEST_END`) so it logs again. The
   vehicle refuses while armed, and arming ends a transfer: the card says
-  so in red. *Open in LOG tab* shows a saved log in the LOG tab
+  so in red. *Open in the viewer* shows a saved log in ANALYZE → Flight log
   ([docs/log-viewer.md](docs/log-viewer.md)); Oxipilot's `logdec` /
   `replay` do the analyses and the replay.
 - **Arm, Disarm and the mode buttons** work with the board firmware as
@@ -480,7 +439,8 @@ end stay as they are.
   (Streamable HTTP, JSON responses; `OXIDECK_MCP_PORT` overrides). Tools:
   `get_vehicle_status`, `get_events`, `get_parameters` (with
   `component: 157`, the OSD settings decoded),
-  `get_preflight_checklist`, `list_logs`, `summarize_log`. No tool
+  `get_preflight_checklist`, `get_flight_status` (link quality, height,
+  `TKO_ALT_MAX`, Stop motors), `list_logs`, `summarize_log`. No tool
   commands the vehicle; only loopback origins are
   accepted. Example client config: `{"type": "http", "url":
   "http://127.0.0.1:7845/mcp"}`.
@@ -489,10 +449,8 @@ end stay as they are.
   disarm, force_disarm, set_mode, set_param, save_params, request_params,
   calibrate_gyro, calibrate_accel; `request_params` and `set_param` take
   `component: 157` for the OSD, and `set_param` there also takes
-  `column`, `row`, `shown`; the flight commands `takeoff`, `land`,
-  `hop` (the height take-off sequence), `thrust_hop` (`thrust_pct`,
-  `ramp_s`, `hold_s`: the thrust-hop sequence, gate included),
-  `thrust_hop_command` (the single 31012 command), `stop_motors`) for
+  `column`, `row`, `shown`; the flight commands `takeoff` (`height_m`,
+  default the vehicle's `TKO_ALT_MAX`), `land`, `stop_motors`) for
   bench work with the propellers off.
   Every use is written to the event log as "AI (MCP): ..." and passes the
   same checks as a click (GCS log interlock, parameters loaded). There is
@@ -594,24 +552,23 @@ Oxipilot's own reader, `oxi-log`, is GPL-3.0-or-later under the same
 owner's dual licence, so the licence would allow linking it; but it pulls
 in the core crates from the private `oxipilot` repository, which OxiDeck's
 build and CI cannot reach, and it would tie OxiDeck's build to the core's.
-The LOG tab therefore reads the file with its own decoder
+ANALYZE therefore reads the file with its own decoder
 (`src-tauri/src/oxl.rs`), written from the format Oxipilot documents, with
 no new dependency: the contract stays a file format, like MAVLink. It
 reads the schema versions it knows (24, 25) and refuses any other with the
 version named ([docs/log-viewer.md](docs/log-viewer.md)). Downloading the
-vehicle's `.oxl` files is in VEHICLE → Logs.
+vehicle's `.oxl` files is in ANALYZE → Logs on the vehicle.
 
 ## Known limits
 
 - MAVLink tested against Oxipilot's SITL (end-to-end test) and against
   Oxipilot firmware on a GEPRC F405 over USB (attitude, boot status).
-- Bluetooth LE reads a real vehicle on the desk; commands over it, the
-  commanded flight and the kept stick hop are host-tested only: never
-  flown ([Bluetooth LE and the hop](#bluetooth-le-and-the-hop)).
+- Bluetooth LE reads a real vehicle on the desk; commands over it are
+  host-tested only: never flown ([Bluetooth LE](#bluetooth-le)).
 - Map: no open aerial imagery outside the United States is bundled (none
   qualified, [docs/map.md](docs/map.md#candidates-left-out)); the 3D scene
   stays on the local NED grid.
-- MISSION tab is a local design: plans are not uploaded yet; parameters are
+- PLAN tab is a local design: plans are not uploaded yet; parameters are
   editable.
 - Not built on platforms other than Windows, nor for the MSVC target
   locally (CI builds with MSVC).
@@ -626,7 +583,7 @@ vehicle's `.oxl` files is in VEHICLE → Logs.
    (SYS_STATUS sensor bits, `prearm:` lines, the reset cause in every boot
    line: [docs/contract.md](docs/contract.md#pre-flight-checklist)) and can
    turn green; to be checked against a real board.
-3. **Map:** built (FLIGHT → Map, [docs/map.md](docs/map.md)), with terrain
+3. **Map:** built (FLY → Map, [docs/map.md](docs/map.md)), with terrain
    elevation (ground heights, AGL, the plan's clearance check); next: the
    plan edited on the map, map tiles under the 3D scene, vehicle-side
    terrain (MAVLink TERRAIN_*).

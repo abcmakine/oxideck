@@ -249,7 +249,7 @@ impl Hub {
             }
         };
         // The old source is dropped here: its port, socket or Bluetooth
-        // connection closes and its virtual sticks stop at once.
+        // connection closes at once.
         self.source = new;
         self.link = LinkChoice {
             kind: kind.name(),
@@ -265,22 +265,18 @@ impl Hub {
         Ok(())
     }
 
-    /// An operator control of the Hop panel.
+    /// Stop motors (see [`TelemetrySource::stop_motors`]).
     ///
     /// # Errors
-    /// See [`TelemetrySource::hop`].
-    pub fn hop(&mut self, cmd: crate::telemetry::HopCommand) -> Result<(), String> {
-        self.source.hop(cmd)
+    /// Why the first forced disarm was not sent.
+    pub fn stop_motors(&mut self) -> Result<(), String> {
+        self.source.stop_motors()
     }
 
-    /// What the Hop panel shows (`None` without a MAVLink source).
-    pub fn hop_panel(&self) -> Option<crate::hop::HopPanel> {
-        self.source.hop_panel()
-    }
-
-    /// The page is alive (virtual sticks need it).
-    pub fn ui_ping(&mut self) {
-        self.source.ui_ping();
+    /// What the fly view shows besides the frame (`None` without a
+    /// MAVLink source).
+    pub fn fly_status(&self) -> Option<crate::telemetry::FlyStatus> {
+        self.source.fly_status()
     }
 
     /// Copy of the event backlog.

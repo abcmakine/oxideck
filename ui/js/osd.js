@@ -204,7 +204,7 @@ window.OxiOsd = (function () {
 
     function bodyHtml() {
       if (window.OxiBridge.kind !== "tauri") return note("The OSD layout is read from the vehicle: this needs the OxiDeck app and a MAVLink link.");
-      if (!linked()) return note("No link. Connect to the vehicle (FLIGHT, Connect): the OSD layout is read from it, as MAVLink component 157.");
+      if (!linked()) return note("No link. Connect to the vehicle (FLY, Connect): the OSD layout is read from it, as MAVLink component 157.");
       if (!lay || lay.state === "NotRequested" || lay.state === "Waiting") return note("Asking the vehicle for its OSD settings (component 157)…");
       if (lay.state === "NoAnswer") {
         return note("The vehicle does not answer as an OSD (MAVLink component 157): its firmware has no OSD settings, so there is nothing to arrange.", "Ask again");

@@ -328,15 +328,15 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 
 /* ---------- VEHICLE ---------- */
 #vehicle-view { display: grid; grid-template-columns: 170px minmax(0, 1fr); background: var(--bg-0); min-height: 0; }
-#vnav { background: var(--bg-1); border-right: 1px solid var(--line); padding: 6px 0; overflow: auto; }
-#vnav .vnav-head { font-size: 10px; color: var(--text-faint); padding: 8px 12px 4px; letter-spacing: .08em; }
-#vnav button { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 2px solid transparent;
+.vnav { background: var(--bg-1); border-right: 1px solid var(--line); padding: 6px 0; overflow: auto; }
+.vnav .vnav-head { font-size: 10px; color: var(--text-faint); padding: 8px 12px 4px; letter-spacing: .08em; }
+.vnav button { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 2px solid transparent;
   padding: 6px 12px; color: var(--text-dim); cursor: pointer; font-size: 12px; }
-#vnav button:hover:not([disabled]) { color: var(--text); background: var(--bg-2); }
-#vnav button.active { color: var(--text); border-left-color: var(--accent); background: var(--accent-soft); }
-#vnav button[disabled] { color: var(--text-faint); cursor: default; }
-.vsec { overflow: auto; min-height: 0; }
-.vsec[hidden] { display: none; }
+.vnav button:hover:not([disabled]) { color: var(--text); background: var(--bg-2); }
+.vnav button.active { color: var(--text); border-left-color: var(--accent); background: var(--accent-soft); }
+.vnav button[disabled] { color: var(--text-faint); cursor: default; }
+.vsec, .asec { overflow: auto; min-height: 0; }
+.vsec[hidden], .asec[hidden] { display: none; }
 .cards.single { grid-template-columns: minmax(280px, 720px); }
 .ptools { display: flex; gap: 6px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--text-dim); }
 .ptools input { background: var(--bg-0); border: 1px solid var(--line); border-radius: 3px; color: var(--text); padding: 2px 6px; width: 180px; }
@@ -495,36 +495,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .side.done svg .nose { fill: #4caf50; }
 .side.done span { color: #4caf50; }
 
-/* ---------- hop panel: the commanded flight (FLIGHT viewport) ---------- */
-#hop-panel { position: absolute; right: 10px; top: 140px; width: 220px; font-family: var(--mono); color: var(--text-dim);
-  background: rgba(27, 28, 31, .8); border: 1px solid var(--line-soft); padding: 6px 10px 8px; border-radius: 3px; z-index: 2; }
-#hop-panel[hidden] { display: none; }
-#hop-panel .hud-row { grid-template-columns: 40px 1fr 30px; }
-.hop-head { font-size: 10px; letter-spacing: .08em; color: var(--text-faint); display: flex; justify-content: space-between; }
-.hop-head b { color: var(--text); font-weight: 500; letter-spacing: 0; }
-#hop-panel.active .hop-head b { color: var(--accent); }
-.hop-step { font-family: var(--font); font-size: 11px; color: var(--text); margin: 3px 0 5px; min-height: 28px; }
-.hop-settings { display: grid; gap: 2px; margin: 6px 0; font-family: var(--font); font-size: 11px; }
-.hop-settings label { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-.hop-settings input { width: 56px; background: var(--bg-0); color: var(--text); border: 1px solid var(--line); border-radius: 2px;
-  font-family: var(--mono); padding: 1px 4px; }
-.hop-settings select { width: 112px; background: var(--bg-0); color: var(--text); border: 1px solid var(--line); border-radius: 2px;
-  font-family: var(--font); font-size: 11px; padding: 1px 2px; }
-#hop-thrust-set, #hop-height-set { display: grid; gap: 2px; }
-.hop-why, .hop-blocked { font-family: var(--font); font-size: 11px; margin: 4px 0; padding: 3px 6px; border-left: 3px solid var(--warn);
-  background: rgba(224, 176, 48, .08); color: var(--text); max-height: 90px; overflow: auto; }
-.hop-why.bad { border-left-color: var(--bad); background: rgba(224, 80, 80, .1); }
-.hop-why[hidden], .hop-blocked[hidden] { display: none; }
-/* Standing notes (RC_NEED, the drift without a position sensor). */
-.hop-note { font-family: var(--font); font-size: 10px; margin: 4px 0; color: var(--text-dim); line-height: 1.35; }
-.hop-note[hidden] { display: none; }
-/* The stop control is an ordinary panel button: nothing large or red on
-   screen (owner, 2026-11-18). It shows only while the vehicle is armed or
-   a flight runs. */
-.hop-stop { width: 100%; height: 22px; margin-top: 4px; font-size: 11px; background: var(--bg-0); color: var(--text);
-  border: 1px solid var(--line); border-radius: 2px; cursor: pointer; }
-.hop-stop:hover { border-color: var(--bad); }
-.hop-stop[hidden], .rgroup[hidden] { display: none; }
+/* ---------- overlay panel heading (map: offline areas) ---------- */
+.ovl-head { font-size: 10px; letter-spacing: .08em; color: var(--text-faint); display: flex; justify-content: space-between; }
+.ovl-head b { color: var(--text); font-weight: 500; letter-spacing: 0; }
 
 /* ---------- VEHICLE > Video / OSD ---------- */
 .cards.osdcards { grid-template-columns: minmax(280px, 1000px); }
@@ -579,7 +552,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 /* ---------- LOG: a flight log from a file (js/logview.js) ---------- */
 .ic-zoomin { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Ccircle cx='10' cy='10' r='6'/%3E%3Cpath d='M14.5 14.5L20 20M7 10h6M10 7v6'/%3E%3C/svg%3E"); }
 .ic-zoomout { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Ccircle cx='10' cy='10' r='6'/%3E%3Cpath d='M14.5 14.5L20 20M7 10h6'/%3E%3C/svg%3E"); }
-#log-view { display: grid; grid-template-columns: 250px minmax(0, 1fr) 300px; min-height: 0; }
+#log-view { display: grid; grid-template-columns: 150px minmax(0, 1fr); background: var(--bg-0); min-height: 0; }
+#lv-main { display: grid; grid-template-columns: 240px minmax(0, 1fr) 280px; min-height: 0; }
+#lv-main[hidden] { display: none; }
 #log-view .side-l { overflow: hidden; }
 .lvscroll { overflow: auto; min-height: 0; flex: 1; }
 .lcenter { display: grid; grid-template-rows: 22px 64px 20px minmax(0, 1fr); min-width: 0; min-height: 0;

@@ -11,8 +11,19 @@ Oxipilot crate.
 **Rule for design views:** a value is shown only if the vehicle (or OxiDeck
 itself) produced it. Anything else says "not reported", "not wired" or
 "awaiting controller support (Fxx)". No sample data is shown as vehicle
-data. The only sample content is the MISSION tab's *Example* plan, which is
+data. The only sample content is the PLAN tab's *Example* plan, which is
 a local plan the operator loads on purpose.
+
+## Restructure (2026-11-24)
+
+OxiDeck was reorganised into task-ordered views, **SETUP**, **PLAN**,
+**FLY**, **ANALYZE** and **SETTINGS**, and the Crazyflie bench extras
+(scripted thrust hop, height take-off sequence, stick-driven hop,
+virtual sticks, the Hop panel) were removed; FLY has plain ACTIONS (Take
+off to `TKO_ALT_MAX`, Land) and Stop motors instead. What moved where and
+why: [restructure-2026-11.md](restructure-2026-11.md). Later items named
+there: a Power page (battery settings), a MAVLink inspector or console in
+ANALYZE.
 
 ## Inventory
 
@@ -23,39 +34,39 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 |---|---|---|---|
 | Attitude | yes (A11 InEKF) | ATTITUDE (SITL, firmware 25 Hz) | works (3D view, HUD, charts) |
 | Position / velocity | yes (F5) | GLOBAL_POSITION_INT (SITL only) | works; "not reported" with the firmware |
-| Flight modes (Stabilize, AltHold, PositionHold, Mission, Return, Land) | yes | HEARTBEAT custom_mode (SITL and firmware) | works (ribbon MODE; Mission via the mission tab) |
+| Flight modes (Stabilize, AltHold, PositionHold, Mission, Return, Land) | yes | HEARTBEAT custom_mode (SITL and firmware) | works (FLY ribbon MODE; Mission via the PLAN tab) |
 | Arm / disarm | yes | COMMAND_LONG + COMMAND_ACK (SITL and firmware) | works; GCS log interlock |
 | Arm rejection reason | yes (`ArmRejected{reason}`) | STATUSTEXT `arm refused: ...` (firmware) | works (vehicle message; marks its checklist item) |
-| Pre-flight checklist (B7) | yes (B7a: pre-arm answer, `prearm:` line, reset cause in every boot line) | STATUSTEXT lines, RC_CHANNELS, ATTITUDE, SYS_STATUS sensor bits, parameters | works (VEHICLE → Summary), shows the vehicle's `prearm:` reason; can turn green with B7a firmware; tested against a fake board only (contract.md) |
-| Vehicle flight logs (download) | yes (board, `oxi_log::download`) | LOG_* (board only; not in SITL) | works (VEHICLE → Logs); tested against a fake vehicle only |
-| Parameters (64) | yes (SITL + board) | PARAM_* | works (VEHICLE → Parameters; read on connect) |
+| Pre-flight checklist (B7) | yes (B7a: pre-arm answer, `prearm:` line, reset cause in every boot line) | STATUSTEXT lines, RC_CHANNELS, ATTITUDE, SYS_STATUS sensor bits, parameters | works (SETUP → Summary), shows the vehicle's `prearm:` reason; can turn green with B7a firmware; tested against a fake board only (contract.md) |
+| Vehicle flight logs (download) | yes (board, `oxi_log::download`) | LOG_* (board only; not in SITL) | works (ANALYZE → Logs on the vehicle); tested against a fake vehicle only |
+| Parameters (96) | yes (SITL + board) | PARAM_* | works (SETUP → Parameters; read on connect) |
 | Save parameters to flash | yes (PREFLIGHT_STORAGE) | yes (command) | works (ribbon, Ports, Motors, VTX) |
-| Reboot to bootloader | yes (F15b) | PREFLIGHT_REBOOT_SHUTDOWN p1=3 | works (VEHICLE ribbon) |
+| Reboot to bootloader | yes (F15b) | PREFLIGHT_REBOOT_SHUTDOWN p1=3 | works (SETUP ribbon) |
 | Deliberate reboot (clears reset block) | yes (F15d) | PREFLIGHT_REBOOT_SHUTDOWN p1=1 | design (disabled) |
-| Boot check, reset cause, watchdog | yes (F15b, F15d) | STATUSTEXT (firmware) | works, read-only (VEHICLE: board and firmware) |
+| Boot check, reset cause, watchdog | yes (F15b, F15d) | STATUSTEXT (firmware) | works, read-only (SETUP: board and firmware) |
 | Firmware integrity stamp | yes (F15h) | STATUSTEXT + critical heartbeat | works, read-only |
 | Loop timing / overruns | yes (F15b) | STATUSTEXT | works, read-only |
 | Baro status | yes (F15f) | STATUSTEXT | works, read-only |
 | Firmware version, board identity | partial (board image F15a on the board) | no (no AUTOPILOT_VERSION) | design ("awaiting") |
 | Missions (Takeoff, Waypoint, Land, Return; 64 items) | yes (F14b, SITL) | MISSION_* (SITL bridge) | design: local editor, upload not wired |
-| Failsafe chain (RC loss: Hold → Return → Land → Descend) | yes (F7, F10) | parameters only; stage not sent | design (VEHICLE: chain with parameter values) |
+| Failsafe chain (RC loss: Hold → Return → Land → Descend) | yes (F7, F10) | parameters only; stage not sent | design (SETUP: chain with parameter values) |
 | Estimator flags (StateFlags) | yes (A11) | no | design ("awaiting") |
 | Sensor health | partial (boot checks) | no | design ("awaiting") |
 | Core events (20 kinds, 3 severities) | yes (`event.rs`) | no (mission events as MISSION_ACK/CURRENT) | design (categories card) |
 | Geofence (cylinder, prevention, Return on breach) | yes (F13, SITL) | no (FENCE_* open) | placeholder |
 | Remote ID gate | yes (F13; no transmitter on the board) | no (OPEN_DRONE_ID_* open) | placeholder |
 | İHATTYS | no (plan Phase 3) | no | placeholder |
-| RC input | yes (CRSF; arm and mode switches) | RC_CHANNELS | works (VEHICLE → Radio) |
-| Serial ports, motor outputs, frame, VTX | yes (ADR-0014/15/16) | parameters, DO_MOTOR_TEST | works (VEHICLE → Ports, Motors, VTX) |
+| RC input | yes (CRSF; arm and mode switches) | RC_CHANNELS | works (SETUP → Radio) |
+| Serial ports, motor outputs, frame, VTX | yes (ADR-0014/15/16) | parameters, DO_MOTOR_TEST | works (SETUP → Ports, Motors, VTX) |
 | Battery | in progress (B2 battery monitor) | no (no SYS_STATUS) | "not reported"; checklist item "unknown" |
 | Flight phase (landed, take-off) | yes internally | no (no EXTENDED_SYS_STATE) | removed from the status bar |
-| Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — (a file: VEHICLE → Logs, `logget`, SITL) | viewing works (LOG tab, own decoder, schema 24 and 25); replay stays in Oxipilot's `replay` |
+| Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — (a file: ANALYZE → Logs on the vehicle, `logget`, SITL) | viewing works (ANALYZE → Flight log, own decoder, schema 24 to 27); replay stays in Oxipilot's `replay` |
 | GCS log (.tlog + events) | — | — | works |
 | AI interface (MCP, read-only) | — | — | works |
-| Map (lat/lon tiles) | — | GLOBAL_POSITION_INT, HOME_POSITION | works: FLIGHT → Map with provider list, tile cache and offline areas ([map.md](map.md)); terrain elevation: ground heights, AGL, mission clearance check ([map.md](map.md#terrain-elevation)) |
-| Calibration | accelerometer (six sides) and gyro: yes; compass and level trim: no | PREFLIGHT_CALIBRATION, STATUSTEXT progress | works (VEHICLE → Sensors); compass and level: none |
-| DShot / motor test | yes (ADR-0015) | DO_MOTOR_TEST, SERVO_OUTPUT_RAW | works (VEHICLE → Motors, with live outputs) |
-| Analog OSD layout (MAX7456) | yes (ADR-0027, E21) | parameters of component 157 | built, host-tested only (VEHICLE → Video / OSD) |
+| Map (lat/lon tiles) | — | GLOBAL_POSITION_INT, HOME_POSITION | works: FLY → Map with provider list, tile cache and offline areas ([map.md](map.md)); terrain elevation: ground heights, AGL, mission clearance check ([map.md](map.md#terrain-elevation)) |
+| Calibration | accelerometer (six sides) and gyro: yes; compass and level trim: no | PREFLIGHT_CALIBRATION, STATUSTEXT progress | works (SETUP → Sensors); compass and level: none |
+| DShot / motor test | yes (ADR-0015) | DO_MOTOR_TEST, SERVO_OUTPUT_RAW | works (SETUP → Motors, with live outputs) |
+| Analog OSD layout (MAX7456) | yes (ADR-0027, E21) | parameters of component 157 | built, host-tested only (SETUP → Video / OSD) |
 
 ## Duplicates removed (2026-11-13)
 
@@ -70,9 +81,9 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | "No link" alert | Same as the link indicators | Link dot, Connect button |
 | Ribbon Fit | Same as the viewport navbar Fit | Navbar Fit |
 | Timeline play/pause, banner "go live" link | Three ways back to live | One LIVE / PAUSED toggle |
-| Properties "Vehicle message" | In the event log and the VEHICLE tab | Event log, VEHICLE tab |
+| Properties "Vehicle message" | In the event log and the SETUP tab | Event log, SETUP tab |
 | Event log: same status line every second | Firmware rotates 7 status lines; the "differs from the previous text" check logged each again | Each kind logged once (`status_key`) |
-| Bootloader in FLIGHT / MOTORS | Not a flight action | VEHICLE / FIRMWARE |
+| Bootloader in FLIGHT / MOTORS | Not a flight action | SETUP / FIRMWARE |
 
 Also fixed: sensor dots were hard-coded green and "healthy", battery 0 %,
 and mode "Stabilize" were start-up placeholders. The frame now carries
@@ -83,45 +94,45 @@ and mode "Stabilize" were start-up placeholders. The frame now carries
 Order by value: what the controller already does, and what blocks the
 first flight, first.
 
-1. **MISSION tab** (`ui/js/mission.js`). Controller is ready (F14b), the
+1. **PLAN tab** (`ui/js/mission.js`). Controller is ready (F14b), the
    GCS side was the noted next step. Local plan on the home-centred NED
    grid: add, drag, delete items; height profile; checks with core-mission
    rules (64 items, height 0..1000 m, take-off > 0, hold 0..3600 s, first
    item take-off on the ground, unreachable items) and the F13 default fence
    (300 m / 120 m / 5 m) drawn dashed. Upload / Download / Start disabled.
-   Screenshot: `docs/screenshots/mission.png`.
+   Screenshot (outdated, old MISSION tab): `docs/screenshots/mission.png`.
    *To wire:* MISSION_* in `mavlink_link.rs`; NED → lat/lon needs the
    vehicle's origin (GLOBAL_POSITION_INT at arm, or HOME_POSITION once the
    controller sends it); download fills the editor; MISSION_CURRENT
    highlights the active item; draw the plan in the 3D view.
-2. **VEHICLE tab, board and firmware** (`ui/js/vehicle.js`). Live from the
+2. **SETUP tab, board and firmware** (`ui/js/vehicle.js`). Live from the
    firmware's STATUSTEXT rotation: boot status, reset cause (WATCHDOG /
    BROWNOUT flagged with the UnexpectedReset arming consequence), firmware
    CRC stamp, parameter storage, baro, loop timing against the 1 ms period.
    Version and board identity "awaiting". Screenshot:
-   `docs/screenshots/vehicle.png`.
+   `docs/screenshots/vehicle.png` (outdated, old VEHICLE tab).
    *Controller ask:* AUTOPILOT_VERSION (version, board UID), a board-info
    message from the board image; structured status instead of text parsing.
-3. **VEHICLE tab, pre-flight checklist** (replaced the arming checks card,
+3. **SETUP tab, pre-flight checklist** (replaced the arming checks card,
    2026-11-18). Built in the back end from what the vehicle sends; see
    [contract.md](contract.md#pre-flight-checklist). *Controller ask:*
    SYS_STATUS with the pre-arm, AHRS and battery bits, a rotating
    `prearm: <reason>`, the reset cause in every boot line.
-4. **VEHICLE tab, failsafe chain.** RC loss → Hold → Return → Land →
+4. **SETUP tab, failsafe chain.** RC loss → Hold → Return → Land →
    Descend → Disarm, plus position/height/attitude loss and geofence rows;
    values come from the vehicle's parameters (FS_HOLD_T, RC_TIMEOUT_T,
    RTL_*, FS_DESCENT_VEL, DISARM_IDLE_T) once read. *Controller ask:* the
    active failsafe stage (custom_mode/sub-mode or STATUSTEXT).
-5. **VEHICLE tab, estimator and sensors / core events / compliance**:
+5. **SETUP tab, estimator and sensors / core events / compliance**:
    cards that name the data and say what is missing (StateFlags, sensor
    health, events as STATUSTEXT with severity, FENCE_*, OPEN_DRONE_ID_*,
    İHATTYS in Phase 3).
 
 ## Design notes only (not drawn)
 
-- **Log viewer: built** (LOG tab, [log-viewer.md](log-viewer.md)), with
+- **Log viewer: built** (ANALYZE tab, [log-viewer.md](log-viewer.md)), with
   OxiDeck's own `.oxl` decoder instead of `oxi-log`. Not built: replaying
-  OxiDeck's own `.tlog` in the FLIGHT timeline, an attitude setpoint
+  OxiDeck's own `.tlog` in the FLY timeline, an attitude setpoint
   (not in the log), spectra and step analyses (Oxipilot's `logdec`).
   Since 2026-11-21 a file captured across a reset is shown as segments
   (each with its own header, the reset an event and a gap, times not
@@ -129,7 +140,7 @@ first flight, first.
   placed in time and break the chart lines (Oxipilot review L2, L3). Next:
   schema 26 (`accel_clipped` in the IMU sample) once its layout is final
   in Oxipilot; until then it is refused.
-- **Open item: an MCP read-only tool for the open log.** The LOG tab's
+- **Open item: an MCP read-only tool for the open log.** The ANALYZE tab's
   open log (summary, events, a reduced window, the values at a time) as a
   read-only MCP tool beside `summarize_log`, so an assistant can check
   what the viewer shows without driving the screen. Not built.
@@ -139,7 +150,7 @@ first flight, first.
   Save to flash (PREFLIGHT_STORAGE) with a "board resets" warning.
 - **Bench profile**: built in the controller (`BENCH_PROFILE`; the vehicle
   says so in a STATUSTEXT, named in the checklist's compliance item).
-- **RC and DShot**: built (VEHICLE → Radio and Motors; the motor test asks
+- **RC and DShot**: built (SETUP → Radio and Motors; the motor test asks
   for confirmation).
 - **Flashing from OxiDeck**: firmware + board image + `fwstamp` check
   through DFU; today dfu-util runs outside the app.
@@ -162,7 +173,7 @@ first flight, first.
   2026-11-21; only `RTL_CLIMB_VEL` and `POS_TILT_MAX` come from the
   vehicle. If the core changes them OxiDeck does not know. Needs the core
   to report them over MAVLink (as parameters or a capability message).
-- **Open item: the geofence over MAVLink.** The MISSION tab and the path
+- **Open item: the geofence over MAVLink.** The PLAN tab and the path
   model use the controller's default fence (radius, ceiling, margin)
   because the vehicle's `FENCE_*` values are not readable yet; the path's
   target ceiling is the default 115 m. Needs the core to report its fence
@@ -177,5 +188,5 @@ first flight, first.
 - Land: the ribbon's Land button sends mode 7; the core has no Land mode
   for an operator and refuses it. A ground-station disarm in the air needs
   the force code (param2 21196), which OxiDeck cannot send yet.
-- STATUSTEXT parsing in the VEHICLE tab follows the firmware's current
+- STATUSTEXT parsing in the SETUP tab follows the firmware's current
   wording (F15b..h); a wording change there needs a matching change here.

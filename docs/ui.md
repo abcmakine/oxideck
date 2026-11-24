@@ -20,13 +20,13 @@ load in this order at the end of `<body>`, without modules:
 | 2 | `js/bridge.js` | `window.OxiBridge` | The only door to the back end |
 | 3 | `js/viewport.js` | `window.OxiViewport.create(canvas, cubeCanvas, ui)` | 3D scene |
 | 4 | `js/charts.js` | `window.OxiCharts.create(canvas)` | Strip charts |
-| 5 | `js/mission.js` | `window.OxiMission.create()` | MISSION tab |
-| 6 | `js/vehicle.js` | `window.OxiVehicle.create()` | VEHICLE tab |
-| 7 | `js/osd.js` | `window.OxiOsd.create()` | VEHICLE → Video / OSD |
+| 5 | `js/mission.js` | `window.OxiMission.create()` | PLAN tab |
+| 6 | `js/vehicle.js` | `window.OxiVehicle.create()` | SETUP tab, and the vehicle-logs card in ANALYZE |
+| 7 | `js/osd.js` | `window.OxiOsd.create()` | SETUP → Video / OSD |
 | 7a | `js/terrain.js` | `window.OxiTerrain.create()` | Terrain for the HUD, the map and the mission profile ([map.md](map.md#terrain-elevation)) |
-| 7b | `js/map.js` | `window.OxiMap.create(mapDiv, offlinePanel)` | FLIGHT → Map and the offline area panel ([map.md](map.md)) |
+| 7b | `js/map.js` | `window.OxiMap.create(mapDiv, offlinePanel)` | FLY → Map and the offline area panel ([map.md](map.md)) |
 | 7c | `js/mapsettings.js` | `window.OxiMapSettings.create(mapView)` | SETTINGS → MAP and the providers dialog |
-| 8 | `js/logview.js` | `window.OxiLogView.create()` | LOG tab (flight log from a file, [log-viewer.md](log-viewer.md)) |
+| 8 | `js/logview.js` | `window.OxiLogView.create()` | ANALYZE → Flight log (a log from a file, [log-viewer.md](log-viewer.md)) |
 | 9 | `js/app.js` | nothing (IIFE) | Creates the objects above, wires the page, calls `OxiBridge.init` |
 
 Each module is an IIFE in `"use strict"` mode that puts one object on
@@ -42,8 +42,8 @@ the bridge; it forwards them:
 | `charts.draw(history, cursorUs)` | once per animation frame | |
 | `mission.update(frame)`, `mission.params(list)`, `mission.shown()`, `mission.route()`, `mission.example()` | each frame (redraws the plan only when the vehicle's shown position or heading changed), on parameter change, on tab change | |
 | `vehicle.update(frame)`, `vehicle.status(list)`, `vehicle.params(list)`, `vehicle.shown()` | each frame, every `status-text` event (passed as the third callback of `OxiBridge.init`), on parameter change, on tab change | |
-| `osd.update(frame)`, `osd.shown()` | each frame, on entering VEHICLE | |
-| `logview.shown()`, `logview.hidden()`, `logview.onWantShow` | on entering / leaving LOG; `onWantShow` is set by `app.js` to `selectTab("log")` (VEHICLE → Logs *Open in LOG tab*) | |
+| `osd.update(frame)`, `osd.shown()` | each frame, on entering SETUP | |
+| `logview.shown()`, `logview.hidden()`, `logview.onWantShow` | on entering / leaving ANALYZE (Flight log); `onWantShow` is set by `app.js` to `selectTab("log")` (VEHICLE → Logs *Open in LOG tab*) | |
 
 `style.css` is one file: colour tokens on `:root` (`--accent` orange by
 default, `:root[data-accent="blue"]` for blue), then a section per area.
@@ -53,25 +53,35 @@ which colours their marker.
 ## Tabs and views
 
 ```
-#titlebar  .tab[data-tab]          FLIGHT | MISSION | VEHICLE | LOG | SETTINGS
+#titlebar  .tab[data-tab]          SETUP | PLAN | FLY | ANALYZE | SETTINGS
+           (data-tab values)       vehicle | mission | flight | log | settings
 #ribbon    .ribbon-page[data-page] one ribbon per tab
-main.view[data-view]               #workspace (flight) | #mission-view | #vehicle-view | #log-view
-#timeline                          event log + charts (CSS shows it on FLIGHT only)
+main.view[data-view]               #vehicle-view | #mission-view | #workspace (flight) | #log-view
+#timeline                          event log + charts (CSS shows it on FLY only)
 #statusbar                         always visible
 ```
 
+The tabs follow the order a pilot works in (set the vehicle up, plan,
+fly, look back); FLY is the start view. The internal names (`data-tab`,
+`data-view`, element ids, `localStorage` keys) kept their pre-2026-11
+values so stored settings and code paths did not change; only the labels
+and the arrangement did ([restructure-2026-11.md](restructure-2026-11.md)).
+
 `selectTab(name)` in `app.js` marks the tab and ribbon page, sets
 `#app[data-view]`, shows the matching `main.view` and hides the others.
-SETTINGS has its own ribbon but keeps the FLIGHT workspace (its controls
-change the 3D view). Entering FLIGHT passes `mission.route()` to the 3D
-view; entering MISSION or VEHICLE calls that module's `shown()`.
+SETTINGS has its own ribbon but keeps the FLY workspace (its controls
+change the 3D view). Entering FLY passes `mission.route()` to the 3D
+view; entering PLAN or SETUP calls that module's `shown()`.
 
-Deep links: `index.html#mission`, `#vehicle`, `#settings`,
-`#vehicle/<section>` (for example `#vehicle/logs` or `#vehicle/osd`; `vehicle.show(name)`)
-`#mission/example` (loads the example plan) and `#log`. Used for previews and
-screenshots.
+Deep links: `index.html#setup`, `#setup/<page>` (for example
+`#setup/osd` or `#setup/safety`; `vehicle.show(name)`), `#plan`,
+`#plan/example` (loads the example plan), `#fly`, `#analyze`,
+`#analyze/vehicle-logs`, `#settings`. The old names (`#vehicle`,
+`#vehicle/<section>`, `#mission`, `#flight`, `#log`) still work, and
+`#vehicle/logs` opens ANALYZE → Logs on the vehicle. Used for previews
+and screenshots.
 
-### FLIGHT
+### FLY
 
 - **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial` / `ble`,
   which follow the link in use: `syncLink()` asks the back end
@@ -81,83 +91,29 @@ screenshots.
   COM7") like one made by hand;
   `#source-port`, `#source-addr` or `#source-ble` (Bluetooth LE: the
   Device list; there is no Scan button), `#btn-connect`), MOTORS (`#btn-arm`
-  with a `confirm()`, `#btn-disarm`), MODE (`#mode-buttons .rbtn[data-mode]`,
+  with a `confirm()`, `#btn-disarm`, `#btn-stop` "Stop motors"), ACTIONS
+  (`#btn-takeoff`, `#btn-land`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
-  `PositionHold`, `ReturnToLaunch`, `Land`), HOP (`#btn-hop-start`
-  "Take off" with a `confirm()` naming what the selected way does: the
-  thrust hop's ceiling, ramp and hold, or the height and hold time, and
-  that the vehicle drifts without a position sensor, `#btn-hop-land` "Land";
-  the group `#hop-group` is hidden unless the page flies the vehicle, see
-  the hop panel), VIEW (`#btn-follow`, `#btn-clear-trail`).
-- **Hop panel** (`#hop-panel`, right of the 3D view, under the view
-  cube): the **commanded flight** (back end `flight.rs`) in one of two
-  ways, chosen with the selector `#hop-method` ("Way"):
-  - **Thrust hop** (the default; for a vehicle without a trusted height
-    near the ground, Oxipilot ADR-0024 6.7): Take off arms, sends
-    Oxipilot's thrust hop (`COMMAND_LONG` 31012: param1 the ceiling, the
-    level motor command `(0, 1]`, param2 the ramp, param3 the hold) until it is answered (or
-    the vehicle's `thrust hop: to ...` line arrives), then only watches:
-    the armed flag, the link, the mode (it must stay Stabilize), the tilt
-    (20 deg) and the vehicle's `thrust hop ...` / `TILT CUT-OFF ...` lines.
-    No height is read. The vehicle ramps down and disarms by itself; the
-    phase ends Landed, with the vehicle's line as the reason when it ended
-    the hop for another reason than its plan (link lost, battery, tilt
-    cut-off). Land during the hop sends `NAV_LAND`: the vehicle ramps down
-    from where it is. With the link down nothing can be sent: the panel
-    says the vehicle ramps the hop down by itself 3 s after the last
-    heartbeat. Inputs: Motor command (`#hop-pct`, the ceiling, 1..100 % of the motor
-    range; it is the command every motor gets, not a thrust fraction, and
-    does not use `THR_HOVER`, default 20), Ramp
-    (`#hop-ramp`, 0.2..5 s, default 1.5), Hold (`#hop-th`, 0..10 s,
-    default 1). `#hop-capnote` warns before the press when the vehicle
-    reports its bench profile on and the ceiling is above its cap (50 %,
-    `flight::BENCH_CAP_PCT`, a mirror of the vehicle's `BENCH_MOTOR_MAX`:
-    the vehicle clamps it), and lists the pre-flight items the thrust hop
-    takes as warnings instead of blocks (an uncalibrated accelerometer;
-    measured on the Crazyflie: about 0.3 deg of level error); the height
-    take-off still blocks on them. **Open (2026-11-19, first free hops on
-    the Crazyflie):** the hop's tilt rule (`TILT_LIMIT_RAD`, 20 deg) ends
-    the hop by disarming, which on a 1.5 s hold dropped the vehicle from
-    the air (21 deg); it should send Land (the vehicle ramps down) instead
-    of disarming in the air.
-  - **Height take-off**: Take off arms,
-  sends the vehicle's own take-off (`NAV_TAKEOFF`, the height in param7),
-  holds for the hold time while OxiDeck watches the height and the link,
-  then sends Land (`NAV_LAND`) and waits for the vehicle to disarm; every
-  command is repeated until the vehicle answers (3 tries). No stick is
-  streamed. `hopTick()` calls `OxiBridge.hopPing()` every 100 ms (the back
-  end lands a running flight when the page stops pinging) and gets the
-  `HopPanel`; `showHop(p)` writes the phase (`#hop-phase`: Idle, Arming,
-  Hop sent, Hopping, Take-off, Climbing, Holding, Landing, Link lost,
-  Stopping, and the ends
-  Landed, Ended, Stopped), the step with the try number of a repeated
-  command, the reported height (`?` when older than 1 s), battery, link
-  quality, the reason or warning (`#hop-why`: the vehicle's refusal text
-  when it refuses, "link lost: ... lands by itself" when the transport is
-  down), why Take off is not available for the selected way
-  (`#hop-blocked`: `start_blocked` for the thrust hop, `height_start_blocked`
-  for the height take-off), and enables the
-  buttons. The height take-off's inputs are Height (`#hop-h`, 0.05..1.0 m, default 0.1) and
-  Hold (`#hop-t`, 1..10 s, default 3), range-checked again in the back
-  end. `#hop-rcneed` says plainly when the vehicle's `RC_NEED` is 1 (it
-  arms only with RC frames: a transmitter or virtual sticks are still
-  needed for arming; OxiDeck never changes the parameter), when the
-  vehicle has no `RC_NEED`, and when the height is over its `TKO_ALT_MAX`
-  (the vehicle clamps it). `#hop-drift`, always shown: the take-off holds
-  height, not position, so with no position sensor the vehicle drifts
-  sideways. **Land** works at any time while the vehicle is armed (also
-  with no flight running) and while a flight runs, except with the link
-  down or the motors being stopped. The HOP group and the panel show only
-  on a tunnel link (a Bluetooth LE link), for a vehicle whose `RC_NEED`
-  is 0, or while a flight, sticks or a stick hop run: a vehicle with its
-  own RC on a serial or UDP link does not get them. The stop control
-  (`#hop-kill`, labelled "Stop motors", an ordinary small button in the
-  panel; no status-bar copy, nothing large or red) shows while the
-  vehicle is armed or a flight runs, and is one press without a dialog
-  (a forced disarm repeated until the vehicle reports disarmed). The
-  stick-driven hop and the Sticks switch have no control in the page any
-  more (2026-11-19); their bridge calls (`hopStart`, `sticks`) and back
-  end stay, and the panel shows a stick hop's state if one runs. Nothing
+  `PositionHold`, `ReturnToLaunch`), VIEW (`#btn-follow`,
+  `#btn-clear-trail`).
+- **ACTIONS and Stop motors.** Take off, Land and Stop motors are enabled
+  only with a live link and the vehicle armed (their tooltip says why
+  not). *Take off* asks first (`confirm()`, with the height) and sends one
+  `NAV_TAKEOFF` to the vehicle's `TKO_ALT_MAX` (`{kind: "takeoff",
+  heightM}` through `OxiBridge.command`, Tauri `takeoff`); without
+  `TKO_ALT_MAX` read yet it says so and sends nothing. *Land* sends one
+  `NAV_LAND` (Tauri `land`). Both show the vehicle's answer on the button
+  like the mode buttons. *Stop motors* (`OxiBridge.stopMotors`, Tauri
+  `stop_motors`) asks nothing: the back end sends a forced disarm and
+  repeats it every 100 ms until the vehicle accepts one or reports
+  disarmed (2 s at most); a flying vehicle falls. It is an ordinary
+  ribbon button, nothing large or red (owner, 2026-11-18).
+  `flyTick()` reads `OxiBridge.flyStatus()` (Tauri `fly_status`) every
+  500 ms: `TKO_ALT_MAX` for Take off, whether Stop motors is still
+  repeating, and on Bluetooth LE the link quality the status bar shows
+  (`#sb-quality`, answers per packet sent over the last second).
+  The scripted hops, the Hop panel and virtual sticks were removed on
+  2026-11-24 ([restructure-2026-11.md](restructure-2026-11.md)). Nothing
   here has been tried on a real vehicle.
 - **Device list** (`scanBle`, `#source-ble`): Bluetooth LE is one more
   entry of the Source list and its second field is the Device list, the
@@ -218,13 +174,13 @@ screenshots.
 - **3D view, HUD, compass, horizon:** `redraw()`; values are blanked
   (`--`) and the instruments greyed (`stale` class) without a live link;
   position-derived numbers need `reported.position`.
-- **Keys** (FLIGHT only, not while typing): 1 / 2 / 3 camera, F fit,
+- **Keys** (FLY only, not while typing): 1 / 2 / 3 camera, F fit,
   H home.
 
 "Live" in `app.js` means `isLive(f)`: source not `"none"` and link
 `Connected`. Without it the last values are not presented as current.
 
-### MISSION
+### PLAN
 
 `mission.js`: a local plan (Takeoff, Waypoint, Land, Return) on a
 home-centred NED grid, kept in `localStorage` `oxideck.mission.v1`, with
@@ -234,14 +190,21 @@ fence drawn dashed. The Return leg uses `RTL_RETURN_ALT` once read
 (`mission.params`). Upload, Download and Start are disabled: there is no
 MISSION_* protocol in the back end.
 
-### LOG
+### ANALYZE
+
+A menu (`#anav button[data-asec]`, `showAnalyze(name)` in `app.js`,
+remembered in `localStorage` `oxideck.analyze.section`) shows either
+**Flight log** (`#lv-main`, the log viewer) or **Logs on the vehicle**
+(`.asec[data-asec="vehicle-logs"]`, the `vh-logs` card that `vehicle.js`
+renders while it is shown; see [Logs on the vehicle](#logs-on-the-vehicle)).
+There is no MAVLink inspector or console yet.
 
 `logview.js`: an Oxipilot `.oxl` flight log from a file, decoded in the
 back end. Everything about it (the decoder, the schema policy, the page,
 the commands) is in [log-viewer.md](log-viewer.md). Its ids start with
 `lv-`; it has its own listeners on its stable elements (`#lv-charts`,
 `#lv-overview`, `#lv-groups`, `#lv-events`, ribbon buttons) and one
-delegated `document` click for `#lv-open-saved` in VEHICLE → Logs.
+delegated `document` click for `#lv-open-saved` in Logs on the vehicle.
 
 ### SETTINGS
 
@@ -255,19 +218,22 @@ Scene layers live in the 3D view's Layers menu (`#layers`, stored in
 *Offline area…*. The map stores `oxideck.map.provider`, `oxideck.map.view`
 and `oxideck.view.map` (shown or not).
 
-### VEHICLE
+### SETUP
 
-A menu (`#vnav button[data-sec]`) shows one `.vsec[data-sec]` at a time
+A menu (`#vnav button[data-sec]`), in the order a vehicle is set up:
+Summary, Sensors, Radio, Flight modes, Power (disabled, later), Motors,
+Ports, Safety, Tuning, VTX, Video / OSD, Parameters. It shows one
+`.vsec[data-sec]` at a time
 (`showSection`, remembered in `localStorage` `oxideck.vehicle.section`).
 Each section holds cards: `<section class="card">` with a header (a chip
 says where the data comes from) and a `.card-body` whose id starts with
 `vh-`. Card bodies are generated by `vehicle.js`, one function per card.
 
-The VEHICLE ribbon: `#btn-dfu` (reboot to bootloader, with a `confirm()`),
+The SETUP ribbon: `#btn-dfu` (reboot to bootloader, with a `confirm()`),
 `#btn-save-params` (same as *Save to the vehicle* on the Parameters page),
 and two disabled buttons (Reboot, Flash).
 
-## VEHICLE cards
+## SETUP cards
 
 "Lines" below are the latest STATUSTEXT of each kind, kept in `lines`
 (see [STATUSTEXT kinds](#statustext-kinds)). "Live write" and "pending"
@@ -280,10 +246,21 @@ are the two write flows described in
 |---|---|---|
 | BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, version and board identity ("awaiting"), baro, serial ports result, parameter storage result, control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
 | PRE-FLIGHT CHECKLIST (`vh-preflight`, `preflightCard()`) | A summary bar (READY green / NOT READY red / NOT CONFIRMED amber, with counts), under it the vehicle's own refusal reason while its `prearm:` lines arrive ("Vehicle would refuse to arm: ...", `Checklist::prearm`), and one row per item: dot, label, state (ready / not ready / unknown), the reason under it; the card border turns green only when the list is ready. The items and how each is derived: [contract.md](contract.md#pre-flight-checklist) | Tauri `preflight` (the back end's `preflight::Checklist`), polled every 500 ms while the Summary section is shown; `checklist` is in the render key |
-| FAILSAFE CHAIN (`vh-failsafe`, `failsafe()`) | RC loss → Hold → Return → Land → Descend → Disarm with the vehicle's values, other triggers (static text) | Parameters `RC_TIMEOUT_T`, `FS_HOLD_T`, `RTL_CLIMB_VEL`, `RTL_RETURN_ALT`, `RTL_LOITER_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T` through `pv(name, unit)` (a missing one shows `NAME ?`) |
 | ESTIMATOR AND SENSORS (`vh-est`, `estimator()`) | StateFlags rows (all "not reported"), IMU ("answered at boot" if the boot line starts with `Oxipilot `), baro line, GNSS satellites, mag | Lines `boot`, `baro`; `frame.reported.gnss`, `frame.gnss_sats` |
 | CORE EVENTS (`vh-events`, `coreEvents()`) | Static: the core's event categories | nothing |
 | COMPLIANCE (`vh-compliance`, `compliance()`) | Static placeholder: geofence defaults, Remote ID, national UAS compliance (planned, plan Phase 3) | nothing |
+
+### Flight modes
+
+| Card | Shows | Uses |
+|---|---|---|
+| SWITCHES AND FLIGHT MODES (`vh-modes`, `modes()`) | Switch rows (`SWITCHES`: `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`; 0 = not used) with live position (low < 1300, high ≥ 1700), six mode slots `RC_MODE1..6` (options `MODES`: 1 Manual .. 6 Return) with pulse bands from `SLOT_EDGES` (1230, 1360, 1490, 1620, 1750) and the live slot highlighted, stick rows (`STICKS`: `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`, `RC_MAP_YAW`), a clash warning when two functions share a channel; *Detect* buttons | Parameters above; `frame.rc_channels`, `frame.rc_count`, `frame.armed`; **live write** (`.livesel`, `.detect`) |
+
+### Safety
+
+| Card | Shows | Uses |
+|---|---|---|
+| FAILSAFE CHAIN (`vh-failsafe`, `failsafe()`) | RC loss → Hold → Return → Land → Descend → Disarm with the vehicle's values, other triggers (static text) | Parameters `RC_TIMEOUT_T`, `FS_HOLD_T`, `RTL_CLIMB_VEL`, `RTL_RETURN_ALT`, `RTL_LOITER_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T` through `pv(name, unit)` (a missing one shows `NAME ?`) |
 
 ### Ports
 
@@ -299,7 +276,6 @@ are the two write flows described in
 | Card | Shows | Uses |
 |---|---|---|
 | RECEIVER (`vh-rcproto`, `rcProtocol()`) | `RC_PROTO`: board default, then the protocols (`RC_PROTOS`: 1 CRSF / ExpressLRS, 2 SBUS) the RC-role port can carry (all ports' bits while no port has the RC role), plus the current value | Parameters `RC_PROTO`, `SERn_ALLOW`, `SERn_FUNC` (pending values count); **pending** flow |
-| SWITCHES AND FLIGHT MODES (`vh-modes`, `modes()`) | Switch rows (`SWITCHES`: `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`; 0 = not used) with live position (low < 1300, high ≥ 1700), six mode slots `RC_MODE1..6` (options `MODES`: 1 Manual .. 6 Return) with pulse bands from `SLOT_EDGES` (1230, 1360, 1490, 1620, 1750) and the live slot highlighted, stick rows (`STICKS`: `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`, `RC_MAP_YAW`), a clash warning when two functions share a channel; *Detect* buttons | Parameters above; `frame.rc_channels`, `frame.rc_count`, `frame.armed`; **live write** (`.livesel`, `.detect`) |
 | RATES AND EXPO (`vh-rates`, `rates()`) | Roll/pitch and yaw curves `rate = max * ((1 - e) x + e x^3)` with the live stick as a dot, number fields | Parameters `ACRO_RATE`, `ACRO_EXPO`, `ACRO_YAW_RATE`, `ACRO_EXPO_Y`, `RC_MAP_ROLL`, `RC_MAP_YAW`; `frame.rc_channels`; **live write** (`.livenum`) |
 | RC INPUT (`vh-rc`, `rcInput()`) | Channel count, link quality, 16 bars (1000..2000 µs as 0..100 %); each channel named by the function mapped to it (`rcName`) or `AUXn` | `frame.reported.rc`, `rc_count`, `rc_lq_pct`, `rc_channels`; parameters `RC_MAP_*`, `RC_*_CH` |
 
@@ -345,8 +321,7 @@ The hints are generic: no vehicle, preset or per-vehicle value is in the
 page or the code. The same `hoverUnlearned()` check adds a note to the
 pre-flight checklist card: a new vehicle's first flight should be in
 Stabilize, a few seconds of hover above 1 m, so the hover thrust is
-learned before height hold or a commanded take-off (a thrust hop does not
-learn it). The note disappears once `THR_HOVER` differs from 0.5.
+learned before height hold or a commanded take-off. The note disappears once `THR_HOVER` differs from 0.5.
 
 ### Sensors
 
@@ -425,7 +400,10 @@ preview:
 When the link drops, unanswered writes are dropped (the vehicle may
 restart).
 
-### Logs
+### Logs on the vehicle
+
+Shown in ANALYZE → Logs on the vehicle (moved from the vehicle menu on
+2026-11-24); rendered by `vehicle.js` like the SETUP cards.
 
 | Card | Shows | Uses |
 |---|---|---|
@@ -478,7 +456,7 @@ A wording change in the firmware needs a matching change here.
 
 ## The render scheme in vehicle.js
 
-The VEHICLE tab is regenerated from state, not patched element by
+The SETUP tab is regenerated from state, not patched element by
 element. Two levels of caching keep that cheap and, more importantly,
 keep the DOM stable under the user's hands:
 
@@ -510,14 +488,14 @@ Forcing a redraw:
   capture (`vh-motors` when a spin starts, `vh-vtx` after an import).
   `showSection` does it for `vh-vtx` and `vh-motors`.
 
-`vehicle.update(f)` calls `render()` only while `#vehicle-view` is
-visible; `vehicle.shown()` (tab entered) and `showSection` reset `key` and
+`vehicle.update(f)` calls `render()` only while `#vehicle-view` or
+ANALYZE → Logs on the vehicle is visible (`pageShown()`); `vehicle.shown()` (tab entered) and `showSection` reset `key` and
 render. `vehicle.params(list)` rebuilds `params` (name → number) from the
 vehicle's list, re-applies pending live writes (`settleLive`) and renders.
 
 ## Live parameter writes
 
-There are three ways a VEHICLE control writes parameters. All of them end
+There are three ways a SETUP control writes parameters. All of them end
 in `MAV_CMD_PREFLIGHT_STORAGE` (`saveParams`), after which Oxipilot
 restarts to store and the link comes back by itself.
 
@@ -631,7 +609,7 @@ Neither waits for the `PARAM_VALUE` echoes before sending
 - **After a state change** a handler sets `key = ""` and calls `render()`.
 - **`localStorage`** is optional: every access is in `try`/`catch` and the
   page works without it. Keys: `oxideck.port`, `oxideck.view.layers`,
-  `oxideck.view.camera`, `oxideck.vehicle.section`, `oxideck.vtx.table`,
+  `oxideck.view.camera`, `oxideck.vehicle.section`, `oxideck.analyze.section`, `oxideck.vtx.table`,
   `oxideck.mission.v1`, `oxideck.log.groups`.
 - **Linked** in `vehicle.js` is `linked()`: frame source not `"none"` and
   link `Connected`; controls that talk to the vehicle are disabled or

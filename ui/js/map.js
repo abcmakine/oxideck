@@ -228,11 +228,11 @@ window.OxiMap = (function () {
     }
     function renderPanel() {
       const p = provider(providerId);
-      if (!p) { panel.innerHTML = '<div class="hop-head">OFFLINE AREA</div><div class="mo-note bad">No map provider.</div>'; return; }
+      if (!p) { panel.innerHTML = '<div class="ovl-head">OFFLINE AREA</div><div class="mo-note bad">No map provider.</div>'; return; }
       const z = map ? map.getZoom() : 10;
       const rule = { forbidden: "not allowed", limited: "limited to " + p.offline.max_tiles + " tiles", allowed: "allowed" }[p.offline.mode];
       panel.innerHTML =
-        '<div class="hop-head">OFFLINE AREA <button class="mo-x" id="mo-close" title="Close">✕</button></div>' +
+        '<div class="ovl-head">OFFLINE AREA <button class="mo-x" id="mo-close" title="Close">✕</button></div>' +
         '<div class="mo-row"><span>Provider</span><b>' + esc(p.name) + "</b></div>" +
         '<div class="mo-row"><span>Offline</span><b class="' + (p.offline.mode === "forbidden" ? "bad" : p.offline.mode === "limited" ? "warn" : "good") + '">' + rule + "</b></div>" +
         '<div class="mo-why">' + esc(p.offline.reason) + "</div>" +
@@ -243,7 +243,7 @@ window.OxiMap = (function () {
         (terrainId() ? '<label class="mo-terrain" title="Also download the terrain heights of the area (one zoom) as a second saved area, within the terrain provider\'s own limits"><input type="checkbox" id="mo-with-terrain"' + (withTerrain ? " checked" : "") + "> Also terrain heights</label><div id=\"mo-tplan\" class=\"mo-why\"></div>" : "") +
         '<div class="mo-btns"><button class="btn primary" id="mo-start">Download</button><button class="btn" id="mo-cancel" hidden>Cancel</button></div>' +
         '<div id="mo-progress" hidden><div class="bar"><i id="mo-bar" style="width:0%"></i></div><div id="mo-count" class="mo-why"></div></div>' +
-        '<div class="hop-head mo-sub">SAVED AREAS</div><div id="mo-areas"></div>';
+        '<div class="ovl-head mo-sub">SAVED AREAS</div><div id="mo-areas"></div>';
       panel.querySelector("#mo-close").addEventListener("click", () => showPanel(false));
       panel.querySelector("#mo-zmin").addEventListener("input", replan);
       panel.querySelector("#mo-zmax").addEventListener("input", replan);

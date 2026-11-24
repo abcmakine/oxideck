@@ -17,6 +17,14 @@ firmware either cites a public Bitcraze page or is marked **not
 confirmed**. No code from Bitcraze's clients (GPL) was read or copied;
 only their published protocol descriptions.
 
+> **Note (2026-11-24): history.** The hop work this plan describes (the
+> Hop panel, the stick-driven hop, virtual sticks, the thrust hop and the
+> take-off/hold/land sequence, `hop.rs`, `sticks.rs`, `flight.rs`) was
+> removed from OxiDeck in the 2026-11 restructure
+> ([restructure-2026-11.md](restructure-2026-11.md)). The Bluetooth LE
+> link, the profiles and the CRTP tunnel stay as described; flying
+> without RC is now FLY's Take off, Land and Stop motors.
+
 > **Note (2026-11-19):** the device's numbers (UUIDs, advertised names,
 > CRTP port and channel, piece size, poll and uplink timing, the
 > UNVERIFIED notes) moved out of code into the profile file

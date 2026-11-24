@@ -410,28 +410,16 @@ pub enum Command {
     /// Take off by the vehicle's own command (`MAV_CMD_NAV_TAKEOFF`, param7
     /// the height above the ground it stands on, m; params 1..6 unused).
     /// Oxipilot: armed and landed, in Stabilize or AltHold; it climbs in
-    /// AltHold to the height, clamped to its `TKO_ALT_MAX`.
+    /// AltHold to the height, kept below its fence ceiling. OxiDeck always
+    /// gives a height: without one the vehicle climbs to `TKO_ALT_MAX`, but
+    /// today's firmware refuses a NaN param7 before its core does.
     Takeoff {
         /// Height above the ground the vehicle stands on, m (> 0).
         height_m: f32,
     },
     /// Land where it is (`MAV_CMD_NAV_LAND`; the position parameters are
-    /// unused); Oxipilot disarms on the ground by itself. During Oxipilot's
-    /// thrust hop it ends the hop: the vehicle ramps down and disarms.
+    /// unused); Oxipilot disarms on the ground by itself.
     Land,
-    /// Oxipilot's thrust hop (`COMMAND_LONG` 31012, `MAV_CMD_USER_3`;
-    /// Oxipilot ADR-0024 6.7): armed and landed in Stabilize, the vehicle
-    /// ramps its motors from idle to `ceiling` over `ramp_s`, holds for
-    /// `hold_s`, ramps down at the same rate and disarms; no height used.
-    ThrustHop {
-        /// Level motor command, a fraction of the motor range `(0, 1]`
-        /// (param1).
-        ceiling: f32,
-        /// Ramp time, s (param2; the vehicle keeps it within 0.2..5 s).
-        ramp_s: f32,
-        /// Hold time, s (param3; the vehicle keeps it within 0..10 s).
-        hold_s: f32,
-    },
     /// Reboot the flight controller into its USB DFU bootloader (for
     /// flashing firmware or a board image).
     RebootToBootloader,
@@ -490,25 +478,33 @@ pub enum Command {
     },
 }
 
-/// Operator controls of the Hop panel: the commanded flight
-/// (`crate::flight`, the panel's Take off) and the stick-driven hop
-/// (`crate::hop`, kept without a control in the panel).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum HopCommand {
-    /// The commanded flight with these settings: arm, take off by the
-    /// vehicle's command, hold, land (a fresh press; never repeated by
-    /// OxiDeck itself).
-    Takeoff(crate::flight::FlightSettings),
-    /// The stick-driven hop with these settings (a fresh press).
-    Start(crate::hop::HopSettings),
-    /// Land now: ends the running stick hop or commanded flight, or lands
-    /// an armed vehicle when neither runs.
-    Land,
-    /// Stop motors: the forced disarm, repeated until the vehicle reports
-    /// disarmed (any phase, idle included).
-    Kill,
-    /// The virtual sticks switch: stream neutral sticks while no hop runs.
-    Sticks(bool),
+/// What the fly view and the MCP tool `get_flight_status` show besides the
+/// frame: the height and its age, the take-off height, Stop motors and the
+/// Bluetooth LE link's measurements.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct FlyStatus {
+    /// The vehicle reports armed.
+    pub armed: bool,
+    /// The reported mode's name (`None`: no HEARTBEAT yet).
+    pub mode: Option<String>,
+    /// Height above home from LOCAL_POSITION_NED, m (`None`: never sent).
+    pub height_m: Option<f32>,
+    /// Age of that height, s.
+    pub height_age_s: Option<f32>,
+    /// Battery voltage, V.
+    pub battery_v: Option<f32>,
+    /// Battery charge, percent.
+    pub battery_pct: Option<f32>,
+    /// The vehicle's `RC_NEED` (1: it arms only with RC frames).
+    pub rc_need: Option<f32>,
+    /// The vehicle's `TKO_ALT_MAX`, m: the height Take off asks for.
+    pub tko_alt_max_m: Option<f32>,
+    /// The parameter list is complete (commands wait for it).
+    pub params_complete: bool,
+    /// Stop motors is repeating its forced disarm.
+    pub stopping_motors: bool,
+    /// The Bluetooth LE tunnel's measurements (`None` on serial and UDP).
+    pub link: Option<crate::crtp_tunnel::LinkStats>,
 }
 
 /// Telemetry source contract.
@@ -567,18 +563,18 @@ pub trait TelemetrySource: Send {
     fn log_status(&self) -> Option<crate::vehicle_logs::LogStatus> {
         None
     }
-    /// An operator control of the Hop panel (take off, land, kill, the
-    /// virtual sticks switch).
+    /// Stop motors: a forced disarm now, repeated every 100 ms while the
+    /// vehicle still reports armed, for at most 2 s. No confirmation; a
+    /// flying vehicle falls.
     ///
     /// # Errors
-    /// Why it was not done (no vehicle, a gate, a hop already running).
-    fn hop(&mut self, _cmd: HopCommand) -> Result<(), String> {
+    /// Why the first forced disarm was not sent (no vehicle).
+    fn stop_motors(&mut self) -> Result<(), String> {
         Err("not connected: choose a MAVLink source and press Connect".into())
     }
-    /// What the Hop panel shows (`None`: this source has no hop).
-    fn hop_panel(&self) -> Option<crate::hop::HopPanel> {
+    /// What the fly view shows besides the frame (`None`: no MAVLink
+    /// source).
+    fn fly_status(&self) -> Option<FlyStatus> {
         None
     }
-    /// The page is alive: virtual sticks are sent only while it pings.
-    fn ui_ping(&mut self) {}
 }

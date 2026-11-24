@@ -87,11 +87,11 @@ decides whether it is unnecessary).
 | `map_*` | keep | map and terrain |
 | `flight_takeoff` (thrust hop or height take-off sequence) | **remove** | the scripted hop; replaced by `takeoff` |
 | `hop_start` (stick-driven hop), `sticks_enable` (virtual sticks) | **remove** | bench-only, had no control in the page |
-| `hop_ping` (page alive + Hop panel state) | **remove** | only the hop and the sticks needed the page ping; replaced by `link_quality` |
+| `hop_ping` (page alive + Hop panel state) | **remove** | only the hop and the sticks needed the page ping; replaced by `fly_status` |
 | `hop_land` | merge into `land` | one `NAV_LAND`, no sequence |
 | `hop_kill` | renamed `stop_motors` | forced disarm repeated until disarmed (at most 2 s); kept for safety, not a bench extra |
 | `takeoff` (new) | new | one `NAV_TAKEOFF`, height given by the page from `TKO_ALT_MAX` |
-| `link_quality` (new) | new | the tunnel's measurements for the status bar (`null` on serial and UDP) |
+| `fly_status` (new) | new | what the fly view shows besides the frame: the tunnel's link quality for the status bar, `TKO_ALT_MAX` for Take off, whether Stop motors is repeating (`null` without a MAVLink source); also what MCP `get_flight_status` returns |
 
 ### MCP tools (`src-tauri/src/mcp.rs`)
 
@@ -101,7 +101,7 @@ decides whether it is unnecessary).
 | `get_flight_status` | keep, **reduced** | was the Hop panel; now the fly view's link and motors state: armed, mode, height and its age, battery, `TKO_ALT_MAX`, `RC_NEED`, whether Stop motors is running, and the Bluetooth LE link's measurements |
 | `send_command`: `arm`, `disarm`, `force_disarm`, `set_mode`, `land`, `set_param`, `save_params`, `request_params`, `calibrate_gyro`, `calibrate_accel` | keep | the small command set |
 | `send_command`: `takeoff` | keep, `height_m` now **optional** (defaults to `TKO_ALT_MAX` once read) | follows the vehicle's new meaning of `TKO_ALT_MAX` |
-| `send_command`: `stop_motors` | keep | same behaviour, now its own small loop |
+| `send_command`: `stop_motors` | keep | same behaviour (forced disarm every 100 ms, 2 s at most), now its own small loop in `mavlink_link.rs`; it also ends on the vehicle's accepted answer |
 | `send_command`: `hop`, `thrust_hop`, `thrust_hop_command` | **remove** | scripted hops |
 
 ### Back-end modules (`src-tauri/src`)
@@ -111,7 +111,7 @@ decides whether it is unnecessary).
 | `lib.rs` | Tauri app, commands, the telemetry thread, the MCP context | keep (hop commands out) |
 | `main.rs` | entry point | keep |
 | `hub.rs` | holds the active source, switches sources | keep (hop forwarding out) |
-| `telemetry.rs` | source-independent types and the source contract | keep (`HopCommand`, `Command::ThrustHop` out; `stop_motors`, `link_quality` in) |
+| `telemetry.rs` | source-independent types and the source contract | keep (`HopCommand`, `Command::ThrustHop` out; `FlyStatus`, `stop_motors`, `fly_status` in) |
 | `mavlink_link.rs` | MAVLink 2 source over UDP, serial or the BLE tunnel | keep (hop, flight and sticks wiring, `MANUAL_CONTROL`, the 31012 encoder out) |
 | `ble_profile.rs`, `ble_link.rs`, `crtp_tunnel.rs` | Bluetooth LE profiles, carrier and CRTP tunnel | keep unchanged |
 | `flight.rs` | the commanded flight: thrust hop and height take-off sequences | **remove** |
@@ -131,7 +131,7 @@ decides whether it is unnecessary).
 | Script | One line | Mark |
 |---|---|---|
 | `app.js` | glue: frames, tabs, ribbons, status bar, the Hop panel | keep (Hop panel out; ACTIONS, Stop motors and link quality in; tabs renamed) |
-| `bridge.js` | the Tauri bridge | keep (hop calls out; `takeoff`, `land`, `stopMotors`, `linkQuality` in) |
+| `bridge.js` | the Tauri bridge | keep (hop calls out; `takeoff`, `land`, `stopMotors`, `flyStatus` in) |
 | `viewport.js`, `charts.js`, `map.js`, `terrain.js`, `mapsettings.js` | 3D view, live charts, map, terrain, map settings | keep |
 | `mission.js` | the local plan | keep (PLAN) |
 | `vehicle.js` | the setup pages | keep (pages reordered; the vehicle-logs card now renders while ANALYZE shows it) |

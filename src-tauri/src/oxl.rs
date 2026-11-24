@@ -460,7 +460,7 @@ const REASONS: [&str; 29] = [
     "arm switch high",
     "no ESC rpm",
     "no ground station",
-    "no position (ARM_POS_REQ 1)",
+    "no position (ARM_POS_REQ 0)",
 ];
 const HOP_ENDS: [&str; 7] = [
     "completed",
