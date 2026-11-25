@@ -136,7 +136,7 @@ name: `do_thing`.
    through the generic `command({ kind: "do_thing" })`.
 5. **UI**
    - A ribbon button: markup in `ui/index.html` (a `.rbtn` with an id), a
-     listener in `ui/js/app.js` (see `#btn-dfu`: `confirm()` first for
+     listener in `ui/js/app.js` (see `#btn-oxiboot`: `confirm()` first for
      anything risky).
    - A card button: markup from the card function in `ui/js/vehicle.js`
      with a class, handled by a delegated `document` listener (see
@@ -304,7 +304,7 @@ So the stub is a fake **`window.__TAURI__`** with two functions, defined
 | Fake | Used by `bridge.js` for |
 |---|---|
 | `__TAURI__.event.listen(name, cb)` | `"telemetry"`, `"gcs-events"`, `"status-text"`, `"command-result"`; `cb` receives `{ payload }` |
-| `__TAURI__.core.invoke(cmd, args)` | Every command. Ticketed ones (`arm`, `disarm`, `force_disarm`, `set_mode`, `reboot_bootloader`, `save_params`, `calibrate_gyro`, `calibrate_accel`, `motor_test`) must return a number, then emit a `command-result` with that `id` (or the bridge says "no answer" after 4 s). `event_backlog` → array, `params` → `ParamEntry[]`, `serial_ports` → string array, `select_source`, `request_params`, `set_param` → anything. A thrown value is the refusal text. |
+| `__TAURI__.core.invoke(cmd, args)` | Every command. Ticketed ones (`arm`, `disarm`, `force_disarm`, `set_mode`, `reboot_oxiboot`, `reboot_rom_loader`, `save_params`, `calibrate_gyro`, `calibrate_accel`, `motor_test`) must return a number, then emit a `command-result` with that `id` (or the bridge says "no answer" after 4 s). `event_backlog` → array, `params` → `ParamEntry[]`, `serial_ports` → string array, `select_source`, `request_params`, `set_param` → anything. A thrown value is the refusal text. |
 
 To simulate the vehicle's echo of a `set_param`, change the value **and
 increment `updates`** of that entry; the live-write flow waits for the
@@ -326,7 +326,7 @@ window.__TAURI__ = (function () {
   let ticket = 0;
   let source = "none";
   // Change these from the console to put the UI into a state.
-  const vehicle = { armed: false, battery_v: 15.8, battery_pct: 0, battery: true, battery_known: false };
+  const vehicle = { armed: false, battery_v: 15.8, battery_pct: 0, battery_cells: 4, battery: true, battery_known: false };
   const outcomes = {}; // command -> outcome, e.g. { disarm: "Denied" }; default Accepted
   const P = (name, value) => ({ name, value, index: 0, count: 0, updates: 1 });
   const params = [
@@ -345,7 +345,7 @@ window.__TAURI__ = (function () {
     time_us: Math.round(performance.now() * 1000), source, link: source === "none" ? "Disconnected" : "Connected",
     armed: vehicle.armed, mode: "Stabilize", phase: "Unknown",
     roll_rad: 0.1 * Math.sin(performance.now() / 1000), pitch_rad: 0, yaw_rad: 0,
-    pos_ned_m: [0, 0, -2], vel_ned_mps: [0, 0, 0], battery_v: vehicle.battery_v, battery_pct: vehicle.battery_pct,
+    pos_ned_m: [0, 0, -2], vel_ned_mps: [0, 0, 0], battery_v: vehicle.battery_v, battery_pct: vehicle.battery_pct, battery_cells: vehicle.battery_cells,
     rc_ok: true, rc_channels: Array(16).fill(1500), rc_count: 16, rate_rps: [0, 0, 0],
     motor_out: [1000, 1000, 1000, 1000, 0, 0, 0, 0], rc_lq_pct: 100, gnss_sats: 0,
     vehicle_critical: false, logging: true, params_received: params.length, params_total: params.length,
@@ -356,7 +356,7 @@ window.__TAURI__ = (function () {
   // STATUSTEXT goes out as its own event, every line in order.
   const status = (texts) => emit("status-text", texts.map((text) => ({ time_us: 0, severity: 6, text })));
   setInterval(() => { if (source !== "none") status(["Oxipilot ready, reset: power-on"]); }, 1000);
-  const ticketed = ["arm", "disarm", "force_disarm", "set_mode", "reboot_bootloader", "save_params",
+  const ticketed = ["arm", "disarm", "force_disarm", "set_mode", "reboot_oxiboot", "reboot_rom_loader", "save_params",
     "calibrate_gyro", "calibrate_accel", "motor_test"];
   async function invoke(cmd, args) {
     console.log("invoke", cmd, args);

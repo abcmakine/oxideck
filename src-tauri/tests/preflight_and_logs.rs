@@ -721,6 +721,107 @@ mod preflight {
         );
     }
 
+    /// The firmware line names where the firmware runs (Oxipilot ADR-0042
+    /// OB3); the card keeps it, and the integrity verdict is unchanged.
+    #[test]
+    fn the_firmware_line_names_the_slot() {
+        let p = good_params();
+        let mut pf = Preflight::new();
+        feed_board(&mut pf, S);
+        let fw = |pf: &Preflight| {
+            let c = pf.evaluate(&view(S, Some(&p)));
+            (state(&c, "firmware"), reason(&c, "firmware").to_string())
+        };
+        assert_eq!(fw(&pf), (CheckState::Ready, "CRC ok".into()));
+        pf.status(S, "firmware crc ok; L1 slot A");
+        assert_eq!(fw(&pf), (CheckState::Ready, "CRC ok, L1 slot A".into()));
+        pf.status(S, "firmware crc ok; slot A, interim");
+        assert_eq!(
+            fw(&pf),
+            (CheckState::Ready, "CRC ok, slot A, interim".into())
+        );
+        pf.status(S, "firmware not stamped (dev build); at 0x08000000");
+        assert_eq!(
+            fw(&pf),
+            (
+                CheckState::Ready,
+                "not stamped (dev build), at 0x08000000".into()
+            )
+        );
+        pf.status(S, "FIRMWARE CRC MISMATCH: reflash");
+        assert_eq!(fw(&pf).0, CheckState::NotReady);
+    }
+
+    /// The composed parameter table (Oxipilot ADR-0043): a store of newer
+    /// firmware is not loaded and arming is refused; values the store had
+    /// that this firmware does not take are a second, alternating line.
+    #[test]
+    fn parameter_store_lines_of_the_composed_table() {
+        let p = good_params();
+        let mut pf = Preflight::new();
+        feed_board(&mut pf, S);
+        let store = |pf: &Preflight| {
+            let c = pf.evaluate(&view(S, Some(&p)));
+            (
+                state(&c, "param_store"),
+                reason(&c, "param_store").to_string(),
+            )
+        };
+        pf.status(S, "params: loaded (saved by older firmware)");
+        assert_eq!(
+            store(&pf),
+            (CheckState::Ready, "loaded (saved by older firmware)".into())
+        );
+        // The second line does not replace the outcome; both are shown.
+        pf.status(S, "params: 2 stored values not applied");
+        let (s, r) = store(&pf);
+        assert_eq!(s, CheckState::Ready);
+        assert!(
+            r.contains("saved by older firmware") && r.contains("2 stored values not applied"),
+            "{r}"
+        );
+        pf.status(S, "params: newer format in flash, not loaded");
+        assert_eq!(store(&pf).0, CheckState::NotReady);
+        // The arm refusal for it lands on the same item.
+        pf.status(S, "params: loaded from flash");
+        pf.status(S, "arm refused: params of newer firmware: check, Save");
+        let c = pf.evaluate(&view(S, Some(&p)));
+        assert_eq!(state(&c, "param_store"), CheckState::NotReady);
+    }
+
+    #[test]
+    fn new_arm_refusals_land_on_their_items() {
+        let p = good_params();
+        for (reason_text, id) in [
+            ("no ESC rpm reply (MOT_BIDIR 1)", "outputs"),
+            ("no ground station heartbeat", "link"),
+        ] {
+            let mut pf = Preflight::new();
+            feed_board(&mut pf, S);
+            pf.status(S, &format!("arm refused: {reason_text}"));
+            let c = pf.evaluate(&view(S, Some(&p)));
+            assert_eq!(state(&c, id), CheckState::NotReady, "{reason_text}");
+        }
+    }
+
+    /// The battery item shows the SYS_STATUS voltage, per cell when
+    /// `BAT_CELLS` sets the count.
+    #[test]
+    fn battery_voltage_is_shown_per_cell_when_the_count_is_set() {
+        assert_eq!(battery_text(16.2, 0), "16.20 V");
+        assert_eq!(battery_text(16.2, 4), "16.20 V (4S, 4.05 V/cell)");
+        let mut p = good_params();
+        let mut pf = Preflight::new();
+        feed_board(&mut pf, S);
+        feed_sys_status(&mut pf, S);
+        let c = pf.evaluate(&view(S, Some(&p)));
+        assert_eq!(reason(&c, "battery"), "16.20 V");
+        p.insert("BAT_CELLS".into(), 4.0);
+        let c = pf.evaluate(&view(S, Some(&p)));
+        assert_eq!(state(&c, "battery"), CheckState::Ready);
+        assert_eq!(reason(&c, "battery"), "16.20 V (4S, 4.05 V/cell)");
+    }
+
     #[test]
     fn over_the_radio_the_sys_status_bits_stand_in_for_rc_channels() {
         // The radio tunnel sends HEARTBEAT, ATTITUDE, SYS_STATUS and the

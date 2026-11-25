@@ -310,6 +310,14 @@ impl ParamTable {
     }
 
     /// The MAVLink type of parameter `name`, if it was reported.
+    /// The value of the parameter called `name`, if it arrived.
+    pub fn value(&self, name: &str) -> Option<f32> {
+        self.by_index
+            .values()
+            .find(|(e, _)| e.name == name)
+            .map(|(e, _)| e.value)
+    }
+
     pub fn param_type(&self, name: &str) -> Option<MavParamType> {
         self.by_index
             .values()
@@ -1066,6 +1074,20 @@ impl MavlinkState {
     }
 }
 
+/// `BAT_CELLS` as a cell count: 1..=12, else 0 (not set).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "checked to be in 1..=12 first"
+)]
+pub fn battery_cells(v: f32) -> u8 {
+    if v.is_finite() && (1.0..=12.0).contains(&v) {
+        v.round() as u8
+    } else {
+        0
+    }
+}
+
 /// Reassembles MAVLink frames from a byte stream whose reads can end in the
 /// middle of a frame (a serial port): the unfinished tail is kept for the
 /// next read instead of being dropped.
@@ -1165,11 +1187,29 @@ pub fn mode_command(target: (u8, u8), m: FlightMode) -> MavMessage {
     })
 }
 
-/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with param1 = 3: reboot and stay in
-/// the bootloader (Oxipilot firmware enters USB DFU).
-pub fn reboot_to_bootloader(target: (u8, u8)) -> MavMessage {
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 that restarts into OxiBoot
+/// and stays there on USB DFU (MAVLink: "reboot and keep it in the
+/// bootloader").
+pub const REBOOT_OXIBOOT_PARAM1: f32 = 3.0;
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 that restarts into the chip's
+/// ROM loader (Oxipilot's value, not a MAVLink one; ADR-0042).
+pub const REBOOT_ROM_LOADER_PARAM1: f32 = 97.0;
+
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with param1 = 3: restart into
+/// OxiBoot and stay on USB DFU (firmware update).
+pub fn reboot_to_oxiboot(target: (u8, u8)) -> MavMessage {
+    reboot_command(target, REBOOT_OXIBOOT_PARAM1)
+}
+
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with param1 = 97: restart into the
+/// chip's ROM loader (OxiBoot's install and recovery).
+pub fn reboot_to_rom_loader(target: (u8, u8)) -> MavMessage {
+    reboot_command(target, REBOOT_ROM_LOADER_PARAM1)
+}
+
+fn reboot_command(target: (u8, u8), param1: f32) -> MavMessage {
     MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
-        param1: 3.0,
+        param1,
         command: MavCmd::MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN,
         target_system: target.0,
         target_component: target.1,
@@ -1943,7 +1983,8 @@ fn command_label(cmd: &Command) -> String {
         Command::SetMode(m) => format!("mode {}", m.label()),
         Command::Takeoff { height_m } => format!("take off to {height_m:.2} m"),
         Command::Land => "land".into(),
-        Command::RebootToBootloader => "reboot to bootloader".into(),
+        Command::RebootToOxiBoot => "restart into OxiBoot".into(),
+        Command::RebootToRomLoader => "restart into the ROM loader".into(),
         Command::RequestParams => "read parameters".into(),
         Command::SaveParams => "save parameters".into(),
         Command::CalibrateGyro => "gyro calibration".into(),
@@ -2014,6 +2055,11 @@ impl TelemetrySource for MavlinkSource {
         };
         f.logging = self.rec.is_some();
         (f.params_received, f.params_total) = self.state.param_progress();
+        f.battery_cells = self
+            .state
+            .param_table()
+            .and_then(|t| t.value("BAT_CELLS"))
+            .map_or(0, battery_cells);
         f
     }
 
@@ -2198,7 +2244,8 @@ impl TelemetrySource for MavlinkSource {
             ),
             Command::Takeoff { height_m } => need().map(|t| takeoff_command(t, *height_m)),
             Command::Land => need().map(land_command),
-            Command::RebootToBootloader => need().map(reboot_to_bootloader),
+            Command::RebootToOxiBoot => need().map(reboot_to_oxiboot),
+            Command::RebootToRomLoader => need().map(reboot_to_rom_loader),
             Command::SaveParams => need().map(save_params),
             Command::CalibrateGyro => need().map(calibrate_gyro),
             Command::CalibrateAccel => need().map(calibrate_accel),

@@ -153,6 +153,10 @@ pub struct TelemetryFrame {
     /// Remaining battery percent (0..100; meaningful only with
     /// `reported.battery_pct`).
     pub battery_pct: f32,
+    /// Cells in series as the vehicle is set (`BAT_CELLS` parameter);
+    /// 0 when not known (not read yet, or `BAT_CELLS` 0: the vehicle counts
+    /// them from the voltage and does not report the count).
+    pub battery_cells: u8,
     /// RC receiver delivering channels (from RC_CHANNELS). Until a vehicle
     /// reports RC_CHANNELS this follows the link, as before.
     pub rc_ok: bool,
@@ -213,6 +217,7 @@ impl TelemetryFrame {
             vel_ned_mps: [0.0; 3],
             battery_v: 0.0,
             battery_pct: 0.0,
+            battery_cells: 0,
             rc_ok: false,
             rc_channels: [u16::MAX; 16],
             rc_count: 0,
@@ -420,9 +425,17 @@ pub enum Command {
     /// Land where it is (`MAV_CMD_NAV_LAND`; the position parameters are
     /// unused); Oxipilot disarms on the ground by itself.
     Land,
-    /// Reboot the flight controller into its USB DFU bootloader (for
-    /// flashing firmware or a board image).
-    RebootToBootloader,
+    /// Restart into OxiBoot, the board's own bootloader, and stay there on
+    /// USB DFU (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 3; Oxipilot
+    /// ADR-0042): the way to update the firmware or the board image
+    /// (DFU regions `firmware`, `board`, `oxiboot`). A board still on an
+    /// interim bootloader stays in that one; a board without a layout goes
+    /// to the chip's ROM loader (the firmware's `firmware` line says which).
+    RebootToOxiBoot,
+    /// Restart into the chip's ROM loader (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`
+    /// param1 97, an Oxipilot value): for installing or recovering OxiBoot
+    /// itself. The ROM loader can overwrite OxiBoot; the UI asks first.
+    RebootToRomLoader,
     /// Ask the vehicle for all parameters.
     RequestParams,
     /// Store the vehicle's parameters in its flash

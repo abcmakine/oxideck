@@ -70,6 +70,8 @@ button, input, select { font: inherit; color: inherit; }
   color: var(--text); cursor: pointer; font-size: 11px; }
 .rbtn:hover:not(:disabled) { background: var(--bg-3); border-color: var(--line); }
 .rbtn:disabled { color: var(--text-faint); cursor: default; }
+/* A rarely used action beside a main one (the ROM loader beside OxiBoot). */
+.rbtn.minor { min-width: 0; height: 30px; align-self: flex-end; font-size: 10px; color: var(--text-dim); }
 .rbtn.active { background: var(--accent-soft); border-color: var(--accent); }
 .rbtn.danger.active { background: rgba(224, 80, 80, .18); border-color: var(--bad); }
 /* The vehicle's answer to the command this button sent (a few seconds). */

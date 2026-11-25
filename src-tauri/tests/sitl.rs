@@ -173,13 +173,73 @@ fn only_reported_fields_are_flagged_as_data() {
     assert_eq!(s.frame().mode, FlightMode::SafetyOverride);
 }
 
+/// Oxipilot ADR-0042: param1 3 stays in OxiBoot (firmware update), the
+/// chip's ROM loader is the explicit param1 97.
 #[test]
-fn reboot_to_bootloader_is_preflight_reboot_with_param_3() {
-    let MavMessage::COMMAND_LONG(c) = reboot_to_bootloader((1, 1)) else {
-        panic!("not a COMMAND_LONG");
-    };
-    assert_eq!(c.param1, 3.0);
-    assert_eq!(c.command as u16, 246);
+fn the_two_loader_restarts_are_preflight_reboots_with_their_param1() {
+    for (msg, p1) in [
+        (reboot_to_oxiboot((1, 1)), 3.0),
+        (reboot_to_rom_loader((1, 1)), 97.0),
+    ] {
+        let MavMessage::COMMAND_LONG(c) = msg else {
+            panic!("not a COMMAND_LONG");
+        };
+        assert_eq!(c.param1, p1);
+        assert_eq!(c.command as u16, 246);
+        assert_eq!((c.target_system, c.target_component), (1, 1));
+        assert_eq!(
+            (c.param2, c.param3, c.param4, c.param5, c.param6, c.param7),
+            (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        );
+    }
+}
+
+/// Both restarts go out on the link without waiting for the parameter
+/// list (a board that cannot finish its list must still reach a loader).
+#[test]
+fn loader_restarts_reach_the_vehicle_with_their_param1() {
+    for (cmd, p1) in [
+        (Command::RebootToOxiBoot, 3.0),
+        (Command::RebootToRomLoader, 97.0),
+    ] {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        vehicle
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        vehicle
+            .send_to(&frame(&heartbeat()), src.local_addr().unwrap())
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let _ = src.step(0.01);
+        src.command(cmd).unwrap();
+        let mut buf = [0u8; 512];
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut got = None;
+        while got.is_none() && Instant::now() < deadline {
+            let Ok((n, _)) = vehicle.recv_from(&mut buf) else {
+                continue;
+            };
+            let mut r = MavlinkReader::new(&buf[..n]);
+            while let Ok((_, m)) = r.read_any_message::<MavMessage>() {
+                if let MavMessage::COMMAND_LONG(c) = m
+                    && c.command as u16 == 246
+                {
+                    got = Some(c.param1);
+                }
+            }
+        }
+        assert_eq!(got, Some(p1));
+    }
+}
+
+#[test]
+fn bat_cells_is_a_cell_count_only_in_its_range() {
+    assert_eq!(battery_cells(0.0), 0);
+    assert_eq!(battery_cells(4.0), 4);
+    assert_eq!(battery_cells(12.0), 12);
+    assert_eq!(battery_cells(13.0), 0);
+    assert_eq!(battery_cells(f32::NAN), 0);
 }
 
 #[test]
@@ -329,4 +389,168 @@ fn board_restart_is_followed_by_a_reconnect() {
             && f.params_received == f.params_total),
         "the link did not come back after the restart"
     );
+}
+
+/// The bench-trial walk against Oxipilot's simulator: the parameter list
+/// of the composed table (ADR-0043) arrives whole and carries every name
+/// OxiDeck's setup views use; a change is read back; the battery voltage
+/// and the boot line reach the pre-flight card; the commands of the
+/// calibration and motor views get an answer. Takes about 25 s (the boot
+/// line rotates every 20 s).
+///
+/// ```text
+/// # in the oxipilot repository
+/// cargo run --release -p sim-runner -- --mavlink 127.0.0.1:14561 --duration 60
+/// # here, at the same time
+/// bash derle.sh test --test sitl -- --ignored bench_walk --nocapture
+/// ```
+#[test]
+#[ignore = "needs a running Oxipilot sim-runner --mavlink 127.0.0.1:14561"]
+fn bench_walk_with_oxipilot_sitl() {
+    use oxideck::preflight::CheckState;
+    let mut src = MavlinkUdpSource::bind("127.0.0.1:14561").expect("port 14561 busy");
+    assert!(
+        pump(&mut src, 15.0, |_, f| f.link == LinkState::Connected),
+        "no data from the SITL"
+    );
+    pump(&mut src, 1.5, |_, _| false);
+    // Parameters: the link asks by itself on connect; the whole list.
+    assert!(
+        pump(&mut src, 10.0, |_, f| f.params_total > 0
+            && f.params_received == f.params_total),
+        "parameter list incomplete: {:?}",
+        src.step(0.0)
+    );
+    let f = src.step(0.0);
+    eprintln!("parameters: {} of {}", f.params_received, f.params_total);
+    let names: Vec<String> = src.params().into_iter().map(|p| p.name).collect();
+    // Indices are 0..count with no gap, names unique.
+    let mut sorted = names.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), names.len(), "a name appears twice");
+    let mut needed: Vec<String> = [
+        "RC_MAP_ROLL",
+        "RC_MAP_PITCH",
+        "RC_MAP_THR",
+        "RC_MAP_YAW",
+        "RC_ARM_CH",
+        "RC_MODE_CH",
+        "RC_RTL_CH",
+        "RC_KILL_CH",
+        "RC_NEED",
+        "FRAME_TYPE",
+        "ACC_OFF_X",
+        "ACC_OFF_Y",
+        "ACC_OFF_Z",
+        "ACC_SCALE_X",
+        "ACC_SCALE_Y",
+        "ACC_SCALE_Z",
+        "BAT_CELLS",
+        "BAT_WARN_V",
+        "BAT_CRIT_V",
+        "RTL_RETURN_ALT",
+        "TKO_ALT_MAX",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    needed.extend((1..=6).map(|k| format!("RC_MODE{k}")));
+    needed.extend((1..=8).map(|k| format!("OUT{k}_FUNC")));
+    let missing: Vec<_> = needed.iter().filter(|n| !names.contains(n)).collect();
+    assert!(
+        missing.is_empty(),
+        "names OxiDeck uses, missing: {missing:?}"
+    );
+    // Set, read back by name; the frame carries the cell count.
+    src.command(Command::SetParam {
+        name: "BAT_CELLS".into(),
+        value: 4.0,
+    })
+    .unwrap();
+    assert!(
+        pump(&mut src, 5.0, |_, f| f.battery_cells == 4),
+        "BAT_CELLS 4 not read back"
+    );
+    // Battery voltage from SYS_STATUS, on the frame and the card. The
+    // MAVLink simulator has no battery model (`SimConfig::battery` None,
+    // as a board without a voltage divider): SYS_STATUS carries no
+    // voltage, and the card must say so, not show 0 V.
+    let f = src.step(0.0);
+    let pf = src.preflight();
+    let bat = pf.item("battery").unwrap();
+    eprintln!("battery: {:?} {}", bat.state, bat.reason);
+    if f.reported.battery {
+        assert!(
+            bat.reason.contains(" V") && bat.reason.contains("4S"),
+            "{}",
+            bat.reason
+        );
+    } else {
+        assert_ne!(bat.state, CheckState::Ready, "{}", bat.reason);
+        assert!(!bat.reason.contains("0.00 V"), "{}", bat.reason);
+    }
+    // Calibration and motor test: the vehicle answers each.
+    let mut results = Vec::new();
+    for cmd in [
+        Command::CalibrateGyro,
+        Command::MotorTest {
+            output: 1,
+            percent: 5.0,
+            timeout_s: 1.0,
+        },
+        Command::SaveParams,
+    ] {
+        let label = format!("{cmd:?}");
+        src.command(cmd).unwrap();
+        let ticket = src.take_ticket();
+        let mut got = None;
+        for _ in 0..250 {
+            src.step(0.02);
+            if let Some(r) = src
+                .drain_results()
+                .into_iter()
+                .find(|r| Some(r.id) == ticket)
+            {
+                got = Some(r.outcome);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        eprintln!("{label}: {got:?}");
+        results.push((label, got));
+    }
+    assert!(
+        results.iter().all(|(_, g)| g.is_some()),
+        "a command got no answer: {results:?}"
+    );
+    // The boot line (every 20 s) reaches the card.
+    assert!(
+        pump(&mut src, 22.0, |s, _| s
+            .preflight()
+            .item("boot")
+            .unwrap()
+            .state
+            == CheckState::Ready),
+        "boot item: {:?}",
+        src.preflight().item("boot")
+    );
+    let pf = src.preflight();
+    for it in &pf.items {
+        eprintln!("  {:12} {:?}: {}", it.id, it.state, it.reason);
+    }
+    eprintln!("prearm: {:?}", pf.prearm);
+    // Log list: the simulator has no log store (no LOG_ENTRY); the
+    // client must give up and say so (20 requests, 0.5 s apart), not hang.
+    src.log_command(oxideck::vehicle_logs::LogCommand::List)
+        .unwrap();
+    use oxideck::vehicle_logs::LogPhase;
+    assert!(
+        pump(&mut src, 15.0, |s, _| s
+            .log_status()
+            .is_some_and(|l| l.phase != LogPhase::Listing)),
+        "log list still running"
+    );
+    let l = src.log_status().unwrap();
+    eprintln!("log list: {:?} {:?}", l.phase, l.message);
 }

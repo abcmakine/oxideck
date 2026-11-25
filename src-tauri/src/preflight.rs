@@ -225,6 +225,12 @@ fn line_kind(text: &str) -> Option<&'static str> {
         ("load", &["load 1s avg "]),
         ("bench", &["BENCH PROFILE"]),
     ];
+    // "params: <n> stored values not applied" alternates with the store's
+    // boot outcome (Oxipilot ADR-0043): a kind of its own, so it does not
+    // hide the outcome.
+    if text.starts_with("params: ") && text.trim_end().ends_with("stored values not applied") {
+        return Some("params_skipped");
+    }
     KINDS
         .iter()
         .find(|(_, starts)| starts.iter().any(|s| text.starts_with(s)))
@@ -253,7 +259,7 @@ fn boot_parts(text: &str) -> (Option<&str>, Option<&str>) {
 /// Which item an arming refusal reason (the firmware's wording after
 /// "arm refused: ") belongs to.
 fn refusal_item(reason: &str) -> &'static str {
-    const MAP: [(&str, &str); 18] = [
+    const MAP: [(&str, &str); 21] = [
         ("kill switch", "switches"),
         ("two RC functions", "switches"),
         ("arm switch", "switches"),
@@ -263,6 +269,11 @@ fn refusal_item(reason: &str) -> &'static str {
         ("board setup fault", "boot"),
         ("firmware CRC", "firmware"),
         ("params reset", "param_store"),
+        ("params of newer firmware", "param_store"),
+        // MOT_BIDIR 1: the vehicle waits for the ESCs' rpm replies.
+        ("ESC rpm", "outputs"),
+        // RC_NEED 0: the ground station's heartbeat supervises the flight.
+        ("ground station heartbeat", "link"),
         ("param save failed", "param_store"),
         ("ESC link in use", "outputs"),
         ("motor outputs", "outputs"),
@@ -277,6 +288,29 @@ fn refusal_item(reason: &str) -> &'static str {
     MAP.iter()
         .find(|(s, _)| reason.contains(s))
         .map_or("vehicle", |(_, id)| id)
+}
+
+/// Where the firmware runs, from its `firmware` line (Oxipilot ADR-0042
+/// OB3): `firmware crc ok; L1 slot A` (under OxiBoot), `...; slot A,
+/// interim` (a shipped bootloader), `...; at 0x08000000` (no layout).
+/// Returned as `, L1 slot A` for the reason; empty on older firmware.
+fn firmware_place(line: &str) -> String {
+    line.split_once("; ")
+        .map(|(_, place)| format!(", {}", place.trim()))
+        .unwrap_or_default()
+}
+
+/// A battery voltage for the card and the status bar: `11.62 V`, with
+/// `cells` (`BAT_CELLS`, 0 not set) `11.62 V (3S, 3.87 V/cell)`.
+pub fn battery_text(volts: f32, cells: u8) -> String {
+    if cells == 0 {
+        format!("{volts:.2} V")
+    } else {
+        format!(
+            "{volts:.2} V ({cells}S, {:.2} V/cell)",
+            volts / f32::from(cells)
+        )
+    }
 }
 
 /// Seconds between two source times, rounded down, for reasons.
@@ -585,7 +619,7 @@ impl Preflight {
         items.push(outputs(v.params));
         items.push(self.estimator(now));
         items.push(self.compliance(now));
-        items.push(self.battery(now));
+        items.push(self.battery(now, v.params));
         items.push(self.vehicle_checks(now));
         // A fresh pre-arm reason: the vehicle says it would refuse an arm
         // now; its item and the vehicle's checks are not ready.
@@ -673,8 +707,11 @@ impl Preflight {
         match self.line(now, "firmware") {
             Err(e) => mk(Unknown, e),
             Ok(t) if t.contains("MISMATCH") => mk(NotReady, t.to_string()),
-            Ok(t) if t.contains("not stamped") => mk(Ready, "not stamped (dev build)".into()),
-            Ok(t) if t.contains("crc ok") => mk(Ready, "CRC ok".into()),
+            Ok(t) if t.contains("not stamped") => mk(
+                Ready,
+                format!("not stamped (dev build){}", firmware_place(t)),
+            ),
+            Ok(t) if t.contains("crc ok") => mk(Ready, format!("CRC ok{}", firmware_place(t))),
             Ok(t) => mk(Unknown, format!("unknown firmware line: {t}")),
         }
     }
@@ -685,11 +722,23 @@ impl Preflight {
             Err(e) => mk(Unknown, e),
             Ok(t) => {
                 let what = t.trim_start_matches("params: ");
-                if what.contains("FAILED") || what.contains("corrupt") {
-                    mk(NotReady, format!("{what}: check the values, then Save"))
-                } else {
-                    mk(Ready, what.to_string())
+                // The firmware refuses to arm on these (its `store_fault`):
+                // a corrupt store, a failed save, a newer format not loaded.
+                if what.contains("FAILED")
+                    || what.contains("corrupt")
+                    || what.contains("newer format")
+                {
+                    return mk(NotReady, format!("{what}: check the values, then Save"));
                 }
+                // Values the stored table had that this firmware does not
+                // take (a parameter renamed, removed or out of range):
+                // the vehicle flies on the rest, said as a warning.
+                let skipped = self
+                    .line(now, "params_skipped")
+                    .ok()
+                    .map(|s| format!("; {}", s.trim_start_matches("params: ")))
+                    .unwrap_or_default();
+                mk(Ready, format!("{what}{skipped}"))
             }
         }
     }
@@ -1013,7 +1062,7 @@ impl Preflight {
         )
     }
 
-    fn battery(&self, now: u64) -> CheckItem {
+    fn battery(&self, now: u64, params: Option<&BTreeMap<String, f32>>) -> CheckItem {
         let mk = |s, r: String| item("battery", "Battery", "SYS_STATUS", s, r);
         let Some(s) = self.fresh_sys(now) else {
             return mk(
@@ -1025,10 +1074,13 @@ impl Preflight {
                 },
             );
         };
+        let cells = params
+            .and_then(|p| p.get("BAT_CELLS"))
+            .map_or(0, |v| crate::mavlink_link::battery_cells(*v));
         let volts = if s.voltage_mv == u16::MAX {
             String::new()
         } else {
-            format!("{:.2} V", f32::from(s.voltage_mv) * 1e-3)
+            battery_text(f32::from(s.voltage_mv) * 1e-3, cells)
         };
         let pct = if s.remaining_pct >= 0 {
             format!(" {} %", s.remaining_pct)

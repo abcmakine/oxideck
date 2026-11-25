@@ -16,6 +16,8 @@ window.OxiVehicle = (function () {
   const KINDS = [
     ["boot", /^(Oxipilot |no board image|board image |imu )/],
     ["firmware", /^(firmware |FIRMWARE )/],
+    // Alternates with the store's outcome (ADR-0043): kept apart.
+    ["paramskip", /^params: \d+ stored values not applied/],
     ["params", /^params: /],
     ["baro", /^baro/],
     ["loop", /^loop us /],
@@ -77,14 +79,19 @@ window.OxiVehicle = (function () {
       h += row("Heartbeat state", f && linked ? (f.vehicle_critical ? "CRITICAL" : "standby") : "", f && f.vehicle_critical ? "bad" : "").replace("<b></b>", naHtml());
       h += head("FIRMWARE (F15h)");
       const fw = lines.firmware;
-      h += fw ? row("Integrity stamp", fw.replace(/^firmware /i, ""), /MISMATCH/.test(fw) ? "bad" : /not stamped/.test(fw) ? "warn" : "good") : row("Integrity stamp", NA());
+      h += fw ? row("Integrity stamp", fw.replace(/^firmware /i, "").replace(/; .*/, ""), /MISMATCH/.test(fw) ? "bad" : /not stamped/.test(fw) ? "warn" : "good") : row("Integrity stamp", NA());
+      // Where it runs (ADR-0042 OB3): "L1 slot A" under OxiBoot, "slot A,
+      // interim" under a shipped bootloader, "at 0x..." without a layout.
+      const place = fw && fw.includes("; ") ? fw.slice(fw.indexOf("; ") + 2) : "";
+      h += row("Runs from", place, /interim|^at /.test(place) ? "warn" : "good").replace("<b></b>", naHtml(fw ? "not in this firmware's line" : undefined));
       h += row("Version", NA("awaiting AUTOPILOT_VERSION"));
       h += head("BOARD (F15a image)");
       h += row("Board / MCU / UID", NA("awaiting a board-info message"));
       h += src("The board image (pins, buses, sensors, motor timers) is on the board; it is not sent over MAVLink.");
       h += row("Baro (F15f)", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", naHtml());
       h += lines.ports ? row("Serial ports (ADR-0014)", lines.ports, /^port \d/.test(lines.ports) ? "bad" : "") : row("Serial ports (ADR-0014)", NA());
-      h += row("Parameter storage (F15g)", lines.params ? lines.params.replace(/^params: /, "") : "", lines.params && /FAILED|corrupt/.test(lines.params) ? "bad" : "").replace("<b></b>", naHtml());
+      h += row("Parameter storage (F15g)", lines.params ? lines.params.replace(/^params: /, "") : "", lines.params && /FAILED|corrupt|newer format/.test(lines.params) ? "bad" : "").replace("<b></b>", naHtml());
+      if (lines.paramskip) h += row("Stored values not applied", lines.paramskip.replace(/^params: (\d+).*/, "$1"), "warn");
       h += head("CONTROL LOOP (1 kHz)");
       const lp = /last (\d+) max (\d+) overruns (\d+)(?: imu err (\d+))?/.exec(lines.loop || "");
       if (lp) {

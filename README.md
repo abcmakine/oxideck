@@ -133,8 +133,11 @@ installed or changed on the system. With real MinGW binutils (`as`,
   from the list (refreshed while the serial source is selected; the last
   port used is chosen again). Oxipilot firmware reports its boot status as
   STATUSTEXT (SETUP → Summary; a failed boot check also raises a
-  CRITICAL alert). *Bootloader* (SETUP ribbon) reboots the board into
-  USB DFU for flashing (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 3).
+  CRITICAL alert). *OxiBoot* (SETUP ribbon) restarts the board into
+  OxiBoot, its own bootloader, on USB DFU for a firmware update
+  (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN`, param1 = 3; write with `dfu-util`).
+  The smaller *ROM loader* beside it restarts into the chip's ROM loader
+  (param1 = 97), only to install or recover OxiBoot, behind a confirmation.
   Serial I/O uses `serial2` (BSD-2-Clause OR Apache-2.0).
 - **Connect button** shows the link: grey *Connect* (no source), amber
   *Waiting* (port open, no vehicle data), green *Connected*. Pressing it
