@@ -39,9 +39,10 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | Arm rejection reason | yes (`ArmRejected{reason}`) | STATUSTEXT `arm refused: ...` (firmware) | works (vehicle message; marks its checklist item) |
 | Pre-flight checklist (B7) | yes (B7a: pre-arm answer, `prearm:` line, reset cause in every boot line) | STATUSTEXT lines, RC_CHANNELS, ATTITUDE, SYS_STATUS sensor bits, parameters | works (SETUP → Summary), shows the vehicle's `prearm:` reason; can turn green with B7a firmware; tested against a fake board only (contract.md) |
 | Vehicle flight logs (download) | yes (board, `oxi_log::download`) | LOG_* (board only; not in SITL) | works (ANALYZE → Logs on the vehicle); tested against a fake vehicle only |
-| Parameters (96) | yes (SITL + board) | PARAM_* | works (SETUP → Parameters; read on connect) |
+| Parameters (100 on `main`, ADR-0043 composed table) | yes (SITL + board) | PARAM_* | works (SETUP → Parameters; read on connect) |
 | Save parameters to flash | yes (PREFLIGHT_STORAGE) | yes (command) | works (ribbon, Ports, Motors, VTX) |
-| Reboot to bootloader | yes (F15b) | PREFLIGHT_REBOOT_SHUTDOWN p1=3 | works (SETUP ribbon) |
+| Restart into OxiBoot (firmware update) | yes (ADR-0042 OB3) | PREFLIGHT_REBOOT_SHUTDOWN p1=3 | works (SETUP ribbon *OxiBoot*); not tried on a board |
+| Restart into the chip's ROM loader | yes (ADR-0042 OB3) | PREFLIGHT_REBOOT_SHUTDOWN p1=97 | works (SETUP ribbon *ROM loader*, asks first); not tried on a board |
 | Deliberate reboot (clears reset block) | yes (F15d) | PREFLIGHT_REBOOT_SHUTDOWN p1=1 | design (disabled) |
 | Boot check, reset cause, watchdog | yes (F15b, F15d) | STATUSTEXT (firmware) | works, read-only (SETUP: board and firmware) |
 | Firmware integrity stamp | yes (F15h) | STATUSTEXT + critical heartbeat | works, read-only |
@@ -58,7 +59,7 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | İHATTYS | no (plan Phase 3) | no | placeholder |
 | RC input | yes (CRSF; arm and mode switches) | RC_CHANNELS | works (SETUP → Radio) |
 | Serial ports, motor outputs, frame, VTX | yes (ADR-0014/15/16) | parameters, DO_MOTOR_TEST | works (SETUP → Ports, Motors, VTX) |
-| Battery | in progress (B2 battery monitor) | no (no SYS_STATUS) | "not reported"; checklist item "unknown" |
+| Battery (B1) | yes (battery monitor, `BAT_*`) | SYS_STATUS voltage and battery bit (board; the MAVLink SITL has no battery model) | voltage in the status bar, the properties panel and the checklist's battery item, per cell when `BAT_CELLS` is set; not tried with a real pack |
 | Flight phase (landed, take-off) | yes internally | no (no EXTENDED_SYS_STATE) | removed from the status bar |
 | Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — (a file: ANALYZE → Logs on the vehicle, `logget`, SITL) | viewing works (ANALYZE → Flight log, own decoder, schema 24 to 27); replay stays in Oxipilot's `replay` |
 | GCS log (.tlog + events) | — | — | works |
@@ -153,7 +154,13 @@ first flight, first.
 - **RC and DShot**: built (SETUP → Radio and Motors; the motor test asks
   for confirmation).
 - **Flashing from OxiDeck**: firmware + board image + `fwstamp` check
-  through DFU; today dfu-util runs outside the app.
+  through OxiBoot's DFU; today dfu-util runs outside the app. What it
+  takes: a USB DFU client in the back end (a DFU crate over `nusb`, or
+  driving `dfu-util`) that finds OxiBoot by the project's ids
+  (`1209:0001`), writes the alt settings `firmware` / `board` (a
+  `fwstamp pack` image, checked before writing), then leaves DFU and waits
+  for the vehicle's `firmware crc ok; L1 slot A` line; on Windows a WinUSB
+  driver binding for that device.
 - **Map**: built ([map.md](map.md)), with terrain elevation (ground
   heights, AGL, the plan's clearance check). Since 2026-11-21 the check
   measures the path the vehicle flies (Oxipilot's mission behaviour:

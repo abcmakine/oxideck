@@ -251,9 +251,17 @@ fn link_info(state: tauri::State<'_, AppState>) -> hub::LinkChoice {
     state.hub().link_choice()
 }
 
+/// Restart into OxiBoot and stay on USB DFU (firmware update).
 #[tauri::command]
-fn reboot_bootloader(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
-    state.hub().command_tracked(Command::RebootToBootloader)
+fn reboot_oxiboot(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::RebootToOxiBoot)
+}
+
+/// Restart into the chip's ROM loader (OxiBoot's install and recovery;
+/// the UI asks first).
+#[tauri::command]
+fn reboot_rom_loader(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::RebootToRomLoader)
 }
 
 #[tauri::command]
@@ -1193,7 +1201,8 @@ pub fn run() {
             select_source,
             link_info,
             serial_ports,
-            reboot_bootloader,
+            reboot_oxiboot,
+            reboot_rom_loader,
             request_params,
             save_params,
             calibrate_gyro,

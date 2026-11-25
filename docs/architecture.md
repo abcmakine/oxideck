@@ -560,7 +560,8 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 | `disarm` | - | ticket | `Command::Disarm` |
 | `force_disarm` | - | ticket | `Command::ForceDisarm` (param2 21196; the UI asks first) |
 | `set_mode` | `mode` (FlightMode serde name) | ticket | `Command::SetMode`; `Disarmed` and `SafetyOverride` are refused by the source |
-| `reboot_bootloader` | - | ticket | `Command::RebootToBootloader` |
+| `reboot_oxiboot` | - | ticket | `Command::RebootToOxiBoot` (param1 3; the UI asks first) |
+| `reboot_rom_loader` | - | ticket | `Command::RebootToRomLoader` (param1 97; the UI asks first) |
 | `save_params` | - | ticket | `Command::SaveParams` |
 | `calibrate_gyro` | - | ticket | `Command::CalibrateGyro` |
 | `calibrate_accel` | - | ticket | `Command::CalibrateAccel` |

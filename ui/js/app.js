@@ -114,11 +114,12 @@
         ["North", hpos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", hpos ? num(f.pos_ned_m[1], 2, "m") : null],
         ["Height", pos ? num(alt, 2, "m") : null]]);
       html += group("VELOCITY", [["Ground speed", hpos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
+      const perCell = ["Per cell", rep(f, "battery") && f.battery_cells > 0 ? num(f.battery_v / f.battery_cells, 2, "V") + " (" + f.battery_cells + "S, BAT_CELLS)" : null];
       if (rep(f, "battery") && rep(f, "battery_pct")) {
         const battColor = f.battery_pct < 30 ? "var(--bad)" : f.battery_pct < 50 ? "var(--warn)" : "var(--ok)";
-        html += group("BATTERY", [["Voltage", num(f.battery_v, 2, "V")], ["Remaining", f.battery_pct.toFixed(0) + " %"], { bar: f.battery_pct, color: battColor }]);
+        html += group("BATTERY", [["Voltage", num(f.battery_v, 2, "V")], perCell, ["Remaining", f.battery_pct.toFixed(0) + " %"], { bar: f.battery_pct, color: battColor }]);
       } else {
-        html += group("BATTERY", [["Voltage", rep(f, "battery") ? num(f.battery_v, 2, "V") : null], ["Remaining", null]]);
+        html += group("BATTERY", [["Voltage", rep(f, "battery") ? num(f.battery_v, 2, "V") : null], perCell, ["Remaining", null]]);
       }
       html += group("ALERTS", []) + alerts(f);
     } else if (s === "imu") {
@@ -242,8 +243,11 @@
     arm.textContent = !lon ? "ARM ?" : lf.armed ? "ARMED" : "DISARMED";
     arm.className = !lon ? "stale" : lf.armed ? "armed" : "disarmed";
     arm.title = lon ? "" : "No vehicle data: the last known state is not shown";
+    // SYS_STATUS voltage; per cell when BAT_CELLS sets the count (0: the
+    // vehicle counts the cells itself and does not report the count).
     $("sb-batt").textContent = !rep(lf, "battery") ? "-"
-      : (rep(lf, "battery_pct") ? lf.battery_pct.toFixed(0) + " % · " : "") + lf.battery_v.toFixed(1) + " V";
+      : (rep(lf, "battery_pct") ? lf.battery_pct.toFixed(0) + " % · " : "") + lf.battery_v.toFixed(2) + " V" +
+        (lf.battery_cells > 0 ? " · " + lf.battery_cells + "S " + (lf.battery_v / lf.battery_cells).toFixed(2) + " V/cell" : "");
     // ACTIONS and Stop motors need a live link and an armed vehicle (the
     // vehicle takes off only armed and on the ground; it refuses Land
     // while disarmed).
@@ -364,9 +368,22 @@
       "FORCE DISARM? The motors stop at once. If the vehicle is flying, it falls.")) return;
     send({ kind: "force_disarm" }, $("btn-disarm"), "Force disarm");
   });
-  $("btn-dfu").addEventListener("click", () => {
-    if (confirm("Reboot the flight controller into the USB DFU bootloader? It stops flying software until reflashed or power-cycled.")) {
-      send({ kind: "reboot_bootloader" });
+  // Two restarts into a loader (Oxipilot ADR-0042): OxiBoot for a firmware
+  // update (param1 3), the chip's ROM loader only for OxiBoot itself
+  // (param1 97), each behind its own confirmation.
+  $("btn-oxiboot").addEventListener("click", () => {
+    if (confirm("Restart into OxiBoot (firmware update)?\n\n" +
+      "The flight software stops; the board stays in OxiBoot on USB DFU (regions firmware, board, oxiboot) " +
+      "until written with dfu-util or power-cycled. A board still on its shipped bootloader stays in that one instead.")) {
+      send({ kind: "reboot_oxiboot" }, $("btn-oxiboot"), "Restart into OxiBoot");
+    }
+  });
+  $("btn-romloader").addEventListener("click", () => {
+    if (confirm("Restart into the chip's ROM loader?\n\n" +
+      "Only to install or recover OxiBoot itself. For a firmware update use OxiBoot instead. " +
+      "The ROM loader can overwrite OxiBoot: after a wrong write the firmware does not start until OxiBoot is written again " +
+      "(the ROM loader itself stays reachable with the board's BOOT button).")) {
+      send({ kind: "reboot_rom_loader" }, $("btn-romloader"), "Restart into the ROM loader");
     }
   });
   for (const b of document.querySelectorAll("#mode-buttons .rbtn")) {

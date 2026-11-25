@@ -94,7 +94,8 @@ vehicle; unlisted params are 0.
 | `SetMode(m)` | `DO_SET_MODE` (176) | p1 1 (custom mode enabled), p2 = custom mode | not `SafetyOverride`, not `Disarmed`; parameter list complete; UI: Land only while armed and linked |
 | `Takeoff { height_m }` | `NAV_TAKEOFF` (22) | p7 the height above the ground the vehicle stands on, m (FLY's Take off sends the vehicle's `TKO_ALT_MAX`; never NaN, which today's firmware refuses) | a positive number; parameter list complete |
 | `Land` | `NAV_LAND` (21) | none | none (never waits for the parameters) |
-| `RebootToBootloader` | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | p1 3 | none (UI asks for confirmation) |
+| `RebootToOxiBoot` | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | p1 3: restart into OxiBoot and stay on USB DFU (ADR-0042; a board on an interim bootloader stays in that one, a board without a layout goes to the ROM loader) | none, never waits for the parameters (UI asks for confirmation) |
+| `RebootToRomLoader` | `PREFLIGHT_REBOOT_SHUTDOWN` (246) | p1 97 (an Oxipilot value): the chip's ROM loader, for installing or recovering OxiBoot | none, never waits for the parameters (UI asks for confirmation, saying the ROM loader can overwrite OxiBoot) |
 | `SaveParams` | `PREFLIGHT_STORAGE` (245) | p1 1 | parameter list complete; the bridge waits 400 ms after ACCEPTED for a second answer |
 | `CalibrateGyro` | `PREFLIGHT_CALIBRATION` (241) | p1 1 | UI: linked and disarmed |
 | `CalibrateAccel` | `PREFLIGHT_CALIBRATION` (241) | p5 1 | UI: linked and disarmed |
@@ -167,8 +168,8 @@ in the last column):
 |---|---|---|
 | `boot` | `Oxipilot ready, reset: <power-on\|pin\|software\|WATCHDOG\|BROWNOUT\|unknown>`; problems starting `no board image`, `board image `, `imu ` (`no board image in flash sector 11`, `board image has no imu sensor`, `imu bus could not be configured`, `imu driver not in this firmware`, `imu did not answer (WHO_AM_I)`, `board image has no crystal` (a warning), `board image app_offset mismatch`, `board image loop_hz unsupported`), each ending `; reset: <cause>` (B7a; older firmware: no cause) | `crates/firmware/src/main.rs` (`boot_text`, `status`) |
 | `prearm` | `prearm: <reason>`, every 2 s while disarmed and an arm would be refused, none otherwise; `<reason>` as in `arm refused: <reason>` | `notices.rs` (`prearm_text`) |
-| `firmware` | `firmware crc ok`, `FIRMWARE CRC MISMATCH: reflash`, `firmware not stamped (dev build)` | `main.rs` |
-| `params` | `params: ...` (`FAILED` or `corrupt` = bad) | `params.rs` |
+| `firmware` | `firmware crc ok`, `FIRMWARE CRC MISMATCH: reflash`, `firmware not stamped (dev build)`, each followed by where it runs (ADR-0042 OB3): `; L1 slot A` (OxiBoot), `; slot A, interim`, `; at 0x<address>` | `main.rs` (`firmware_line`) |
+| `params` | `params: ...` (`FAILED`, `corrupt` or `newer format in flash, not loaded` = bad: the firmware refuses to arm); every other turn `params: <n> stored values not applied` when there are any (ADR-0043), kept apart from the outcome | `params.rs` (`boot_status`) |
 | `baro` | `baro <Pa> Pa ... C imu ... C err <n>`, `baro: ...` | `main.rs` |
 | `loop` | `loop us last <n> max <n> overruns <n> imu err <n>` | `main.rs` |
 | `est` | `est us imu ...` | `bench.rs` |
@@ -213,8 +214,8 @@ to its item is the one for refusals, plus `arm switch` (switches) and
 | GCS log | OxiDeck's recorder | recording | - |
 | Parameters | PARAM_VALUE | the whole list arrived | - (not ready while loading) |
 | Boot and reset cause | `boot` line, HEARTBEAT `CRITICAL` | `Oxipilot ready, reset: <cause>`, or `board image has no crystal; reset: <cause>` (a warning; the vehicle arms), without WATCHDOG / BROWNOUT, and not CRITICAL; any other `<problem>; reset: <cause>` is not ready | no fresh line; a boot line without the cause (older firmware) |
-| Firmware integrity | `firmware` line | `firmware crc ok` or `not stamped (dev build)` | no fresh line |
-| Parameter storage | `params:` line | not `FAILED` / `corrupt` | no fresh line |
+| Firmware integrity | `firmware` line | `firmware crc ok` or `not stamped (dev build)` (the reason adds where it runs, `L1 slot A`) | no fresh line |
+| Parameter storage | `params:` line | not `FAILED` / `corrupt` / `newer format` (the reason adds `<n> stored values not applied` when that line is fresh) | no fresh line |
 | Control loop load | `load 1s avg P% ... arm limit L%` | P < L | no fresh line, `avg -` |
 | Accelerometer calibration | `ACC_OFF_*`, `ACC_SCALE_*` | not all at 0 / 1 | a parameter missing |
 | RC receiver | RC_CHANNELS, else SYS_STATUS bit `RC_RECEIVER` | fresh (1 s), `chancount` > 0; without RC_CHANNELS (the radio tunnel sends none) the RC bit healthy (frames, or OxiDeck's `MANUAL_CONTROL`, within 500 ms) | no RC_CHANNELS, or stale, and no RC bit |
@@ -224,7 +225,7 @@ to its item is the one for refusals, plus `arm switch` (switches) and
 | Motor outputs | `FRAME_TYPE`, `OUT1..8_FUNC` (-1 resolved as the vehicle does) | each motor of the frame has exactly one output | a parameter missing |
 | Estimator | SYS_STATUS bits `3D_GYRO` / `3D_ACCEL` (an unhealthy one is not ready), `MAV_SYS_STATUS_AHRS`, else the pre-arm bit | AHRS present, enabled, healthy; or the pre-arm bit healthy (the core's checks include it) | neither bit reported |
 | Compliance | SYS_STATUS pre-arm bit; `BENCH PROFILE` line (reason only: "the bench profile is on (no Remote ID, motors capped at 50 %, arm timed to 60 s)"; also the thrust hop's bench-cap warning) | pre-arm bit healthy | otherwise |
-| Battery | SYS_STATUS bit `MAV_SYS_STATUS_SENSOR_BATTERY`, voltage, remaining | battery bit present, enabled, healthy (fresh, 3 s) | no SYS_STATUS; a voltage without the battery bit |
+| Battery | SYS_STATUS bit `MAV_SYS_STATUS_SENSOR_BATTERY`, voltage, remaining; `BAT_CELLS` | battery bit present, enabled, healthy (fresh, 3 s); the reason is the voltage, per cell when `BAT_CELLS` is 1..12 (`16.20 V (4S, 4.05 V/cell)`) | no SYS_STATUS; a voltage without the battery bit |
 | Vehicle's own checks | SYS_STATUS bit `MAV_SYS_STATUS_PREARM_CHECK` | present, enabled, healthy | no SYS_STATUS or no pre-arm bit |
 
 Freshness: rotating lines 45 s (`STATUS_LINE_FRESH_US`; the rotation is
@@ -335,7 +336,8 @@ and the roadmap statements once listed here have been corrected.
 2. **`PREFLIGHT_REBOOT_SHUTDOWN` param1 1** (deliberate restart that clears
    the unexpected-reset arming block) is named by OxiDeck (disabled Reboot
    button tooltip, [roadmap.md](roadmap.md) "F15d"); the contract lists
-   only param1 3 (bootloader) and 99 (bench watchdog test).
+   param1 3 (OxiBoot), 97 (ROM loader), 98 (bench USB replug test) and 99
+   (bench watchdog test).
 3. **Land (mode 7):** resolved with the firmware's "Audit 3" change
    (2026-11-16): Land works from any armed mode, is refused while
    disarmed (`refused: not armed`), and the COMMAND_ACK carries the

@@ -90,14 +90,15 @@ window.OxiBridge = (function () {
     },
 
     // Command: {kind: "arm"} | {kind: "disarm"} | {kind: "force_disarm"}
-    // | {kind: "reboot_bootloader"} | {kind: "mode", mode: "AltHold"}
+    // | {kind: "reboot_oxiboot"} | {kind: "reboot_rom_loader"}
+    // | {kind: "mode", mode: "AltHold"}
     // | {kind: "takeoff", heightM: 2.5} | {kind: "land"}. null when the
     // vehicle accepted it, else the reason.
     async command(cmd) {
       if (!hasTauri) return "Not connected (browser page)";
       if (cmd.kind === "mode") return tracked("set_mode", { mode: cmd.mode });
       if (cmd.kind === "takeoff") return tracked("takeoff", { heightM: cmd.heightM });
-      return tracked(cmd.kind, undefined, cmd.kind === "reboot_bootloader");
+      return tracked(cmd.kind, undefined, cmd.kind === "reboot_oxiboot" || cmd.kind === "reboot_rom_loader");
     },
     // Emergency stop: disarms even in the air (the caller asks first).
     async forceDisarm() {
