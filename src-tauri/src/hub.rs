@@ -82,6 +82,10 @@ pub struct Hub {
     link: LinkChoice,
     /// The two-pose board alignment, fed every tick.
     align: crate::align_session::AlignSession,
+    /// Air traffic alert thresholds (kept across sources).
+    traffic_settings: crate::traffic::AlertSettings,
+    /// Each aircraft's level at the last [`traffic`](Hub::traffic) call.
+    traffic_alerts: crate::traffic::AlertMemory,
 }
 
 /// Which link the hub opened (see [`Hub::link_choice`]).
@@ -112,6 +116,8 @@ impl Hub {
                 target: String::new(),
             },
             align: crate::align_session::AlignSession::new(),
+            traffic_settings: crate::traffic::AlertSettings::default(),
+            traffic_alerts: crate::traffic::AlertMemory::default(),
         }
     }
 
@@ -256,6 +262,7 @@ impl Hub {
         // connection closes at once.
         self.source = new;
         self.align.cancel();
+        self.traffic_alerts = crate::traffic::AlertMemory::default();
         self.link = LinkChoice {
             kind: kind.name(),
             target: match kind {
@@ -326,6 +333,32 @@ impl Hub {
     /// MAVLink source).
     pub fn fly_status(&self) -> Option<crate::telemetry::FlyStatus> {
         self.source.fly_status()
+    }
+
+    /// Air traffic now (`None`: the source carries none). An aircraft whose
+    /// alert level rose since the last call is logged as a
+    /// [`EventKind::Traffic`] note (handed out by the next tick).
+    pub fn traffic(&mut self) -> Option<crate::traffic::TrafficSnapshot> {
+        let snap = self.source.traffic(&self.traffic_settings)?;
+        for text in self.traffic_alerts.rises(&snap) {
+            self.note(EventKind::Traffic, text);
+        }
+        Some(snap)
+    }
+
+    /// The air traffic alert thresholds.
+    pub fn traffic_settings(&self) -> crate::traffic::AlertSettings {
+        self.traffic_settings
+    }
+
+    /// Sets the air traffic alert thresholds.
+    ///
+    /// # Errors
+    /// A value is out of range (the old settings stay).
+    pub fn set_traffic_settings(&mut self, s: crate::traffic::AlertSettings) -> Result<(), String> {
+        s.validate()?;
+        self.traffic_settings = s;
+        Ok(())
     }
 
     /// Copy of the event backlog.

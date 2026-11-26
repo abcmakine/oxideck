@@ -348,6 +348,8 @@ window.OxiMap = (function () {
     Object.defineProperties(api, Object.getOwnPropertyDescriptors({
       get follow() { return follow; },
       get visible() { return visible; },
+      // The Leaflet map once shown the first time (other layers, traffic.js).
+      leaflet() { return map; },
       // Shows or hides the map (it is created the first time it is shown).
       show(on) {
         visible = on;

@@ -62,6 +62,12 @@
 //! **Vehicle logs:** LOG_ENTRY and LOG_DATA go to the [`LogClient`]; its
 //! LOG_REQUEST_* messages are sent from `step`, and a finished download is
 //! written to the file the user chose.
+//!
+//! **Air traffic:** `ADSB_VEHICLE` goes to the [`TrafficTable`], from any
+//! system id on the link (the vehicle forwards what its receiver hears; a
+//! receiver sharing the link has an id of its own); `GLOBAL_POSITION_INT`
+//! gives the table our position, MSL altitude and ground velocity.
+//! Only the fields the message's flags mark valid are used ([`adsb_report`]).
 
 use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
 use crate::preflight::{Checklist, Preflight, VehicleView};
@@ -70,11 +76,12 @@ use crate::telemetry::{
     AckOutcome, Command, CommandResult, ComponentParams, ComponentState, Event, EventKind,
     FlightMode, FlightPhase, LinkState, ParamEntry, StatusText, TelemetryFrame, TelemetrySource,
 };
+use crate::traffic::{AdsbReport, AltDatum, OwnShip, TrafficTable};
 use crate::vehicle_logs::{LogClient, LogCommand, LogPhase, LogStatus};
 use mavlink::dialects::common::{
-    COMMAND_LONG_DATA, HEARTBEAT_DATA, MavAutopilot, MavCmd, MavMessage,
-    MavModeFlag, MavParamType, MavResult, MavState, MavType, PARAM_REQUEST_LIST_DATA,
-    PARAM_REQUEST_READ_DATA, PARAM_SET_DATA, PARAM_VALUE_DATA,
+    ADSB_VEHICLE_DATA, AdsbAltitudeType, AdsbFlags, COMMAND_LONG_DATA, HEARTBEAT_DATA,
+    MavAutopilot, MavCmd, MavMessage, MavModeFlag, MavParamType, MavResult, MavState, MavType,
+    PARAM_REQUEST_LIST_DATA, PARAM_REQUEST_READ_DATA, PARAM_SET_DATA, PARAM_VALUE_DATA,
 };
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
@@ -150,6 +157,54 @@ pub fn north_east_m(origin: (f64, f64), fix: (f64, f64)) -> (f32, f32) {
     let east = dlon * M_PER_DEG * origin.0.to_radians().cos();
     #[allow(clippy::cast_possible_truncation, reason = "metres near home")]
     (north as f32, east as f32)
+}
+
+/// One `ADSB_VEHICLE` as a [`AdsbReport`]: a field only when its flag says
+/// valid and it does not carry the message's "no value" number
+/// (`INT32_MAX` position or altitude, `UINT16_MAX` heading, `INT16_MAX`
+/// climb). Climb counts as valid with `VERTICAL_VELOCITY_VALID` or, for
+/// senders that only set the older flag, `VALID_VELOCITY`.
+pub fn adsb_report(a: &ADSB_VEHICLE_DATA) -> AdsbReport {
+    let has = |f: AdsbFlags| a.flags.contains(f);
+    let lat_lon =
+        if has(AdsbFlags::ADSB_FLAGS_VALID_COORDS) && a.lat != i32::MAX && a.lon != i32::MAX {
+            fix_deg(a.lat, a.lon)
+        } else {
+            None
+        };
+    #[allow(clippy::cast_precision_loss, reason = "millimetres of altitude")]
+    let alt_m = (has(AdsbFlags::ADSB_FLAGS_VALID_ALTITUDE) && a.altitude != i32::MAX)
+        .then_some(a.altitude as f32 * 1e-3);
+    let heading_deg = (has(AdsbFlags::ADSB_FLAGS_VALID_HEADING) && a.heading != u16::MAX)
+        .then(|| f32::from(a.heading) * 0.01);
+    let speed_mps =
+        has(AdsbFlags::ADSB_FLAGS_VALID_VELOCITY).then(|| f32::from(a.hor_velocity) * 0.01);
+    let climb_ok = has(AdsbFlags::ADSB_FLAGS_VERTICAL_VELOCITY_VALID)
+        || has(AdsbFlags::ADSB_FLAGS_VALID_VELOCITY);
+    let climb_mps =
+        (climb_ok && a.ver_velocity != i16::MAX).then(|| f32::from(a.ver_velocity) * 0.01);
+    let raw: [u8; 9] = a.callsign.into();
+    let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let callsign = String::from_utf8_lossy(&raw[..end]).trim().to_string();
+    let callsign =
+        (has(AdsbFlags::ADSB_FLAGS_VALID_CALLSIGN) && !callsign.is_empty()).then_some(callsign);
+    AdsbReport {
+        icao: a.ICAO_address,
+        lat_lon,
+        alt_m,
+        datum: match a.altitude_type {
+            AdsbAltitudeType::ADSB_ALTITUDE_TYPE_PRESSURE_QNH => AltDatum::Qnh,
+            AdsbAltitudeType::ADSB_ALTITUDE_TYPE_GEOMETRIC => AltDatum::Gnss,
+        },
+        heading_deg,
+        speed_mps,
+        climb_mps,
+        callsign,
+        squawk: has(AdsbFlags::ADSB_FLAGS_VALID_SQUAWK).then_some(a.squawk),
+        emitter: a.emitter_type as u8,
+        tslc_s: a.tslc,
+        simulated: has(AdsbFlags::ADSB_FLAGS_SIMULATED),
+    }
 }
 
 /// `custom_mode` -> mode (Oxipilot contract; unknown numbers are `None`).
@@ -393,6 +448,8 @@ pub struct MavlinkState {
     preflight: Preflight,
     /// Listing and downloading the vehicle's flight logs.
     logs: LogClient,
+    /// Air traffic from `ADSB_VEHICLE`.
+    traffic: TrafficTable,
 }
 
 /// Most STATUSTEXT kinds remembered.
@@ -442,7 +499,13 @@ impl MavlinkState {
             local_pos_us: None,
             preflight: Preflight::new(),
             logs: LogClient::default(),
+            traffic: TrafficTable::new(),
         }
+    }
+
+    /// Air traffic received so far.
+    pub fn traffic(&self) -> &TrafficTable {
+        &self.traffic
     }
 
     /// The pre-flight tracker (STATUSTEXT, RC, attitude, SYS_STATUS seen).
@@ -643,6 +706,9 @@ impl MavlinkState {
         if gcs_only(msg) {
             return false;
         }
+        if let MavMessage::ADSB_VEHICLE(a) = msg {
+            self.traffic.update(now_us, adsb_report(a));
+        }
         if let Some((sys, _)) = self.target
             && header.system_id != sys
         {
@@ -756,6 +822,7 @@ impl MavlinkState {
                     .is_some_and(|t| g.time_boot_ms.saturating_add(1_000) < t)
                 {
                     self.origin = None;
+                    self.traffic.clear_own();
                     f.reported.global = false;
                     if !f.reported.home_from_vehicle {
                         f.reported.home = false;
@@ -768,7 +835,13 @@ impl MavlinkState {
                 self.global_boot_ms = Some(g.time_boot_ms);
                 // Latitude/longitude for the map, whichever source gives
                 // north/east.
-                if fix_deg(g.lat, g.lon).is_some() {
+                if let Some(fix) = fix_deg(g.lat, g.lon) {
+                    #[allow(clippy::cast_precision_loss, reason = "millimetres of altitude")]
+                    self.traffic.set_own(OwnShip {
+                        lat_lon: fix,
+                        alt_msl_m: (g.alt != i32::MAX).then_some(g.alt as f32 * 1e-3),
+                        vel_ne_mps: [f32::from(g.vx) * 0.01, f32::from(g.vy) * 0.01],
+                    });
                     f.lat_1e7 = g.lat;
                     f.lon_1e7 = g.lon;
                     f.reported.global = true;
@@ -1042,6 +1115,7 @@ impl MavlinkState {
     /// checklist knew is dropped and a log transfer stops.
     pub fn link_lost(&mut self) {
         self.preflight.clear();
+        self.traffic.clear_own();
         self.logs.on_link_lost();
     }
 
@@ -2187,6 +2261,13 @@ impl TelemetrySource for MavlinkSource {
         );
         self.flush();
         Ok(())
+    }
+
+    fn traffic(
+        &self,
+        settings: &crate::traffic::AlertSettings,
+    ) -> Option<crate::traffic::TrafficSnapshot> {
+        Some(self.state.traffic().snapshot(self.time_us, settings))
     }
 
     fn fly_status(&self) -> Option<FlyStatus> {

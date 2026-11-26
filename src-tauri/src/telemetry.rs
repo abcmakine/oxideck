@@ -266,6 +266,8 @@ pub enum EventKind {
     Link,
     /// Refused command.
     Rejected,
+    /// Air traffic rose to an alert level (station-side, display only).
+    Traffic,
 }
 
 /// Event log entry.
@@ -592,6 +594,14 @@ pub trait TelemetrySource: Send {
     /// Why the first forced disarm was not sent (no vehicle).
     fn stop_motors(&mut self) -> Result<(), String> {
         Err("not connected: choose a MAVLink source and press Connect".into())
+    }
+    /// Air traffic the vehicle forwards, with distances and levels from
+    /// `settings` (`None`: this source carries none).
+    fn traffic(
+        &self,
+        _settings: &crate::traffic::AlertSettings,
+    ) -> Option<crate::traffic::TrafficSnapshot> {
+        None
     }
     /// What the fly view shows besides the frame (`None`: no MAVLink
     /// source).

@@ -193,6 +193,27 @@
         </div>
         <div class="rlabel">MAP</div>
       </div>
+      <div class="rgroup">
+        <div class="rbtns">
+          <label class="rfield" title="Warning: an aircraft this close horizontally and within the warning height (default 500 m)">Warn within, m
+            <input id="tr-warn_h_m" type="number" step="50" min="10" max="50000">
+          </label>
+          <label class="rfield" title="Warning height: |its altitude minus ours| (default 150 m). An unknown height counts as close">Warn height, m
+            <input id="tr-warn_v_m" type="number" step="10" min="5" max="5000">
+          </label>
+          <label class="rfield" title="Advisory: this close horizontally and within the advisory height (default 2000 m)">Advise within, m
+            <input id="tr-advise_h_m" type="number" step="100" min="10" max="50000">
+          </label>
+          <label class="rfield" title="Advisory height (default 300 m)">Advise height, m
+            <input id="tr-advise_v_m" type="number" step="10" min="5" max="5000">
+          </label>
+          <label class="rfield" title="Advisory also when the straight-line closest approach is this soon and passes within the warning distance (default 60 s)">Closing in, s
+            <input id="tr-cpa_time_s" type="number" step="5" min="0" max="600">
+          </label>
+          <span class="rfield" id="tr-error" hidden></span>
+        </div>
+        <div class="rlabel">TRAFFIC (ADS-B)</div>
+      </div>
     </div>
   </section>
 
@@ -256,6 +277,7 @@
         <label><input type="checkbox" id="opt-mission" checked> Mission plan</label>
         <div class="lhead">MAP</div>
         <label class="lsel">Layer <select id="map-provider" title="Map tile provider (SETTINGS → MAP lists them and what their terms allow)"></select></label>
+        <label title="Aircraft the vehicle's ADS-B receiver hears (ADSB_VEHICLE), on the map and in a list"><input type="checkbox" id="opt-traffic" checked> Air traffic (ADS-B)</label>
         <button class="lbtn" id="btn-offline" title="Download the visible area for use without internet, where the provider's terms allow it">Offline area…</button>
         <div class="lhead">INSTRUMENTS</div>
         <label><input type="checkbox" id="opt-hud" checked> Numbers</label>
@@ -275,6 +297,7 @@
         <button id="btn-layers" class="wide" title="What the view shows">Layers</button>
       </div>
       <div id="map-offline" hidden></div>
+      <div id="traffic-list" hidden></div>
       <div id="replay-banner" hidden>VIEWING HISTORY: press LIVE to return</div>
     </section>
 
@@ -576,6 +599,7 @@
 <script src="js/terrain.js"></script>
 <script src="js/map.js"></script>
 <script src="js/mapsettings.js"></script>
+<script src="js/traffic.js"></script>
 <script src="js/logview.js"></script>
 <script src="js/app.js"></script>
 </body>

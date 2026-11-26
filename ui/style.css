@@ -693,3 +693,33 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .ba-form select { background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; padding: 3px 6px; }
 .ba-form select option { background: #2a2c30; color: var(--text); }
 #vh-align .porthead { padding: 0 10px 0 16px; }
+
+/* ---------- air traffic (ui/js/traffic.js) ---------- */
+.map-traffic { --lvl: #d7d9dd; }
+.map-traffic.lvl-advisory, .tr-row.lvl-advisory { --lvl: var(--warn); }
+.map-traffic.lvl-warning, .tr-row.lvl-warning { --lvl: var(--bad); }
+.map-traffic i { position: absolute; inset: 2px; background: var(--lvl);
+  clip-path: polygon(50% 0%, 80% 70%, 50% 58%, 20% 70%); filter: drop-shadow(0 0 2px #000); }
+.map-traffic.nohdg i { clip-path: circle(30%); }
+.map-traffic span { position: absolute; left: 26px; top: -2px; white-space: nowrap; pointer-events: none;
+  font: 11px/1.25 var(--mono); color: var(--text); background: rgba(27, 28, 31, .78);
+  border-left: 2px solid var(--lvl); padding: 1px 5px; border-radius: 2px; }
+.map-traffic span b { font-weight: 600; color: var(--lvl); }
+.map-traffic.stale { opacity: .45; }
+#traffic-list { position: absolute; right: 12px; top: 140px; z-index: 1000; width: 240px; max-height: 45%;
+  overflow: auto; background: rgba(27, 28, 31, .85); border: 1px solid var(--line-soft); border-radius: 3px;
+  font-size: 11px; padding: 4px 0; }
+#traffic-list[hidden] { display: none; }
+#traffic-list .tr-head { padding: 0 8px 3px; font-size: 10px; letter-spacing: .08em; color: var(--text-dim); }
+#traffic-list .tr-head span { color: var(--text); }
+#traffic-list .tr-note { padding: 1px 8px; color: var(--text-faint); }
+.tr-row { --lvl: var(--text-dim); display: grid; grid-template-columns: 8px 1fr auto 62px; gap: 6px;
+  align-items: center; padding: 2px 8px; font-family: var(--mono); cursor: pointer; }
+.tr-row:hover { background: var(--bg-3); }
+.tr-row i { width: 6px; height: 6px; border-radius: 50%; background: var(--lvl); }
+.tr-row b { font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr-row span { color: var(--text-dim); text-align: right; }
+.tr-row.lvl-warning b { color: var(--bad); }
+.tr-row.stale { opacity: .5; }
+#tr-error { color: var(--bad); max-width: 260px; }
+#tr-error[hidden] { display: none; }

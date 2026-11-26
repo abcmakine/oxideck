@@ -27,6 +27,7 @@ load in this order at the end of `<body>`, without modules:
 | 7a | `js/terrain.js` | `window.OxiTerrain.create()` | Terrain for the HUD, the map and the mission profile ([map.md](map.md#terrain-elevation)) |
 | 7b | `js/map.js` | `window.OxiMap.create(mapDiv, offlinePanel)` | FLY → Map and the offline area panel ([map.md](map.md)) |
 | 7c | `js/mapsettings.js` | `window.OxiMapSettings.create(mapView)` | SETTINGS → MAP and the providers dialog |
+| 7d | `js/traffic.js` | `window.OxiTraffic.create(mapView, listDiv)` | Air traffic (ADS-B) on the map, the FLY traffic list, SETTINGS → TRAFFIC |
 | 8 | `js/logview.js` | `window.OxiLogView.create()` | ANALYZE → Flight log (a log from a file, [log-viewer.md](log-viewer.md)) |
 | 9 | `js/app.js` | nothing (IIFE) | Creates the objects above, wires the page, calls `OxiBridge.init` |
 
@@ -40,6 +41,7 @@ the bridge; it forwards them:
 | `view.update(frame, live)`, `clearTrail()`, `setCamera(m)`, `zoom(f)`, `fit()`, `home()`, `show(opts)`, `setMission(points)`, `setAccent(hex)`, `follow`, `onFollowChange`, `onCameraChange` | redraw, buttons, keys | |
 | `mapView.update(frame, live)`, `show(on)`, `setMission(points)`, `layers({trail, mission})`, `clearTrail()`, `setFollow(on)`, `zoom(f)`, `fit()`, `home()`, `loadProviders()`, `setProvider(id)`, `offlinePanel()`, `follow`, `visible`, `onFollowChange` | redraw (draws only while shown; the track grows from live frames), the navbar Map button and key 4, Follow / Clear trail, Layers | |
 | `mapSettings.refresh()` | entering SETTINGS | |
+| `traffic.update(snapshot)`, `redraw()`, `shown`, `setShown(on)` | every `traffic` event (`OxiBridge.onTraffic`), Map shown, the Layers checkbox | |
 | `charts.draw(history, cursorUs)` | once per animation frame | |
 | `mission.update(frame)`, `mission.params(list)`, `mission.shown()`, `mission.route()`, `mission.example()` | each frame (redraws the plan only when the vehicle's shown position or heading changed), on parameter change, on tab change | |
 | `vehicle.update(frame)`, `vehicle.status(list)`, `vehicle.params(list)`, `vehicle.shown()` | each frame, every `status-text` event (passed as the third callback of `OxiBridge.init`), on parameter change, on tab change | |
@@ -181,6 +183,34 @@ and screenshots.
   position-derived numbers need `reported.position`.
 - **Keys** (FLY only, not while typing): 1 / 2 / 3 camera, F fit,
   H home.
+- **Air traffic** (`ui/js/traffic.js`, back end `src-tauri/src/traffic.rs`):
+  aircraft the vehicle forwards as MAVLink `ADSB_VEHICLE` (246), from its
+  own ADS-B receiver. The back end keeps a table by ICAO address (fields
+  used only when the message's validity flags say so; age = time since
+  received + the report's `tslc`; dimmed after 5 s, removed after 20 s,
+  at most 100 aircraft) and emits `traffic` at 2 Hz while there is any
+  (once more, empty, when the last has gone): a snapshot with
+  `own_position`, `own_altitude` and `entries` (most urgent first, then
+  nearest), each with `icao`, `callsign`, `lat`/`lon`, `alt_m` and its
+  `datum` (`qnh` or `gnss`), `heading_deg`, `speed_mps`, `climb_mps`,
+  `squawk`, `simulated`, `age_s`, `stale`, `distance_m`, `bearing_deg`,
+  `rel_alt_m` (its altitude minus ours, `GLOBAL_POSITION_INT.alt` MSL),
+  `cpa_s`/`cpa_m` (straight-line closest approach while closing) and
+  `level` (`none`, `advisory`, `warning`). On the map (`.map-traffic`, a
+  Leaflet layer group on `mapView.leaflet()`): an arrow turned to the
+  course (a dot without one), coloured by level (`lvl-advisory` yellow,
+  `lvl-warning` red), dimmed when stale, with a label: callsign (else the
+  ICAO address), relative altitude with a climb/descent arrow, absolute
+  altitude with its datum, speed; the tooltip has the ICAO address,
+  squawk, age and closest approach. The list (`#traffic-list`, right of
+  the view, 3D or map) shows up to 12 rows (name, distance, bearing,
+  relative altitude); a row click centres the map on it. Layers →
+  *Air traffic (ADS-B)* hides both (`oxideck.traffic.show`). A rise in
+  level is logged once as a `Traffic` event ("Traffic TCABC (4BA9C1):
+  warning, 420 m at 053°, +80 m relative"). No sound, nothing is sent to
+  the vehicle, and the 3D scene does not draw traffic. Nothing here has
+  been tried with a real receiver; the tests use synthesised frames
+  (`src-tauri/tests/traffic.rs`).
 
 "Live" in `app.js` means `isLive(f)`: source not `"none"` and link
 `Connected`. Without it the last values are not presented as current.
@@ -222,6 +252,17 @@ Scene layers live in the 3D view's Layers menu (`#layers`, stored in
 `oxideck.view.layers`), which also holds the map's provider list and
 *Offline area…*. The map stores `oxideck.map.provider`, `oxideck.map.view`
 and `oxideck.view.map` (shown or not).
+
+TRAFFIC (ADS-B) (`ui/js/traffic.js`): the alert thresholds
+(`#tr-warn_h_m`, `#tr-warn_v_m`, `#tr-advise_h_m`, `#tr-advise_v_m`,
+`#tr-cpa_time_s`), sent on change to the back end
+(`traffic_set_settings`, checked by `AlertSettings::validate`; a refusal
+shows in `#tr-error`) and stored in `oxideck.traffic.settings`, which is
+sent again at start. *Warning*: within 500 m and 150 m of height.
+*Advisory*: within 2000 m and 300 m, or a closest approach within 60 s
+that passes within the warning distance (and the advisory height). An
+unknown relative altitude counts as close. Why each default is what it is
+is written beside it in `traffic.rs` (`AlertSettings`).
 
 ### SETUP
 

@@ -14,7 +14,7 @@ window.OxiBridge = (function () {
   const tauri = window.__TAURI__;
   const hasTauri = !!(tauri && tauri.core && tauri.event);
 
-  let onFrame = () => {}, onEvents = () => {}, onStatus = () => {};
+  let onFrame = () => {}, onEvents = () => {}, onStatus = () => {}, onTraffic = () => {};
 
   // Command tickets waiting for the vehicle's answer, and answers that
   // arrived before their ticket was known (the pump can be faster than the
@@ -87,6 +87,7 @@ window.OxiBridge = (function () {
         await tauri.event.listen("gcs-events", (e) => onEvents(e.payload));
         await tauri.event.listen("status-text", (e) => onStatus(e.payload));
         await tauri.event.listen("command-result", (e) => onResults(e.payload));
+        await tauri.event.listen("traffic", (e) => onTraffic(e.payload));
         // The back end hands back the events logged since it started.
         const backlog = await tauri.core.invoke("event_backlog");
         if (backlog && backlog.length) onEvents(backlog);
@@ -283,6 +284,19 @@ window.OxiBridge = (function () {
     async flyStatus() {
       if (!hasTauri) return null;
       try { return await tauri.core.invoke("fly_status"); } catch (e) { return null; }
+    },
+    // Air traffic (traffic.rs): cb gets each `traffic` event (a snapshot
+    // with entries, or null without a source). Thresholds: trafficSettings
+    // resolves with them (null outside the app), setTrafficSettings with
+    // null or the reason they were refused.
+    onTraffic(cb) { onTraffic = cb; },
+    async trafficSettings() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("traffic_settings"); } catch (e) { return null; }
+    },
+    async setTrafficSettings(settings) {
+      if (!hasTauri) return "Traffic settings need the OxiDeck app";
+      try { await tauri.core.invoke("traffic_set_settings", { settings }); return null; } catch (e) { return String(e); }
     },
     async stopMotors() {
       if (!hasTauri) return "Stop motors needs the OxiDeck app";
