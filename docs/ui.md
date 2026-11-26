@@ -23,6 +23,7 @@ load in this order at the end of `<body>`, without modules:
 | 5 | `js/mission.js` | `window.OxiMission.create()` | PLAN tab |
 | 6 | `js/vehicle.js` | `window.OxiVehicle.create()` | SETUP tab, and the vehicle-logs card in ANALYZE |
 | 7 | `js/osd.js` | `window.OxiOsd.create()` | SETUP → Video / OSD |
+| 6a | `js/boardalign.js` | `window.OxiBoardAlign.create()` | SETUP → Sensors → Board alignment |
 | 7a | `js/terrain.js` | `window.OxiTerrain.create()` | Terrain for the HUD, the map and the mission profile ([map.md](map.md#terrain-elevation)) |
 | 7b | `js/map.js` | `window.OxiMap.create(mapDiv, offlinePanel)` | FLY → Map and the offline area panel ([map.md](map.md)) |
 | 7c | `js/mapsettings.js` | `window.OxiMapSettings.create(mapView)` | SETTINGS → MAP and the providers dialog |
@@ -337,6 +338,13 @@ learned before height hold or a commanded take-off. The note disappears once `TH
 |---|---|---|
 | ACCELEROMETER CALIBRATION (`vh-accel`, `accel()`) | Six side tiles (`ACC_SIDES`: level, upside down, nose up, nose down, left, right) ticked from the vehicle's flags, *Start calibration* (`.accelcal`), offsets and scales, a "not calibrated" note when they are 0 / 1 | Parameters `ACC_OFF_X/Y/Z`, `ACC_SCALE_X/Y/Z`; lines `accside`, `acccal`; Tauri `calibrate_accel`, then `request_params` |
 | GYRO CALIBRATION (`vh-gyro`, `gyro()`) | Live body rates (±5 deg/s bars), *Calibrate gyro* (`.gyrocal`), the vehicle's answer | `frame.rate_rps`; line `gyrocal`; Tauri `calibrate_gyro` |
+| BOARD ALIGNMENT (`vh-align`, `boardalign.js`, its own render and key) | By hand: `BRD_ROT` as a named list, the three offsets (-180..180 deg), *Write, save and restart*. Two poses: *Start* (level), progress of the still second, *Measure pose 2* (nose up) or *Level only*, the found values beside the current ones, a nose-direction checkbox when the forward moves over 45 degrees. Then the write: each `PARAM_SET` echo must match ("The vehicle refused BRD_x"), save, *Restart now* / *Later*, the level check and the "repeat the calibrations" reminder after a change of `BRD_ROT` | Parameters `BRD_*`, `MAG_ROT`; `frame.roll_rad`, `pitch_rad`; Tauri `board_mounting_check`, `align_start`, `align_pose2`, `align_level_only`, `align_cancel`, `align_status` (polled every 200 ms while shown), `set_param`, `save_params`, `reboot` |
+
+Board alignment: the arithmetic and the stillness test are in the back
+end (`src-tauri/src/board_align.rs`, the session in `align_session.rs`,
+fed by the hub every tick; tests in `tests/board_align.rs`), following
+Oxipilot's book contract ("The ground station's alignment tool",
+ADR-0045). The page only drives the steps and writes the result.
 
 Accelerometer: after an accepted start, a 200 ms timer waits until an
 `acccal` line arrives, the link drops or the vehicle arms. A line
