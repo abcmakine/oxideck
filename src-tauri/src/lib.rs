@@ -10,6 +10,9 @@
 //!   (`ble-profiles/*.toml`: UUIDs, sizes, framing, timing),
 //!   [`crtp_tunnel`]: the `crtp` framing, MAVLink in CRTP over a carrier, [`ble_link`]: the Bluetooth LE carrier (`btleplug`),
 //! - [`hub`]: the active source and the event backlog,
+//! - [`board_align`]: the board's mounting in the vehicle (`BRD_*`), its
+//!   matrix and the two-pose solve; [`align_session`]: the two-pose tool
+//!   step by step, fed by the hub,
 //! - [`recorder`]: the GCS log (`.tlog`) of every connection,
 //! - [`preflight`]: the pre-flight checklist built from what the vehicle
 //!   reports,
@@ -43,8 +46,10 @@
 //! depend on the core crates (core-*, oxi-log...) for now: the contract is
 //! MAVLink 2 and, for flight logs, the `.oxl` file format.
 
+pub mod align_session;
 pub mod ble_link;
 pub mod ble_profile;
+pub mod board_align;
 pub mod crtp_tunnel;
 pub mod flown_path;
 pub mod hub;
@@ -262,6 +267,54 @@ fn reboot_oxiboot(state: tauri::State<'_, AppState>) -> Result<Option<u32>, Stri
 #[tauri::command]
 fn reboot_rom_loader(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::RebootToRomLoader)
+}
+
+/// Plain restart (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1): what is read at
+/// boot (the board mounting) takes effect.
+#[tauri::command]
+fn reboot(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state.hub().command_tracked(Command::Reboot)
+}
+
+/// Checks the four board mounting values typed by hand (range, whole
+/// `BRD_ROT`); the page writes them only when this passes.
+#[tauri::command]
+fn board_mounting_check(
+    rot: f64,
+    roll: f64,
+    pitch: f64,
+    yaw: f64,
+) -> Result<board_align::BoardMounting, String> {
+    board_align::BoardMounting::checked(rot, roll, pitch, yaw)
+}
+
+/// Board alignment, pose 1 (the vehicle standing level).
+#[tauri::command]
+fn align_start(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().align_start()
+}
+
+/// Board alignment, pose 2 (nose raised and held).
+#[tauri::command]
+fn align_pose2(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().align_pose2()
+}
+
+/// Board alignment from pose 1 alone (roll and pitch).
+#[tauri::command]
+fn align_level_only(state: tauri::State<'_, AppState>) -> Result<(), String> {
+    state.hub().align_level_only()
+}
+
+#[tauri::command]
+fn align_cancel(state: tauri::State<'_, AppState>) {
+    state.hub().align_cancel();
+}
+
+/// Board alignment state (polled by the page while it is open).
+#[tauri::command]
+fn align_status(state: tauri::State<'_, AppState>) -> align_session::AlignStatus {
+    state.hub().align_status()
 }
 
 #[tauri::command]
@@ -1203,6 +1256,13 @@ pub fn run() {
             serial_ports,
             reboot_oxiboot,
             reboot_rom_loader,
+            reboot,
+            board_mounting_check,
+            align_start,
+            align_pose2,
+            align_level_only,
+            align_cancel,
+            align_status,
             request_params,
             save_params,
             calibrate_gyro,

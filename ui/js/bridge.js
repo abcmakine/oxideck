@@ -67,6 +67,12 @@ window.OxiBridge = (function () {
     return again ? verdict(again) : null;
   }
 
+  // A command the back end answers itself: null, or the reason.
+  async function untracked(name, args) {
+    if (!hasTauri) return "Needs the OxiDeck app and MAVLink";
+    try { await tauri.core.invoke(name, args); return null; } catch (e) { return String(e); }
+  }
+
   return {
     kind: hasTauri ? "tauri" : "browser",
     // The reason a command resolves with when the vehicle DENIED it.
@@ -123,6 +129,28 @@ window.OxiBridge = (function () {
     async saveParams() {
       if (!hasTauri) return "No vehicle in the browser page";
       return tracked("save_params", undefined, true);
+    },
+    // Plain restart (param1 1): what the vehicle reads at boot applies.
+    async reboot() {
+      if (!hasTauri) return "No vehicle in the browser page";
+      return tracked("reboot", undefined, true);
+    },
+    // Board alignment (src-tauri/src/board_align.rs, align_session.rs).
+    // boardMountingCheck resolves with { value: {rot, roll_deg, pitch_deg,
+    // yaw_deg} } or { error }; the align* steps with null or the reason;
+    // alignStatus with the tool's state (null in the browser page).
+    async boardMountingCheck(rot, roll, pitch, yaw) {
+      if (!hasTauri) return { error: "Needs the OxiDeck app" };
+      try { return { value: await tauri.core.invoke("board_mounting_check", { rot, roll, pitch, yaw }) }; }
+      catch (e) { return { error: String(e) }; }
+    },
+    async alignStart() { return untracked("align_start"); },
+    async alignPose2() { return untracked("align_pose2"); },
+    async alignLevelOnly() { return untracked("align_level_only"); },
+    async alignCancel() { return untracked("align_cancel"); },
+    async alignStatus() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("align_status"); } catch (e) { return null; }
     },
     async calibrateAccel() {
       if (!hasTauri) return "Calibration needs the OxiDeck app and MAVLink";

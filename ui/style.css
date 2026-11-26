@@ -684,3 +684,12 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .mi-terrain { letter-spacing: 0; }
 .mi-terrain a { color: var(--text-faint); text-decoration: none; }
 .mi-terrain a:hover { color: var(--text); text-decoration: underline; }
+
+/* VEHICLE > Sensors > Board alignment (js/boardalign.js) */
+.ba-form { display: grid; gap: 6px; padding: 4px 10px 4px 16px; }
+.ba-form .rnum { grid-template-columns: 1fr 120px; }
+.ba-form .rnum.ba-rot { grid-template-columns: 1fr 300px; }
+.ba-form .rnum i { color: var(--text-faint); font-style: normal; font-family: var(--mono); }
+.ba-form select { background: #2a2c30; color: var(--text); border: 1px solid #44474d; border-radius: 4px; padding: 3px 6px; }
+.ba-form select option { background: #2a2c30; color: var(--text); }
+#vh-align .porthead { padding: 0 10px 0 16px; }

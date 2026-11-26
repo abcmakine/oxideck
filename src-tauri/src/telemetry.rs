@@ -167,6 +167,9 @@ pub struct TelemetryFrame {
     /// Body rates as the vehicle reports them (ATTITUDE roll/pitch/yaw
     /// speed), rad/s: the gyro with the estimated bias taken off.
     pub rate_rps: [f32; 3],
+    /// When the last ATTITUDE arrived, on the `time_us` clock (0: none yet).
+    /// The board alignment tool averages only fresh attitudes.
+    pub attitude_us: u64,
     /// What the first eight outputs get, us (SERVO_OUTPUT_RAW; 1000 = stop
     /// or idle, 2000 = full; 0 until the vehicle reports it).
     pub motor_out: [u16; 8],
@@ -222,6 +225,7 @@ impl TelemetryFrame {
             rc_channels: [u16::MAX; 16],
             rc_count: 0,
             rate_rps: [0.0; 3],
+            attitude_us: 0,
             motor_out: [0; 8],
             rc_lq_pct: 255,
             gnss_sats: 0,
@@ -436,6 +440,10 @@ pub enum Command {
     /// param1 97, an Oxipilot value): for installing or recovering OxiBoot
     /// itself. The ROM loader can overwrite OxiBoot; the UI asks first.
     RebootToRomLoader,
+    /// Plain restart (`MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` param1 1): values
+    /// read at boot (the board mounting `BRD_*`) take effect. Oxipilot
+    /// refuses it while armed.
+    Reboot,
     /// Ask the vehicle for all parameters.
     RequestParams,
     /// Store the vehicle's parameters in its flash

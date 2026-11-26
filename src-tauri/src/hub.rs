@@ -80,6 +80,8 @@ pub struct Hub {
     /// both a connection made by hand and one made at start-up
     /// (`OXIDECK_SOURCE`) pass through, so the connection bar can show either.
     link: LinkChoice,
+    /// The two-pose board alignment, fed every tick.
+    align: crate::align_session::AlignSession,
 }
 
 /// Which link the hub opened (see [`Hub::link_choice`]).
@@ -109,6 +111,7 @@ impl Hub {
                 kind: "none",
                 target: String::new(),
             },
+            align: crate::align_session::AlignSession::new(),
         }
     }
 
@@ -131,6 +134,7 @@ impl Hub {
     pub fn tick(&mut self, dt_s: f32) -> (TelemetryFrame, Vec<Event>) {
         let frame = self.source.step(dt_s);
         self.last = frame;
+        self.align.feed(&frame);
         let mut events = core::mem::take(&mut self.notes);
         self.source.record_events(&events);
         let own = self.source.drain_events();
@@ -251,6 +255,7 @@ impl Hub {
         // The old source is dropped here: its port, socket or Bluetooth
         // connection closes at once.
         self.source = new;
+        self.align.cancel();
         self.link = LinkChoice {
             kind: kind.name(),
             target: match kind {
@@ -263,6 +268,50 @@ impl Hub {
             },
         };
         Ok(())
+    }
+
+    /// The board mounting in use, from the vehicle's `BRD_*` (`None` while
+    /// one has not arrived).
+    pub fn board_mounting(&self) -> Option<crate::board_align::BoardMounting> {
+        let params = self.source.params();
+        crate::board_align::BoardMounting::from_params(|name| {
+            params.iter().find(|p| p.name == name).map(|p| p.value)
+        })
+    }
+
+    /// Board alignment: starts pose 1 (the vehicle standing level).
+    ///
+    /// # Errors
+    /// Why it cannot start ("Disarm first", ...).
+    pub fn align_start(&mut self) -> Result<(), String> {
+        let old = self.board_mounting();
+        self.align.start(&self.last, old)
+    }
+
+    /// Board alignment: measures pose 2 (nose raised).
+    ///
+    /// # Errors
+    /// Pose 1 is not measured, or a precondition fails.
+    pub fn align_pose2(&mut self) -> Result<(), String> {
+        self.align.pose2(&self.last)
+    }
+
+    /// Board alignment: solves from pose 1 alone (roll and pitch).
+    ///
+    /// # Errors
+    /// Pose 1 is not measured.
+    pub fn align_level_only(&mut self) -> Result<(), String> {
+        self.align.level_only()
+    }
+
+    /// Board alignment: stops it.
+    pub fn align_cancel(&mut self) {
+        self.align.cancel();
+    }
+
+    /// Board alignment: where it is.
+    pub fn align_status(&self) -> crate::align_session::AlignStatus {
+        self.align.status()
     }
 
     /// Stop motors (see [`TelemetrySource::stop_motors`]).

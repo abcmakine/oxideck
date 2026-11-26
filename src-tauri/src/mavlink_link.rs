@@ -724,6 +724,7 @@ impl MavlinkState {
                 f.pitch_rad = a.pitch;
                 f.yaw_rad = a.yaw;
                 f.rate_rps = [a.rollspeed, a.pitchspeed, a.yawspeed];
+                f.attitude_us = now_us;
                 self.preflight.attitude(now_us, a.roll, a.pitch);
             }
             MavMessage::LOCAL_POSITION_NED(p) => {
@@ -1205,6 +1206,11 @@ pub fn reboot_to_oxiboot(target: (u8, u8)) -> MavMessage {
 /// chip's ROM loader (OxiBoot's install and recovery).
 pub fn reboot_to_rom_loader(target: (u8, u8)) -> MavMessage {
     reboot_command(target, REBOOT_ROM_LOADER_PARAM1)
+}
+
+/// `MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN` with param1 = 1: a plain restart.
+pub fn reboot(target: (u8, u8)) -> MavMessage {
+    reboot_command(target, 1.0)
 }
 
 fn reboot_command(target: (u8, u8), param1: f32) -> MavMessage {
@@ -1985,6 +1991,7 @@ fn command_label(cmd: &Command) -> String {
         Command::Land => "land".into(),
         Command::RebootToOxiBoot => "restart into OxiBoot".into(),
         Command::RebootToRomLoader => "restart into the ROM loader".into(),
+        Command::Reboot => "restart".into(),
         Command::RequestParams => "read parameters".into(),
         Command::SaveParams => "save parameters".into(),
         Command::CalibrateGyro => "gyro calibration".into(),
@@ -2246,6 +2253,7 @@ impl TelemetrySource for MavlinkSource {
             Command::Land => need().map(land_command),
             Command::RebootToOxiBoot => need().map(reboot_to_oxiboot),
             Command::RebootToRomLoader => need().map(reboot_to_rom_loader),
+            Command::Reboot => need().map(reboot),
             Command::SaveParams => need().map(save_params),
             Command::CalibrateGyro => need().map(calibrate_gyro),
             Command::CalibrateAccel => need().map(calibrate_accel),

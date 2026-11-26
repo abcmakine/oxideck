@@ -32,6 +32,7 @@
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
   const osd = window.OxiOsd.create();
+  const boardAlign = window.OxiBoardAlign.create();
   const logview = window.OxiLogView.create();
   logview.onWantShow = () => { selectTab("log"); showAnalyze("flight-log"); };
   // The map (FLY -> Map, key 4) shares Follow and Clear trail with the
@@ -150,7 +151,7 @@
     if (window.OxiBridge.kind !== "tauri") return;
     paramList = await window.OxiBridge.params();
     const sig = JSON.stringify(paramList);
-    if (sig !== paramSig) { paramSig = sig; vehicle.params(paramList); mission.params(paramList); }
+    if (sig !== paramSig) { paramSig = sig; vehicle.params(paramList); mission.params(paramList); boardAlign.params(paramList); }
   }, 500);
 
   // ---------- event log ----------
@@ -303,6 +304,7 @@
     rateCount++;
     vehicle.update(f);
     osd.update(f);
+    boardAlign.update(f);
     mission.update(f);
     terrain.update(f);
     const scrub = $("scrub");
@@ -323,7 +325,7 @@
     if (name === "settings") mapSettings.refresh();
     document.querySelectorAll("main.view").forEach((m) => { m.hidden = m.dataset.view !== v; });
     if (v === "mission") mission.shown();
-    if (v === "vehicle") { vehicle.shown(); osd.shown(); }
+    if (v === "vehicle") { vehicle.shown(); osd.shown(); boardAlign.shown(); }
     // ANALYZE shows the log viewer or the vehicle's logs (its own menu).
     if (v === "log" && !$("lv-main").hidden) logview.shown(); else logview.hidden();
     if (v === "log" && $("lv-main").hidden) vehicle.shown();
