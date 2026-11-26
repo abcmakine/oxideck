@@ -14,6 +14,8 @@
 //!   matrix and the two-pose solve; [`align_session`]: the two-pose tool
 //!   step by step, fed by the hub,
 //! - [`recorder`]: the GCS log (`.tlog`) of every connection,
+//! - [`traffic`]: air traffic the vehicle forwards (`ADSB_VEHICLE`): the
+//!   table, ageing, distances and alert levels,
 //! - [`preflight`]: the pre-flight checklist built from what the vehicle
 //!   reports,
 //! - [`vehicle_logs`]: listing and downloading the vehicle's flight logs
@@ -38,7 +40,9 @@
 //!
 //! The front end gets a `telemetry` event at ~30 Hz, `gcs-events` when there
 //! are new log lines, `status-text` with every STATUSTEXT in order and
-//! `command-result` when the vehicle answers (or does not answer) a command.
+//! `command-result` when the vehicle answers (or does not answer) a command,
+//! and `traffic` (a [`traffic::TrafficSnapshot`]) every [`TRAFFIC_EVERY`]
+//! ticks while there is air traffic, once more when the last one has gone.
 //! Commands that send a `COMMAND_LONG` return a ticket that the matching
 //! `command-result` carries.
 //!
@@ -68,6 +72,7 @@ pub mod terrain_service;
 pub mod tile_cache;
 pub mod tile_download;
 pub mod tile_math;
+pub mod traffic;
 pub mod vehicle_logs;
 pub mod webview_dir;
 
@@ -79,6 +84,9 @@ use telemetry::{Command, Event, FlightMode};
 
 /// Telemetry send period (~30 Hz).
 pub const TICK: Duration = Duration::from_micros(33_333);
+/// The `traffic` event goes out every this many ticks (2 Hz: reports
+/// arrive at up to 5 Hz, a map label needs no more).
+pub const TRAFFIC_EVERY: u32 = 15;
 
 /// Shared state managed by Tauri.
 #[derive(Clone, Default)]
@@ -355,6 +363,21 @@ fn stop_motors(state: tauri::State<'_, AppState>) -> Result<(), String> {
 #[tauri::command]
 fn fly_status(state: tauri::State<'_, AppState>) -> Option<telemetry::FlyStatus> {
     state.hub().fly_status()
+}
+
+/// Air traffic alert thresholds now.
+#[tauri::command]
+fn traffic_settings(state: tauri::State<'_, AppState>) -> traffic::AlertSettings {
+    state.hub().traffic_settings()
+}
+
+/// Sets the air traffic alert thresholds (SETTINGS -> TRAFFIC).
+#[tauri::command]
+fn traffic_set_settings(
+    state: tauri::State<'_, AppState>,
+    settings: traffic::AlertSettings,
+) -> Result<(), String> {
+    state.hub().set_traffic_settings(settings)
 }
 
 // ---------- map (tiles, cache, offline areas) ----------
@@ -887,6 +910,8 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
         .spawn(move || {
             let mut last = Instant::now();
             let mut next = last + TICK;
+            let mut ticks: u32 = 0;
+            let mut had_traffic = false;
             loop {
                 let now = Instant::now();
                 let dt = now.duration_since(last).as_secs_f32();
@@ -907,6 +932,15 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
                 }
                 if !results.is_empty() {
                     let _ = app.emit("command-result", results);
+                }
+                ticks = ticks.wrapping_add(1);
+                if ticks.is_multiple_of(TRAFFIC_EVERY) {
+                    let snap = state.hub().traffic();
+                    let any = snap.as_ref().is_some_and(|s| !s.entries.is_empty());
+                    if any || had_traffic {
+                        let _ = app.emit("traffic", snap);
+                    }
+                    had_traffic = any;
                 }
                 let now = Instant::now();
                 if next > now {
@@ -1292,6 +1326,8 @@ pub fn run() {
             land,
             stop_motors,
             fly_status,
+            traffic_settings,
+            traffic_set_settings,
             map_providers,
             map_settings,
             map_set_options,

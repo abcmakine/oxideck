@@ -42,6 +42,11 @@
   mapView.setTerrain(terrain);
   mission.setTerrain(terrain);
   const mapSettings = window.OxiMapSettings.create(mapView);
+  // Air traffic from the vehicle (ADSB_VEHICLE): on the map and in a list.
+  const traffic = window.OxiTraffic.create(mapView, $("traffic-list"));
+  window.OxiBridge.onTraffic((s) => traffic.update(s));
+  $("opt-traffic").checked = traffic.shown;
+  $("opt-traffic").addEventListener("change", (e) => traffic.setShown(e.target.checked));
   mapView.onFollowChange = (on) => { if (mapView.visible) $("btn-follow").classList.toggle("active", on); };
   view.onFollowChange = (on) => $("btn-follow").classList.toggle("active", on);
   $("btn-follow").classList.add("active");
@@ -518,6 +523,7 @@
   // the instruments (numbers, compass, horizon) stay on top of it.
   function setMap(on) {
     mapView.show(on);
+    traffic.redraw();
     for (const id of ["scene", "viewcube", "view-home", "gridscale"]) $(id).hidden = on;
     if (on) $("offscreen").hidden = true;
     $("btn-map").classList.toggle("active", on);
