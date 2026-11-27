@@ -324,6 +324,10 @@ pub fn spawn(ctx: Arc<dyn Context>, port: u16) -> std::io::Result<u16> {
         .name("mcp".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
+                // One request at a time: a client that stops sending must
+                // not hold the next one forever.
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
                 serve_one(ctx.as_ref(), stream);
             }
         })?;

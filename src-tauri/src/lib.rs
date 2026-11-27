@@ -88,6 +88,8 @@ pub const TICK: Duration = Duration::from_micros(33_333);
 /// The `traffic` event goes out every this many ticks (2 Hz: reports
 /// arrive at up to 5 Hz, a map label needs no more).
 pub const TRAFFIC_EVERY: u32 = 15;
+/// A tick that holds the hub lock this long is logged.
+const SLOW_TICK: Duration = Duration::from_millis(100);
 
 /// Shared state managed by Tauri.
 ///
@@ -939,9 +941,24 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
                 let dt = now.duration_since(last).as_secs_f32();
                 last = now;
                 let (frame, events, status, results) = {
+                    let waited = Instant::now();
                     let mut hub = state.hub();
+                    let held = Instant::now();
                     let (f, e) = hub.tick(dt);
-                    (f, e, hub.drain_status(), hub.drain_results())
+                    let out = (f, e, hub.drain_status(), hub.drain_results());
+                    // Nothing under the hub lock may block (the UI waits on
+                    // it): a slow tick is logged so it can be found.
+                    let tick = held.elapsed();
+                    if tick >= SLOW_TICK {
+                        let text = format!(
+                            "slow telemetry tick: {} ms under the hub lock (waited {} ms for it)",
+                            tick.as_millis(),
+                            held.duration_since(waited).as_millis()
+                        );
+                        eprintln!("{text}");
+                        hub.note(telemetry::EventKind::Link, text);
+                    }
+                    out
                 };
                 if app.emit("telemetry", frame).is_err() {
                     break; // the app is closing
