@@ -46,6 +46,21 @@ window.OxiBridge = (function () {
     }
   }
   const verdict = (r) => (r.outcome === "Accepted" ? null : WHY[r.outcome] || String(r.outcome));
+  // The vehicle's own reason for a refusal (MIL-STD-1472H 5.1.2.1.6.11,
+  // 5.1.2.1.7.8): PX4, ArduPilot and Oxipilot send it as a STATUSTEXT of
+  // severity warning or worse (MAV_SEVERITY 0..4) next to the
+  // COMMAND_ACK. The recent ones are kept with the time they came.
+  const REASON_WINDOW_MS = 1000;
+  const REASON_WAIT_MS = 250; // a STATUSTEXT may follow the ACK
+  const REFUSALS = ["Denied", "TemporarilyRejected", "Failed"];
+  const recentWarnings = []; // { at, text }
+  const refusedAt = new Map(); // verdict -> time of the last such answer
+  function noteStatus(list) {
+    const now = performance.now();
+    for (const s of list || []) if (s && s.severity <= 4 && s.text) recentWarnings.push({ at: now, text: String(s.text) });
+    while (recentWarnings.length && now - recentWarnings[0].at > 10000) recentWarnings.shift();
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // The next answer for ticket `id`, or `fallback` after `ms`.
   function answer(id, ms, fallback) {
     if (early.has(id)) { const r = early.get(id); early.delete(id); return Promise.resolve(r); }
@@ -62,6 +77,10 @@ window.OxiBridge = (function () {
     try { id = await tauri.core.invoke(name, args); } catch (e) { return String(e); }
     if (id == null) return null;
     const r = await answer(id, ANSWER_WAIT_MS, { outcome: "NoAnswer" });
+    if (REFUSALS.includes(r.outcome)) {
+      refusedAt.set(verdict(r), performance.now());
+      await sleep(REASON_WAIT_MS);
+    }
     if (!second || r.outcome !== "Accepted") return verdict(r);
     const again = await answer(id, SECOND_ANSWER_MS, null);
     return again ? verdict(again) : null;
@@ -82,6 +101,17 @@ window.OxiBridge = (function () {
     // Whether a command's result text is the vehicle's answer (logged by the
     // back end) rather than a refusal made before sending.
     isVehicleAnswer: (t) => Object.values(WHY).includes(t),
+    // For a refusal by the vehicle (`err` from a command): the vehicle's
+    // last warning STATUSTEXT within 1 s of its answer, or a next step when
+    // it gave none. "" for anything else (accepted, no answer, a refusal
+    // made before sending).
+    refusalReason(err) {
+      const at = refusedAt.get(err);
+      if (at === undefined) return "";
+      const near = recentWarnings.filter((w) => Math.abs(w.at - at) <= REASON_WINDOW_MS);
+      return near.length ? "the vehicle says: " + near[near.length - 1].text
+        : "the vehicle gave no reason; see the event log and the pre-flight checklist (SETUP → Summary)";
+    },
 
     // statusCb gets every STATUSTEXT in order ([{time_us, severity, text}]);
     // the frame's status_text is only the latest.
@@ -90,7 +120,7 @@ window.OxiBridge = (function () {
       if (hasTauri) {
         await tauri.event.listen("telemetry", (e) => onFrame(e.payload));
         await tauri.event.listen("gcs-events", (e) => onEvents(e.payload));
-        await tauri.event.listen("status-text", (e) => onStatus(e.payload));
+        await tauri.event.listen("status-text", (e) => { noteStatus(e.payload); onStatus(e.payload); });
         await tauri.event.listen("command-result", (e) => onResults(e.payload));
         await tauri.event.listen("traffic", (e) => onTraffic(e.payload));
         // The back end hands back the events logged since it started.

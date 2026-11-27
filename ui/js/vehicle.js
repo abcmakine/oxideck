@@ -1487,12 +1487,23 @@ window.OxiVehicle = (function () {
       else pedits[inp.dataset.name] = inp.value.trim();
       const row = inp.closest(".prow");
       row.classList.toggle("changed", inp.dataset.name in pedits);
-      const bad = inp.dataset.name in pedits ? paramRangeError(inp.dataset.name, Number(inp.value)) : "";
+      // The range is checked when the field is left or Enter is pressed
+      // (MIL-STD-1472H 5.1.2.1.7.4), not per keystroke: typing 15 into a
+      // 5 .. 20 field does not flag the "1". While typing, a shown error
+      // only goes away once the value is valid.
+      if (row.classList.contains("invalid") && !fieldError(inp)) showFieldError(inp, "");
+      paramButtons();
+    });
+    const fieldError = (inp) => (inp.dataset.name in pedits ? paramRangeError(inp.dataset.name, Number(inp.value)) : "");
+    function showFieldError(inp, bad) {
+      const row = inp.closest(".prow");
       row.classList.toggle("invalid", !!bad);
       let err = row.querySelector(".perr");
       if (bad && !err) { err = document.createElement("small"); err.className = "perr"; row.appendChild(err); }
       if (err) { if (bad) err.textContent = bad; else err.remove(); }
-      paramButtons();
+    }
+    $("vh-params").addEventListener("change", (e) => {
+      if (e.target.classList.contains("pval")) showFieldError(e.target, fieldError(e.target));
     });
     $("vh-params").addEventListener("keydown", (e) => {
       const inp = e.target;

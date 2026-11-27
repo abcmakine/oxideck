@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 3D view: ground grid, axes, view cube, X-quad model, trail, height line,
+// 3D view: ground grid, axes, X-quad model, trail, height line,
 // range rings from home and the mission plan. three.js (MIT, vendor/three)
 // with our own orbit control.
 //
@@ -21,6 +21,10 @@ window.OxiViewport = (function () {
   const TRAIL_MAX = 4000;
   const RADIUS_MAX = 3000;
   const CHASE_PHI = 1.13; // camera 25 degrees above the horizon
+  // Camera turns: at most 60 deg/s (MIL-STD-1472H 5.2.1.1.3), at least
+  // 0.6 s for a move with little or no turn.
+  const CAM_DEG_S = 60;
+  const ANIM_MIN_MS = 600;
 
   const nedToThree = (n) => new T.Vector3(n[1], -n[2], -n[0]);
 
@@ -105,28 +109,12 @@ window.OxiViewport = (function () {
     return g;
   }
 
-  // --- View cube --------------------------------------------------------
-  function faceTexture(label, hover) {
-    const c = document.createElement("canvas");
-    c.width = c.height = 128;
-    const g = c.getContext("2d");
-    // A face under the pointer is selectable: the accent.
-    g.fillStyle = css(hover ? "--accent" : "--bg-2");
-    g.fillRect(0, 0, 128, 128);
-    g.strokeStyle = css("--line"); g.lineWidth = 4; g.strokeRect(2, 2, 124, 124);
-    g.fillStyle = css(hover ? "--on-accent" : "--text");
-    g.font = "600 30px Segoe UI, sans-serif";
-    g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText(label, 64, 66);
-    return new T.CanvasTexture(c);
-  }
-
   // `ui`: { arrow, scale, overlays } - the off-screen arrow, the grid size
   // label, and a selector for the fixed boxes drawn over the view (the
-  // primary flight data, compass, traffic list, view cube, control bar...):
+  // primary flight data, compass, traffic list, control bar...):
   // a scene label whose box on screen falls under one of them is hidden,
   // so it is never shown half covered.
-  function create(canvas, cubeCanvas, ui) {
+  function create(canvas, ui) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     const scene = new T.Scene();
@@ -232,9 +220,16 @@ window.OxiViewport = (function () {
       let d = theta - orbit.theta;
       while (d > Math.PI) d -= 2 * Math.PI;
       while (d < -Math.PI) d += 2 * Math.PI;
-      anim = { t: 0, from: { ...orbit, target: orbit.target.clone() },
+      // Time-based, at a bounded angular speed (MIL-STD-1472H 5.2.1.1.3:
+      // at most 60 deg/s of visual angle): the larger turn of the two
+      // angles sets the duration, never shorter than ANIM_MIN_MS, and the
+      // speed no longer depends on the frame rate.
+      const turnDeg = Math.max(Math.abs(d), Math.abs(phi - orbit.phi)) * 180 / Math.PI;
+      anim = { t0: performance.now(), dur: Math.max(ANIM_MIN_MS, turnDeg / (CAM_DEG_S / 1.5) * 1000), from: { ...orbit, target: orbit.target.clone() },
         to: { theta: orbit.theta + d, phi, radius: radius || orbit.radius, target: target ? target.clone() : orbit.target.clone() } };
     }
+    // The chase camera's follow turn: the same bound, per frame.
+    let lastFrameMs = performance.now();
 
     let cam = "free";
     let lastYaw = 0;
@@ -282,54 +277,6 @@ window.OxiViewport = (function () {
     canvas.addEventListener("dblclick", () => {
       api.follow = true;
       api.onFollowChange && api.onFollowChange(true);
-    });
-
-    // --- view cube ---
-    const cubeRenderer = new T.WebGLRenderer({ canvas: cubeCanvas, antialias: true, alpha: true });
-    cubeRenderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    cubeRenderer.setSize(120, 120, false);
-    const cubeScene = new T.Scene();
-    const cubeCam = new T.PerspectiveCamera(30, 1, 0.1, 50);
-    // BoxGeometry face order: +X, -X, +Y, -Y, +Z, -Z.
-    // World: +X east = RIGHT, +Y = TOP, -Z north = FRONT (with the nose pointing north you see the front)
-    const faces = [
-      { label: "RIGHT", theta: Math.PI / 2, phi: Math.PI / 2 },
-      { label: "LEFT", theta: -Math.PI / 2, phi: Math.PI / 2 },
-      { label: "TOP", theta: 0, phi: 0.0001 },
-      { label: "BOTTOM", theta: 0, phi: Math.PI - 0.0001 },
-      { label: "BACK", theta: 0, phi: Math.PI / 2 },
-      { label: "FRONT", theta: Math.PI, phi: Math.PI / 2 },
-    ];
-    const faceMats = faces.map((f) => new T.MeshBasicMaterial({ map: faceTexture(f.label, false) }));
-    const cube = new T.Mesh(new T.BoxGeometry(1.6, 1.6, 1.6), faceMats);
-    const cubeLineMat = new T.LineBasicMaterial({ color: color("--text-dim") });
-    cube.add(new T.LineSegments(new T.EdgesGeometry(cube.geometry), cubeLineMat));
-    cubeScene.add(cube);
-    // compass ring under the cube
-    const compass = new T.Mesh(new T.RingGeometry(1.25, 1.4, 48), new T.MeshBasicMaterial({ color: color("--text-dim"), side: T.DoubleSide }));
-    compass.rotation.x = -Math.PI / 2; compass.position.y = -0.85; cubeScene.add(compass);
-    const nLbl = textSprite("N", "--text", 0.5); nLbl.position.set(0, -0.85, -1.6); cubeScene.add(nLbl);
-
-    const ray = new T.Raycaster();
-    let hoverFace = -1;
-    function pickFace(e) {
-      const r = cubeCanvas.getBoundingClientRect();
-      const p = new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-      ray.setFromCamera(p, cubeCam);
-      const hit = ray.intersectObject(cube, false)[0];
-      return hit ? hit.face.materialIndex : -1;
-    }
-    function setHover(i) {
-      if (i === hoverFace) return;
-      if (hoverFace >= 0) { faceMats[hoverFace].map.dispose(); faceMats[hoverFace].map = faceTexture(faces[hoverFace].label, false); }
-      if (i >= 0) { faceMats[i].map.dispose(); faceMats[i].map = faceTexture(faces[i].label, true); }
-      hoverFace = i;
-    }
-    cubeCanvas.addEventListener("pointermove", (e) => setHover(pickFace(e)));
-    cubeCanvas.addEventListener("pointerleave", () => setHover(-1));
-    cubeCanvas.addEventListener("click", (e) => {
-      const i = pickFace(e);
-      if (i >= 0) animateTo(faces[i].theta, faces[i].phi);
     });
 
     function resize() {
@@ -401,10 +348,7 @@ window.OxiViewport = (function () {
         trailMat.color.copy(color("--track"));
         drop.material.color.copy(color("--text-dim"));
         shadow.material.color.copy(color("--text-dim"));
-        cubeLineMat.color.copy(color("--text-dim"));
-        compass.material.color.copy(color("--text-dim"));
-        faceMats.forEach((m, i) => { m.map.dispose(); m.map = faceTexture(faces[i].label, i === hoverFace); });
-        for (const root of [scene, cubeScene]) root.traverse((o) => { if (o.userData && o.userData.repaint) o.userData.repaint(); });
+        scene.traverse((o) => { if (o.userData && o.userData.repaint) o.userData.repaint(); });
         this.setMission(missionPts);
       },
       setAccent(hex) {
@@ -473,9 +417,14 @@ window.OxiViewport = (function () {
     }
 
     function frame() {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - lastFrameMs) / 1000);
+      lastFrameMs = now;
       if (anim) {
-        anim.t = Math.min(1, anim.t + 0.06);
-        const k = 1 - Math.pow(1 - anim.t, 3);
+        anim.t = Math.min(1, (now - anim.t0) / anim.dur);
+        // Smooth start and end; the peak speed of this curve is 1.5 times
+        // the mean, so the mean is held at 2/3 of the bound.
+        const k = anim.t * anim.t * (3 - 2 * anim.t);
         orbit.theta = anim.from.theta + (anim.to.theta - anim.from.theta) * k;
         orbit.phi = anim.from.phi + (anim.to.phi - anim.from.phi) * k;
         orbit.radius = anim.from.radius + (anim.to.radius - anim.from.radius) * k;
@@ -483,7 +432,10 @@ window.OxiViewport = (function () {
         if (anim.t >= 1) anim = null;
       } else if (api.follow && lastPos) {
         orbit.target.lerp(new T.Vector3(lastPos.x, Math.max(lastPos.y, 1), lastPos.z), 0.08);
-        if (cam === "chase") orbit.theta += shortest(-lastYaw - orbit.theta) * 0.06;
+        if (cam === "chase") {
+          const maxStep = CAM_DEG_S * Math.PI / 180 * dt;
+          orbit.theta += Math.max(-maxStep, Math.min(maxStep, shortest(-lastYaw - orbit.theta) * 0.06));
+        }
       }
       applyCamera();
       // The grid follows the view; its cell grows with the distance.
@@ -517,12 +469,6 @@ window.OxiViewport = (function () {
       }
       hideCoveredLabels();
       renderer.render(scene, camera);
-      // the cube camera follows the main camera's direction
-      const dir = new T.Vector3().subVectors(camera.position, orbit.target).normalize();
-      cubeCam.position.copy(dir.multiplyScalar(6));
-      cubeCam.up.copy(camera.up);
-      cubeCam.lookAt(0, 0, 0);
-      cubeRenderer.render(cubeScene, cubeCam);
       requestAnimationFrame(frame);
     }
     requestAnimationFrame(frame);

@@ -16,7 +16,7 @@
 
   <!-- Title bar: application name + tabs -->
   <header id="titlebar">
-    <div class="brand"><img class="logo" src="img/logo.svg" alt="">Oxipilot <b>GCS</b><span class="proto">prototype</span></div>
+    <div class="brand"><img class="logo" src="img/logo.svg" alt="OxiDeck"><span class="brand-name">Oxipilot <b>GCS</b></span><span class="proto">prototype</span></div>
     <nav id="tabs">
       <!-- In the order a pilot works: set the vehicle up, plan, fly, look
            back. FLY is the start view. -->
@@ -46,6 +46,11 @@
     <div class="ribbon-page active" data-page="flight">
       <div class="rgroup">
         <div class="rbtns">
+          <!-- The source fields open from one button (they are set once per
+               session), so the FLY ribbon fits a 1280 px window. -->
+          <div class="rpop-wrap">
+          <button class="rbtn" id="btn-source" aria-haspopup="true" aria-expanded="false" title="Data source: MAVLink over UDP, USB / serial or Bluetooth LE, and its port or address"><i class="ic ic-sliders"></i><span id="source-sum">Source</span></button>
+          <div class="rpop" id="source-pop" hidden>
           <label class="rfield">Source
             <select id="source-select">
               <option value="mavlink">MAVLink UDP</option>
@@ -62,6 +67,8 @@
           <label class="rfield" id="field-addr" hidden>Address
             <input id="source-addr" value="0.0.0.0:14550" spellcheck="false">
           </label>
+          </div>
+          </div>
           <button class="rbtn" id="btn-connect" title="Connect to the selected source"><i class="ic ic-link"></i><span>Connect</span></button>
         </div>
         <div class="rlabel">CONNECTION</div>
@@ -91,13 +98,6 @@
           <button class="rbtn" data-mode="ReturnToLaunch" data-tip="Return to launch (mode 6)"><i class="ic ic-home"></i><span>Return</span></button>
         </div>
         <div class="rlabel">MODE</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
-          <button class="rbtn" id="btn-follow"><i class="ic ic-target"></i><span>Follow</span></button>
-          <button class="rbtn" id="btn-clear-trail"><i class="ic ic-erase"></i><span>Clear trail</span></button>
-        </div>
-        <div class="rlabel">VIEW</div>
       </div>
     </div>
 
@@ -175,147 +175,15 @@
     </div>
 
     <div class="ribbon-page" data-page="settings">
-      <div class="rgroup">
-        <div class="rbtns">
-          <span class="rfield">Layers and instruments: the Layers button in the 3D view</span>
-        </div>
-        <div class="rlabel">SCENE</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
-          <label class="rfield" title="System follows the computer's light or dark setting">Theme
-            <select id="opt-theme">
-              <option value="system">System</option>
-              <option value="dark">Dark: Glass cockpit</option>
-              <option value="light">Light: Sunlight</option>
-            </select>
-          </label>
-          <label class="rfield" title="High: every label and note at the full text contrast">Contrast
-            <select id="opt-contrast">
-              <option value="standard">Standard</option>
-              <option value="high">High</option>
-            </select>
-          </label>
-          <label class="rfield" title="The colour of what you select or set (cyan means a set value; amber and red are kept for cautions and warnings)">Accent
-            <select id="opt-accent">
-              <option value="standard">Standard</option>
-              <option value="blue">Blue</option>
-            </select>
-          </label>
-        </div>
-        <div class="rlabel">THEME</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
-          <label class="rfield" title="Size limit of the tile cache; tiles in saved offline areas do not count and are never deleted by it">Cache limit, MB
-            <input id="map-limit" type="number" step="50" value="500">
-          </label>
-          <label class="rfield" title="A tile older than this is fetched again when the network is there; without it the old tile is still shown">Refresh after, days
-            <input id="map-expiry" type="number" step="1" value="30">
-          </label>
-          <label class="rfield" title="Off: the map uses the cache only (no tile request leaves the computer)"><input type="checkbox" id="map-network" checked> Use the network</label>
-          <span class="rfield map-use">Cached<b id="map-cache-use">-</b></span>
-          <button class="rbtn" id="map-clear" title="Delete the cached tiles (saved offline areas are kept)"><i class="ic ic-erase"></i><span>Clear cache</span></button>
-          <button class="rbtn" id="map-provs" title="Map providers: the bundled open sources, what their terms allow, and your own"><i class="ic ic-sliders"></i><span>Providers</span></button>
-          <label class="rfield" title="Where terrain heights come from (ground under the cursor and the vehicle, height above ground, the mission profile). Off: no terrain request leaves the computer">Terrain
-            <select id="map-terrain"><option value="off">Off</option></select>
-          </label>
-        </div>
-        <div class="rlabel">MAP</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
-          <label class="rfield" title="Warning: an aircraft this close horizontally and within the warning height (default 500 m)">Warn within, m
-            <input id="tr-warn_h_m" type="number" step="50" min="10" max="50000">
-          </label>
-          <label class="rfield" title="Warning height: |its altitude minus ours| (default 150 m). An unknown height counts as close">Warn height, m
-            <input id="tr-warn_v_m" type="number" step="10" min="5" max="5000">
-          </label>
-          <label class="rfield" title="Advisory: this close horizontally and within the advisory height (default 2000 m)">Advise within, m
-            <input id="tr-advise_h_m" type="number" step="100" min="10" max="50000">
-          </label>
-          <label class="rfield" title="Advisory height (default 300 m)">Advise height, m
-            <input id="tr-advise_v_m" type="number" step="10" min="5" max="5000">
-          </label>
-          <label class="rfield" title="Advisory also when the straight-line closest approach is this soon and passes within the warning distance (default 60 s)">Closing in, s
-            <input id="tr-cpa_time_s" type="number" step="5" min="0" max="600">
-          </label>
-          <span class="rfield" id="tr-error" hidden></span>
-        </div>
-        <div class="rlabel">TRAFFIC (ADS-B)</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
-          <label class="rfield" title="Caution chime (repeats every 15 s until acknowledged). The warning tone cannot be switched off: acknowledge the warning to silence it."><input type="checkbox" id="snd-on" checked> Caution sound</label>
-          <label class="rfield" title="Repeats of the caution chime; a new caution always chimes first at full level. The warning tone is always at full level.">Caution volume
-            <input id="snd-vol" type="range" min="20" max="100" step="5" value="60">
-          </label>
-          <label class="rfield" title="Spoken callouts after the tone, where the system has a voice: a warning's callout repeats until it is acknowledged"><input type="checkbox" id="snd-voice"> Voice</label>
-          <button class="rbtn" id="snd-test" title="Play the warning tone once"><i class="ic ic-power"></i><span>Test warning</span></button>
-          <button class="rbtn" id="snd-test-caution" title="Play the caution chime once"><i class="ic ic-power"></i><span>Test caution</span></button>
-        </div>
-        <div class="rlabel">ALERTS</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
-          <label class="rfield" title="Per-cell caution voltage, used when the vehicle has no BAT_WARN_V">Cell caution, V
-            <input id="bat-warn" type="number" step="0.05" min="2.8" max="4.2" value="3.5">
-          </label>
-          <label class="rfield" title="Per-cell warning voltage, used when the vehicle has no BAT_CRIT_V">Cell warning, V
-            <input id="bat-crit" type="number" step="0.05" min="2.5" max="4.2" value="3.3">
-          </label>
-        </div>
-        <div class="rlabel">BATTERY</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
-          <label class="rfield" title="Caution when the vehicle is armed and higher than this above home (0: off)">Height caution, m
-            <input id="lim-alt" type="number" step="10" min="0" max="10000" value="120">
-          </label>
-          <label class="rfield" title="Caution when the vehicle is armed and farther than this from home (0: off)">Distance caution, m
-            <input id="lim-dist" type="number" step="50" min="0" max="100000" value="500">
-          </label>
-        </div>
-        <div class="rlabel">LIMITS</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
-          <button class="rbtn" id="btn-abbrev" title="What the short names on the screen stand for"><i class="ic ic-folder"></i><span>Abbreviations</span></button>
-        </div>
-        <div class="rlabel">REFERENCE</div>
-      </div>
+      <div class="rnote">Settings of OxiDeck on this computer (theme, map, traffic, alerts, battery and limits); nothing here is sent to the vehicle. Each one takes effect when it is changed.</div>
     </div>
   </section>
 
   <!-- FLY: browser tree, 3D view, properties -->
   <main id="workspace" class="view" data-view="flight">
-    <aside id="browser" class="panel">
-      <div class="panel-head">BROWSER</div>
-      <ul class="tree" id="tree">
-        <li class="open"><div class="node" data-sel="vehicle"><span class="tw"></span><i class="ic ic-quad"></i>Vehicle</div>
-          <ul>
-            <li class="open"><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Sensors</div>
-              <ul>
-                <li><div class="node leaf" data-sel="imu"><i class="ic ic-chip"></i>IMU <span class="dot" id="st-imu" title="Health not reported"></span></div></li>
-                <li><div class="node leaf" data-sel="baro"><i class="ic ic-chip"></i>Baro <span class="dot" id="st-baro" title="Health not reported"></span></div></li>
-                <li><div class="node leaf" data-sel="gnss"><i class="ic ic-sat"></i>GNSS <span class="dot" id="st-gnss" title="Not reported"></span></div></li>
-                <li><div class="node leaf" data-sel="mag"><i class="ic ic-compass"></i>Mag <span class="dot" id="st-mag" title="Health not reported"></span></div></li>
-              </ul>
-            </li>
-            <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Mission</div>
-              <ul>
-                <li><div class="node leaf" data-sel="wp:home"><i class="ic ic-home"></i>Home (H)</div></li>
-              </ul>
-            </li>
-          </ul>
-        </li>
-      </ul>
-    </aside>
-
     <section id="viewport">
       <canvas id="scene"></canvas>
       <div id="map" hidden></div>
-      <canvas id="viewcube" width="120" height="120" title="View cube: click a face"></canvas>
       <div id="view-home" title="Home view">⌂</div>
       <!-- Primary flight data, at one fixed place (top left): state, then
            the numbers, then the attitude. -->
@@ -328,13 +196,16 @@
           <div title="Data link to the vehicle"><span>LINK</span><b id="pfd-link">-</b></div>
         </div>
         <div class="pfd-fs" id="pfd-fs" hidden title="What the vehicle does on its own (SETUP → Safety); a missing one is said here plainly"></div>
+        <div class="hud-grid">
         <div class="hud-row" title="Altitude above home (the vehicle's local frame)"><span>ALT (HOME)</span><b id="hud-alt">0.0</b><small>m</small></div>
         <div class="hud-row" title="Vertical speed: climb positive"><span>V/S</span><b id="hud-vs">0.0</b><small>m/s</small></div>
         <div class="hud-row" title="Ground speed"><span>G/S</span><b id="hud-gs">0.0</b><small>m/s</small></div>
         <div class="hud-row" title="Heading, degrees clockwise from north"><span>HDG</span><b id="hud-hdg">000</b><small>°</small></div>
         <div class="hud-row" title="Distance and bearing from the vehicle to home"><span>HOME</span><b id="hud-home">0</b><small id="hud-homedir">m</small></div>
         <div class="hud-row" id="hud-agl-row" title="Height above ground from the terrain model"><span>AGL</span><b id="hud-agl">-</b><small>m</small></div>
+        </div>
       </div>
+      <div class="pfd-inst">
       <svg id="horizon" viewBox="-50 -50 100 100" aria-label="Attitude">
         <defs><clipPath id="hz-clip"><circle r="46"/></clipPath></defs>
         <g clip-path="url(#hz-clip)"><g id="hz-roll"><g id="hz-pitch">
@@ -360,16 +231,21 @@
         </g>
         <path d="M-30 0h20M10 0h20M0 -4v8" class="hz-plane"/>
       </svg>
+      <!-- Vertical speed scale: zero in the middle, climb up, 5 m/s full
+           scale, a mark per 1 m/s; the pointer on the right of the scale. -->
+      <svg id="vs-scale" viewBox="0 0 44 120" role="img" aria-label="Vertical speed scale">
+        <title>Vertical speed: climb up, 5 m/s full scale, a mark per 1 m/s</title>
+        <path class="vs-axis" d="M18 10v100"/>
+        <path class="vs-ticks" d="M13 10h5M15 20h3M15 30h3M15 40h3M15 50h3M11 60h7M15 70h3M15 80h3M15 90h3M15 100h3M13 110h5"/>
+        <text x="10" y="11">5</text><text x="8" y="61">0</text><text x="10" y="111">5</text>
+        <rect id="vs-bar" class="vs-bar" x="18" y="60" width="4" height="0"/>
+        <path id="vs-ptr" class="vs-ptr" d="M21 60l9 -5v10z"/>
+      </svg>
+      </div>
       </div>
       <div id="compass" title="Heading"><div id="compass-tape"></div><i></i></div>
       <!-- Every warning, when more than one is active (js/alerts.js). -->
       <div id="warn-strip" hidden aria-live="assertive"></div>
-      <!-- STOP MOTORS: its own place, away from Arm and Disarm, on the 3D
-           view and the map alike. Press and hold 0.6 s (Space / Enter held
-           on it the same); releasing earlier does nothing. -->
-      <button id="btn-stop" class="stopbtn" disabled title="STOP MOTORS: press and hold 0.6 s">
-        <span class="stop-fill"></span><b>STOP MOTORS</b><small id="stop-state">hold 0.6 s</small>
-      </button>
       <div id="offscreen" hidden title="The vehicle is outside the view: double-click to return">➤</div>
       <div id="gridscale"></div>
       <div id="layers" hidden>
@@ -379,6 +255,7 @@
         <label><input type="checkbox" id="opt-trail" checked> Trail</label>
         <label><input type="checkbox" id="opt-dropline" checked> Height line</label>
         <label><input type="checkbox" id="opt-mission" checked> Mission plan</label>
+        <button class="lbtn" id="btn-clear-trail" title="Clear the flown trail in the 3D view and on the map">Clear trail</button>
         <div class="lhead">MAP</div>
         <label class="lsel">Layer <select id="map-provider" title="Map tile provider (SETTINGS → MAP lists them and what their terms allow)"></select></label>
         <label title="Aircraft the vehicle's ADS-B receiver hears (ADSB_VEHICLE), on the map and in a list"><input type="checkbox" id="opt-traffic" checked> Air traffic (ADS-B)</label>
@@ -397,18 +274,160 @@
         <button data-nav="zoom-in" title="Zoom in (wheel)">＋</button>
         <button data-nav="zoom-out" title="Zoom out">－</button>
         <button data-nav="fit" title="Fit vehicle, trail and home (F)">⛶</button>
-        <span class="sep"></span>
-        <button id="btn-layers" class="wide" title="What the view shows">Layers</button>
+        <button id="btn-follow" class="wide" title="Follow: keep the vehicle in the view (double-click the view to follow again)">Follow</button>
+      </div>
+      <!-- What the view shows and the panels that open beside it (top right). -->
+      <div id="viewtools">
+        <button id="btn-layers" class="wide" aria-expanded="false" title="What the view shows">Layers</button>
+        <button id="btn-details" class="wide" aria-expanded="false" title="Details: the browser tree and the properties (sensors, position, battery), in a side panel">Details</button>
+        <button id="btn-timeline" class="wide" aria-expanded="false" title="Timeline: event log, charts and history (LIVE / pause)">Timeline</button>
       </div>
       <div id="map-offline" hidden></div>
       <div id="traffic-list" hidden></div>
       <div id="replay-banner" hidden>VIEWING HISTORY: press LIVE to return</div>
     </section>
 
+    <!-- DETAILS: the browser tree and the properties of what it selects,
+         in a side panel that is closed by default (Details in the control
+         bar), so the view keeps the width. -->
+    <div id="details" hidden>
+    <aside id="browser" class="panel">
+      <div class="panel-head">DETAILS <button class="mo-x" id="details-close" title="Close the details panel">✕</button></div>
+      <ul class="tree" id="tree">
+        <li class="open"><div class="node" data-sel="vehicle"><span class="tw"></span><i class="ic ic-quad"></i>Vehicle</div>
+          <ul>
+            <li class="open"><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Sensors</div>
+              <ul>
+                <li><div class="node leaf" data-sel="imu"><i class="ic ic-chip"></i>IMU <span class="dot" id="st-imu" title="Health not reported"></span></div></li>
+                <li><div class="node leaf" data-sel="baro"><i class="ic ic-chip"></i>Baro <span class="dot" id="st-baro" title="Health not reported"></span></div></li>
+                <li><div class="node leaf" data-sel="gnss"><i class="ic ic-sat"></i>GNSS <span class="dot" id="st-gnss" title="Not reported"></span></div></li>
+                <li><div class="node leaf" data-sel="mag"><i class="ic ic-compass"></i>Mag <span class="dot" id="st-mag" title="Health not reported"></span></div></li>
+              </ul>
+            </li>
+            <li><div class="node"><span class="tw"></span><i class="ic ic-folder"></i>Mission</div>
+              <ul>
+                <li><div class="node leaf" data-sel="wp:home"><i class="ic ic-home"></i>Home (H)</div></li>
+              </ul>
+            </li>
+          </ul>
+        </li>
+      </ul>
+    </aside>
+
     <aside id="props" class="panel">
       <div class="panel-head">PROPERTIES <span id="props-title">Vehicle</span></div>
       <div id="props-body"></div>
     </aside>
+    </div>
+  </main>
+
+  <!-- SETTINGS: OxiDeck's own settings, one card per group -->
+  <main id="settings-view" class="view" data-view="settings" hidden>
+    <div class="cards setcards">
+      <section class="card setcard">
+        <div class="panel-head">THEME</div>
+        <div class="card-body setfields">
+            <label class="rfield" title="System follows the computer's light or dark setting">Theme
+              <select id="opt-theme">
+                <option value="system">System</option>
+                <option value="dark">Dark: Glass cockpit</option>
+                <option value="light">Light: Sunlight</option>
+              </select>
+            </label>
+            <label class="rfield" title="High: every label and note at the full text contrast">Contrast
+              <select id="opt-contrast">
+                <option value="standard">Standard</option>
+                <option value="high">High</option>
+              </select>
+            </label>
+            <label class="rfield" title="The colour of what you select or set (cyan means a set value; amber and red are kept for cautions and warnings)">Accent
+              <select id="opt-accent">
+                <option value="standard">Standard</option>
+                <option value="blue">Blue</option>
+              </select>
+            </label>
+        </div>
+      </section>
+      <section class="card setcard">
+        <div class="panel-head">MAP</div>
+        <div class="card-body setfields">
+            <label class="rfield" title="Size limit of the tile cache; tiles in saved offline areas do not count and are never deleted by it">Cache limit, MB
+              <input id="map-limit" type="number" step="50" value="500">
+            </label>
+            <label class="rfield" title="A tile older than this is fetched again when the network is there; without it the old tile is still shown">Refresh after, days
+              <input id="map-expiry" type="number" step="1" value="30">
+            </label>
+            <label class="rfield" title="Off: the map uses the cache only (no tile request leaves the computer)"><input type="checkbox" id="map-network" checked> Use the network</label>
+            <span class="rfield map-use">Cached<b id="map-cache-use">-</b></span>
+            <button class="rbtn" id="map-clear" title="Delete the cached tiles (saved offline areas are kept)"><i class="ic ic-erase"></i><span>Clear cache</span></button>
+            <button class="rbtn" id="map-provs" title="Map providers: the bundled open sources, what their terms allow, and your own"><i class="ic ic-sliders"></i><span>Providers</span></button>
+            <label class="rfield" title="Where terrain heights come from (ground under the cursor and the vehicle, height above ground, the mission profile). Off: no terrain request leaves the computer">Terrain
+              <select id="map-terrain"><option value="off">Off</option></select>
+            </label>
+        </div>
+      </section>
+      <section class="card setcard">
+        <div class="panel-head">TRAFFIC (ADS-B)</div>
+        <div class="card-body setfields">
+            <label class="rfield" title="Warning: an aircraft this close horizontally and within the warning height (default 500 m)">Warn within, m
+              <input id="tr-warn_h_m" type="number" step="50" min="10" max="50000">
+            </label>
+            <label class="rfield" title="Warning height: |its altitude minus ours| (default 150 m). An unknown height counts as close">Warn height, m
+              <input id="tr-warn_v_m" type="number" step="10" min="5" max="5000">
+            </label>
+            <label class="rfield" title="Advisory: this close horizontally and within the advisory height (default 2000 m)">Advise within, m
+              <input id="tr-advise_h_m" type="number" step="100" min="10" max="50000">
+            </label>
+            <label class="rfield" title="Advisory height (default 300 m)">Advise height, m
+              <input id="tr-advise_v_m" type="number" step="10" min="5" max="5000">
+            </label>
+            <label class="rfield" title="Advisory also when the straight-line closest approach is this soon and passes within the warning distance (default 60 s)">Closing in, s
+              <input id="tr-cpa_time_s" type="number" step="5" min="0" max="600">
+            </label>
+            <span class="rfield" id="tr-error" hidden></span>
+        </div>
+      </section>
+      <section class="card setcard">
+        <div class="panel-head">ALERTS</div>
+        <div class="card-body setfields">
+            <label class="rfield" title="Caution chime (repeats every 15 s until acknowledged). The warning tone cannot be switched off: acknowledge the warning to silence it."><input type="checkbox" id="snd-on" checked> Caution sound</label>
+            <label class="rfield" title="Repeats of the caution chime; a new caution always chimes first at full level. The warning tone is always at full level.">Caution volume
+              <input id="snd-vol" type="range" min="20" max="100" step="5" value="60">
+            </label>
+            <label class="rfield" title="Spoken callouts after the tone, where the system has a voice: a warning's callout repeats until it is acknowledged"><input type="checkbox" id="snd-voice"> Voice</label>
+            <button class="rbtn" id="snd-test" title="Play the warning tone once"><i class="ic ic-power"></i><span>Test warning</span></button>
+            <button class="rbtn" id="snd-test-caution" title="Play the caution chime once"><i class="ic ic-power"></i><span>Test caution</span></button>
+        </div>
+      </section>
+      <section class="card setcard">
+        <div class="panel-head">BATTERY</div>
+        <div class="card-body setfields">
+            <label class="rfield" title="Per-cell caution voltage, used when the vehicle has no BAT_WARN_V">Cell caution, V
+              <input id="bat-warn" type="number" step="0.05" min="2.8" max="4.2" value="3.5">
+            </label>
+            <label class="rfield" title="Per-cell warning voltage, used when the vehicle has no BAT_CRIT_V">Cell warning, V
+              <input id="bat-crit" type="number" step="0.05" min="2.5" max="4.2" value="3.3">
+            </label>
+        </div>
+      </section>
+      <section class="card setcard">
+        <div class="panel-head">LIMITS</div>
+        <div class="card-body setfields">
+            <label class="rfield" title="Caution when the vehicle is armed and higher than this above home (0: off)">Height caution, m
+              <input id="lim-alt" type="number" step="10" min="0" max="10000" value="120">
+            </label>
+            <label class="rfield" title="Caution when the vehicle is armed and farther than this from home (0: off)">Distance caution, m
+              <input id="lim-dist" type="number" step="50" min="0" max="100000" value="500">
+            </label>
+        </div>
+      </section>
+      <section class="card setcard">
+        <div class="panel-head">REFERENCE</div>
+        <div class="card-body setfields">
+            <button class="rbtn" id="btn-abbrev" title="What the short names on the screen stand for"><i class="ic ic-folder"></i><span>Abbreviations</span></button>
+        </div>
+      </section>
+    </div>
   </main>
 
   <!-- PLAN: item list, NED plan view + height profile, item properties -->
@@ -682,6 +701,20 @@
     <span class="sb-item muted" id="sb-runtime">-</span>
     <span class="sb-item muted" id="sb-rate">0 Hz</span>
   </footer>
+
+  <!-- Emergency controls (MIL-STD-1472H 5.1.2.2.3.11, 5.1.2.2.3.12): on
+       every tab while the vehicle is (or was last seen) armed, at one fixed
+       place above the status bar. -->
+  <div id="emerg">
+    <button class="emerg-btn" id="em-land" hidden title="Land where it is (NAV_LAND)">LAND</button>
+    <button class="emerg-btn" id="em-rtl" hidden title="Return to launch (mode 6)">RETURN</button>
+    <!-- STOP MOTORS: its own place, away from Arm and Disarm, on FLY
+       always, on the other tabs while armed. Press and hold 0.6 s (Space / Enter held
+         on it the same); releasing earlier does nothing. -->
+    <button id="btn-stop" class="stopbtn" disabled title="STOP MOTORS: press and hold 0.6 s">
+      <span class="stop-fill"></span><b>STOP MOTORS</b><small id="stop-state">hold 0.6 s</small>
+    </button>
+  </div>
 
   <!-- Command results (app.js toast()). -->
   <div id="toasts" aria-live="polite"></div>

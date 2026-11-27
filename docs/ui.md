@@ -148,10 +148,13 @@ failsafe parameter today), and "NO LOW-BATTERY FAILSAFE" when
 
 `#pfd`, top left of the 3D view and the map: mode, arm state, battery
 (voltage, per cell, percentage) and link (LINK LOST mm:ss since the last
-data), then ALT (HOME), V/S, G/S, HDG, HOME, AGL, then the attitude: its
-size follows the window height (`--adi`, 112 px to 220 px), with
-a roll scale (0, 10, 20, 30, 45, 60°) and a pitch ladder (every 5°,
-numbers at 10 and 20°). The frame has no MSL altitude, so ALT is always
+data), then ALT (HOME), V/S, G/S, HDG, HOME, AGL in a three-column grid
+(`.hud-grid`, label over value), and beside them the attitude: its size
+follows the window height (`--adi`, 100 px to 150 px), with a roll scale
+(0, 10, 20, 30, 45, 60°) and a pitch ladder (every 5°, numbers at 10 and
+20°), and the vertical-speed scale (`#vs-scale`, `vsScale()`: zero in the
+middle, climb up, 5 m/s full scale, a mark per 1 m/s, a pointer on the
+right and a bar from zero; clamped at 5 m/s, the digits carry the value). The frame has no MSL altitude, so ALT is always
 above home; AGL (terrain) is the only other datum and is labelled.
 **ARMED** is a solid amber block with black text, in the PFD block and the
 status bar: a hazard that needs attention, not a warning (red stays for
@@ -168,7 +171,9 @@ the same state at the bottom.
            (data-tab values)       vehicle | mission | flight | log | settings
 #ribbon    .ribbon-page[data-page] one ribbon per tab
 main.view[data-view]               #vehicle-view | #mission-view | #workspace (flight) | #log-view
-#timeline                          event log + charts (CSS shows it on FLY only)
+main.view[data-view]               ... | #settings-view (settings)
+#timeline                          event log + charts (FLY only, while #app.tl-open)
+#emerg                             LAND, RETURN, STOP MOTORS (fixed, every tab)
 #statusbar                         always visible
 ```
 
@@ -180,8 +185,8 @@ and the arrangement did ([restructure-2026-11.md](restructure-2026-11.md)).
 
 `selectTab(name)` in `app.js` marks the tab and ribbon page, sets
 `#app[data-view]`, shows the matching `main.view` and hides the others.
-SETTINGS has its own ribbon but keeps the FLY workspace (its controls
-change the 3D view). Entering FLY passes `mission.route()` to the 3D
+SETTINGS has its own page (`#settings-view`, one card per group; its
+ribbon only says what the page is). Entering FLY passes `mission.route()` to the 3D
 view; entering PLAN or SETUP calls that module's `shown()`.
 
 Deep links: `index.html#setup`, `#setup/<page>` (for example
@@ -192,6 +197,47 @@ Deep links: `index.html#setup`, `#setup/<page>` (for example
 `#vehicle/logs` opens ANALYZE → Logs on the vehicle. Used for previews
 and screenshots.
 
+### Layout
+
+The owner's rule (2026-11-27): the flight view is the map or the 3D view,
+wide; everything else opens on demand. Every tab fits the window from the
+minimum size (`minWidth` 1024 px in `tauri.conf.json`) up, with no
+sideways scrolling:
+
+- **Header:** the brand text gives way below 1500 px (*prototype*) and
+  1366 px (the name; the theme toggle too, SETTINGS has it). When the lit
+  alerts (MASTER WARNING, MASTER CAUTION, the alert summary, all at the
+  28 px alert size) do not fit beside the tabs, `.title-right` wraps to a
+  line of its own; the header row is `auto`.
+- **Ribbon:** `.ribbon-page` wraps a group to a second line rather than
+  scrolling. FLY keeps one line from 1024 px: the source fields open from
+  *Source* (`#btn-source`, a pop-up `#source-pop`; the button shows the
+  choice, `sourceSummary()`), Follow went to the control bar and Clear
+  trail to Layers, and below 1366 px and 1100 px the critical buttons and
+  `#fly-why` get narrower.
+- **FLY:** `#workspace` is the view plus an optional side panel. In the
+  view: the PFD block top left; the view tools top right (`#viewtools`:
+  *Layers*, *Details*, *Timeline*, beside *Home view*); the control bar
+  bottom (camera, zoom, fit, *Follow*); the emergency group bottom right.
+  `#viewport` is a size container: below 1400 px of view width the
+  compass tape moves from the top centre to above the control bar, below
+  1450 px the control bar moves to the left, so neither runs under the PFD
+  block or the emergency group.
+- **Details** (`#details`, closed by default, `oxideck.view.details`): the
+  browser tree over the properties, 300 px, beside the view (the view
+  narrows; the 3D renderer and the map follow their size).
+- **Timeline** (closed by default, `oxideck.view.timeline`): `#app.tl-open`
+  adds its 240 px row. Closing it while paused returns to live.
+- **Emergency group** (`#emerg`, `emergency()` in `app.js`): fixed above
+  the status bar, bottom right (above the timeline when open). LAND and
+  RETURN show while a source is open and the vehicle is or was last seen
+  armed (or Stop motors is repeating), on every tab; STOP MOTORS shows
+  always on FLY and on the other tabs under the same condition. LAND and
+  RETURN send the same commands as the ribbon's (`send`, with their own
+  answers on the button).
+- **Removed:** the view cube (top right of the 3D view), at the owner's
+  request; *Home view*, the camera buttons and keys 1 to 3 remain.
+
 ### FLY
 
 - **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial` / `ble`,
@@ -201,12 +247,13 @@ and screenshots.
   and target in the pickers and in the status bar ("Connected · serial
   COM7") like one made by hand;
   `#source-port`, `#source-addr` or `#source-ble` (Bluetooth LE: the
-  Device list; there is no Scan button), `#btn-connect`), MOTORS (`#btn-arm`
+  Device list; there is no Scan button), all in the `#source-pop` pop-up
+  of `#btn-source`, and `#btn-connect`), MOTORS (`#btn-arm`
   behind the critical dialog, `#btn-disarm`), ACTIONS
   (`#btn-takeoff`, `#btn-land`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
-  `PositionHold`, `ReturnToLaunch`), VIEW (`#btn-follow`,
-  `#btn-clear-trail`).
+  `PositionHold`, `ReturnToLaunch`). `#btn-follow` is in the view's
+  control bar, `#btn-clear-trail` in Layers.
 - **ACTIONS and Stop motors.** *Take off* is enabled with a live link and
   the vehicle armed. *Land* and *Stop motors* stay enabled whenever a
   source is open and the vehicle was last seen armed, also while the link
@@ -224,11 +271,20 @@ and screenshots.
   1.5 s), up to 8 times, while the vehicle was last seen armed; each try
   says "sending (n), no acknowledgement yet".
   Every command result shows without hovering: a message under the title
-  bar (`#toasts`: accepted, refused with the reason, no answer) and the
-  button's state; the vehicle's answers are in the event log (the back
-  end logs them), and a refusal made before sending is logged by the UI.
-  **STOP MOTORS** (`#btn-stop`, bottom right of the 3D view and the map,
-  away from Arm and Disarm; solid red, white text) is guarded but fast:
+  bar (`#toasts`: accepted, refused with the reason, no answer; one per
+  command, a newer one replacing it; a refusal or no answer stays with a
+  *Dismiss* button until dismissed, `toast(text, level, {key, sticky})`)
+  and the button's state; the vehicle's answers are in the event log (the
+  back end logs them), and a refusal made before sending is logged by the
+  UI. A refusal by the vehicle (Denied, TemporarilyRejected, Failed)
+  carries the vehicle's reason: `bridge.js` keeps the STATUSTEXT lines of
+  severity warning or worse (MAV_SEVERITY 0..4) with their arrival time,
+  holds such an answer 250 ms for a line that follows the ACK, and
+  `OxiBridge.refusalReason(err)` returns the last one within 1 s of the
+  answer ("the vehicle says: ..."), else "the vehicle gave no reason; see
+  the event log and the pre-flight checklist (SETUP → Summary)".
+  **STOP MOTORS** (`#btn-stop`, in the emergency group `#emerg`, bottom
+  right, away from Arm and Disarm; solid red, white text) is guarded but fast:
   press and hold 0.6 s, a fill shows the progress, and releasing earlier
   does nothing; Space or Enter held on the focused button do the same.
   It then calls `OxiBridge.stopMotors` (Tauri `stop_motors`): the back end
@@ -261,10 +317,11 @@ and screenshots.
   `[hidden] { display: none !important; }`, so an element with `hidden`
   is hidden whatever `display` its class sets (`.rbtn` and `.rfield` are
   `display: flex`). Use the attribute, not `style.display`.
-- **Answers on the buttons:** Arm, Disarm and the mode buttons show the
-  vehicle's answer for 5 s (`send(cmd, btn, label)`, `showAnswers()`):
-  class `answer-ok` / `answer-bad` and the tooltip "Land: denied by the
-  vehicle". Otherwise the tooltip is the button's `data-tip`.
+- **Answers on the buttons:** Arm, Disarm, the mode buttons and the
+  emergency LAND / RETURN show the vehicle's answer (`send(cmd, btn,
+  label)`, `showAnswers()`): `answer-ok` for 5 s, `answer-bad` until the
+  button's next press, with the tooltip "Land: refused: denied by the
+  vehicle; ...". Otherwise the tooltip is the button's `data-tip`.
 - **Forced disarm:** when a Disarm comes back "denied by the vehicle"
   (`OxiBridge.denied`; Oxipilot refuses an unforced disarm in the air),
   a `confirm()` says the vehicle reports being in the air and that a forced
@@ -294,6 +351,7 @@ and screenshots.
 - **Timeline:** `history` holds the frames (`HISTORY_MAX` = 10 min at
   30 Hz); `live` / `cursor` select the frame shown (`shown()`); the
   slider, `#btn-live` and clicking an event (`seekTo`) move the cursor.
+  The timeline is closed by default (Layout above).
   The history is cleared when the source changes or time goes back.
 - **Status bar:** always from the newest frame, never from the cursor:
   link + source, mode (only if live and `reported.mode`), ARMED /
@@ -302,13 +360,21 @@ and screenshots.
   and `4S 3.95 V/cell` after it when `BAT_CELLS` sets the count; with
   `BAT_CELLS` 0 the vehicle counts the cells itself and does not report
   the count, so none is shown),
-  parameter download (`params_received` / `params_total`), source time,
+  parameter download (`params_received` / `params_total`, with ", about
+  N s left" once it has run 2 s: `paramsLeft()`, also in the advisory),
+  source time,
   frames per second.
 - **3D view, HUD, compass, horizon:** `redraw()`; values are blanked
   (`--`) and the instruments greyed (`stale` class) without a live link;
   position-derived numbers need `reported.position`.
-- **Keys** (FLY only, not while typing): 1 / 2 / 3 camera, F fit,
+- **Keys** (FLY only, not while typing): 1 / 2 / 3 camera, 4 map, F fit,
   H home.
+- **Camera moves** (`animateTo` in `viewport.js`): time-based, the larger
+  of the two angle changes sets the duration at a 60°/s peak (smoothstep,
+  40°/s mean), at least 0.6 s; the Chase follow turn is limited to 60°/s
+  (MIL-STD-1472H 5.2.1.1.3). The default camera is Free (owner's choice).
+- **Map scale and north** (`map.js`): a metric Leaflet scale bar bottom
+  left and a fixed "N ↑" mark (`.map-north`) under the view tools.
 - **Air traffic** (`ui/js/traffic.js`, back end `src-tauri/src/traffic.rs`):
   aircraft the vehicle forwards as MAVLink `ADSB_VEHICLE` (246), from its
   own ADS-B receiver. The back end keeps a table by ICAO address (fields
@@ -371,14 +437,15 @@ delegated `document` click for `#lv-open-saved` in Logs on the vehicle.
 
 ### SETTINGS
 
-THEME: *System / Dark / Light* (`#opt-theme`) and the accent (`#opt-accent`:
+A page of its own (`#settings-view`): one card per group, the fields of
+each in a wrapping row (`.setfields`); the ids did not change. THEME: *System / Dark / Light* (`#opt-theme`) and the accent (`#opt-accent`:
 standard or blue; orange went with the 2026-11 themes because amber means
 caution), both stored by `js/theme.js`; the MAP group
 (`ui/js/mapsettings.js`): cache limit, refresh age and *Use the network*
 (stored by the back end in `map.json`, written on change), cache usage,
 *Clear cache*, *Providers* (a dialog: the bundled providers with what their
 terms allow, and the user's own, added and edited there; [map.md](map.md)).
-Scene layers live in the 3D view's Layers menu (`#layers`, stored in
+Scene layers live in the FLY view's Layers menu (`#layers`, stored in
 `oxideck.view.layers`), which also holds the map's provider list and
 *Offline area…*. The map stores `oxideck.map.provider`, `oxideck.map.view`
 and `oxideck.view.map` (shown or not).

@@ -57,16 +57,16 @@ paragraph it rests on.
 
 | Area | Content |
 |---|---|
-| Title bar | Tabs in the order a pilot works: **SETUP**, **PLAN**, **FLY** (the start view), **ANALYZE**, **SETTINGS** (right: master warning / caution, the alert area, the theme toggle; scene layers are in the 3D view's Layers menu) |
-| Ribbon (FLY) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP, MAVLink Bluetooth LE), port, address or device, Connect · MOTORS: Arm (behind a dialog that shows mode, battery, GNSS and failsafes), Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after the same dialog) · ACTIONS: Take off (to the vehicle's `TKO_ALT_MAX`, asks first), Land · STOP MOTORS: on the view, bottom right, press and hold 0.6 s · MODE: Stabilize, AltHold, PosHold, Return · VIEW: Follow, Clear trail |
-| Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Mission (Home) |
-| Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the PLAN tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. **Map** (key 4): the vehicle, home, track and plan on a real map instead of the scene; tile provider and *Offline area…* in Layers ([docs/map.md](docs/map.md)). |
-| Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
-| Bottom: timeline (FLY) | Slider over the last 10 min; one **LIVE / PAUSED** toggle · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
+| Title bar | Tabs in the order a pilot works: **SETUP**, **PLAN**, **FLY** (the start view), **ANALYZE**, **SETTINGS** (right: master warning / caution, the alert area, the theme toggle). It fits from the minimum window (1024 px) up: the less used parts give way first, and lit alerts take a line of their own rather than cover the tabs |
+| Ribbon (FLY) | CONNECTION: *Source* (opens the source, MAVLink USB/serial, UDP or Bluetooth LE, with its port, address or device; the button shows the choice), Connect · MOTORS: Arm (behind a dialog that shows mode, battery, GNSS and failsafes), Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after the same dialog) · ACTIONS: Take off (to the vehicle's `TKO_ALT_MAX`, asks first), Land · MODE: Stabilize, AltHold, PosHold, Return. One line from 1024 px; no ribbon scrolls sideways |
+| FLY: 3D view and map (`ui/js/viewport.js`, `ui/js/map.js`) | The whole width. **Flight data** top left, always on: mode, arm state, battery, link, missing failsafes, then ALT, V/S, G/S, HDG, home distance and bearing, AGL in two rows, the attitude indicator and a vertical-speed scale (5 m/s full scale). **Control bar** at the bottom: *Chase* (behind the vehicle, turns with it, key 1), *Top* (north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3), *Map* (key 4), zoom, fit (F), *Follow*; wheel zooms, double click returns to the vehicle, H is the home view (the button top right). Camera moves turn at most 60°/s. **View tools** top right: *Layers* (remembered: grid, range rings, trail, height line, mission plan, *Clear trail*; map layer, air traffic, *Offline area…*; the instruments), *Details*, *Timeline*. The map has a scale bar and a north mark ([docs/map.md](docs/map.md)). **Emergency group** bottom right: STOP MOTORS (press and hold 0.6 s), and LAND and RETURN while the vehicle is or was last seen armed |
+| FLY: Details (side panel, closed by default) | The browser tree (Vehicle → Sensors, Mission → Home) and the properties of the selected item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
+| FLY: Timeline (closed by default) | Slider over the last 10 min; one **LIVE / PAUSED** toggle (closing the timeline returns to live) · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
+| Every tab while armed | LAND, RETURN and STOP MOTORS at the same place, bottom right, above the status bar |
 | SETUP tab | A menu on the left, one page at a time (`ui/js/vehicle.js`, remembered between runs), in the order a vehicle is set up: **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, estimator, core events, compliance), **Sensors** (accelerometer and gyro calibration), **Radio**, **Flight modes**, **Power** (later), **Motors**, **Ports**, **Safety** (failsafe chain), **Tuning**, **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters** (the full list, search, save). Screenshots, outdated (old VEHICLE tab): `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png` |
 | PLAN tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. Screenshot, outdated (old MISSION tab): `docs/screenshots/mission.png` |
 | ANALYZE tab | A menu: **Flight log**, an Oxipilot `.oxl` flight log from a file (overview of modes, the armed part and events; chart groups over a window to zoom and pan; cursor read-out; event list; decoded in the back end, no link to Oxipilot code, [docs/log-viewer.md](docs/log-viewer.md)), and **Logs on the vehicle** (list, download to `.oxl`). No MAVLink inspector yet. Screenshots, outdated (old LOG tab and VEHICLE → Logs): `docs/screenshots/log-viewer.png`, `docs/screenshots/vehicle-logs.png` |
-| SETTINGS tab | Ribbon only (the FLY workspace stays): theme accent; MAP: cache limit, refresh age, *Use the network*, cache usage, *Clear cache*, *Providers* (bundled open sources and your own), *Terrain* (the elevation provider, or off) |
+| SETTINGS tab | Its own page, one card per group: THEME (theme, contrast, accent); MAP: cache limit, refresh age, *Use the network*, cache usage, *Clear cache*, *Providers* (bundled open sources and your own), *Terrain* (the elevation provider, or off); TRAFFIC (ADS-B) distances; ALERTS (caution sound, volume, voice, tests); BATTERY and LIMITS cautions; *Abbreviations* |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
 What is wired, what is a design and what waits for the controller:
@@ -284,7 +284,7 @@ end stay as they are.
 | `src-tauri/tests/map.rs` | Tile math, provider files and user providers, the cache (expiry, eviction, offline areas), the offline planner and download, the map service from its cache without a network; one ignored test fetching one tile per bundled provider. |
 | `src-tauri/tests/flight_log.rs` | The log viewer: a real schema-25 SITL log against Oxipilot's `logdec` values, schema 24 and 25 layouts built frame by frame, unknown schemas refused, damage, frames before the header, repeated headers, the reduction and the cursor. |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
-| `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, SETUP pages, ANALYZE menu, status bar. |
+| `ui/index.html` | The page: title bar and tabs, ribbon, 3D view and instruments, the Details panel (browser tree, properties), timeline, emergency group, SETUP pages, SETTINGS page, ANALYZE menu, status bar. |
 | `ui/style.css` | The two themes (Glass cockpit, Sunlight) as tokens, and every component's style (ribbon, cards, motor and RC bars, alert area, primary flight data). |
 | `ui/js/theme.js` | The theme choice (System / Dark / Light) and the accent, stored; tells the views that keep colours to repaint. |
 | `ui/js/alerts.js` | The alert area in the title bar: warnings, cautions, advisories; master warning and master caution. |
@@ -296,7 +296,7 @@ end stay as they are.
 | `ui/js/osd.js` | SETUP → Video / OSD: the vehicle's analog OSD layout (MAVLink component 157) on a 30 x 16 character grid, drag and arrow keys, shown / hidden, video standard and font, Save. |
 | `ui/js/vehicle.js` | SETUP tab (and ANALYZE → Logs on the vehicle): board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
 | `ui/js/mission.js` | PLAN tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
-| `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes and view cube. |
+| `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes (moves at most 60°/s). |
 | `ui/js/terrain.js` | Terrain for the page: the HUD's AGL, ground heights for the map, the mission profile ([docs/map.md](docs/map.md#terrain-elevation)). |
 | `ui/js/map.js`, `ui/js/mapsettings.js` | FLY → Map (Leaflet): vehicle, home, track, plan, provider switcher, attribution, offline area panel; SETTINGS → MAP and the providers dialog. |
 | `ui/js/logview.js` | ANALYZE → Flight log: open / close, the overview, time axis and chart lanes on canvas, zoom and pan, cursor read-out, event list; asks the back end for reduced windows (`flight_log_*`). |
@@ -351,7 +351,9 @@ end stay as they are.
      ESC outputs only: on brushed outputs it does nothing, and the board
      file states the spin).
 
-  Changes go to the vehicle at once; *Save to the vehicle* stores them.
+  A choice is only staged (marked *changed*) until the card's *Save*
+  sends it; the vehicle applies a saved value at once, so the next test
+  shows it, and *Store and restart* keeps it across a restart.
   The frame tables are a copy of the vehicle's
   (`core_vehicle::Frame::geometry`); a self-check at start disables the
   section if a table is not a balanced frame.
@@ -374,7 +376,8 @@ end stay as they are.
   more than 300 us). The flight-mode switch has six slots (`RC_MODE1..6`)
   with their pulse ranges; the slot the switch is in is highlighted. Two
   functions on one channel are flagged: the vehicle refuses to arm.
-  Changes are live; *Save to the vehicle* stores them.
+  A found channel or a chosen slot is staged until the card's *Save*
+  sends it; *Store and restart* keeps it across a restart.
 - **Rates and expo**, SETUP → *Radio* → RATES AND EXPO: Manual (rate)
   mode turns the sticks into rotation rates; the curve shows the rate for
   every stick position (the dot is the stick now), from `ACRO_RATE`,
@@ -385,8 +388,8 @@ end stay as they are.
   the sides (level, upside down, nose up, nose down, left, right); hold
   the vehicle still on each, in any order, and the vehicle ticks it off
   (STATUSTEXT "accel cal 3/6: nose up done [x-x--x]"). At the end the
-  vehicle has written `ACC_OFF_*` / `ACC_SCALE_*`; the card reads them
-  back and offers *Save to the vehicle*.
+  vehicle has written `ACC_OFF_*` / `ACC_SCALE_*` and uses them; the card
+  reads them back and offers *Store and restart* to keep them.
 - **Gyro calibration**, SETUP → *Sensors*: the live body rates
   (`ATTITUDE` roll/pitch/yaw speed) and a *Calibrate gyro* button
   (`MAV_CMD_PREFLIGHT_CALIBRATION`, param1 1). Oxipilot measures the gyro

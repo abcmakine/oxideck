@@ -49,6 +49,16 @@ window.OxiMap = (function () {
       if (!L) return false;
       map = L.map(el, { zoomControl: false, minZoom: 1, maxZoom: 21, keyboard: false, worldCopyJump: true });
       map.attributionControl.setPrefix(false);
+      // Its scale and a north mark (MIL-STD-1472H 5.2.4.2, 5.2.1.1.4 a):
+      // the map is always north up, so the mark is fixed.
+      L.control.scale({ metric: true, imperial: false, position: "bottomleft", maxWidth: 160 }).addTo(map);
+      const north = document.createElement("div");
+      north.className = "overlay map-north";
+      north.title = "North is up: the map is not rotated";
+      north.textContent = "N ↑";
+      el.appendChild(north);
+      // The side panel and the timeline open and close beside it.
+      new ResizeObserver(() => { if (visible) map.invalidateSize(); }).observe(el);
       // Attribution links open outside the app (the view must not navigate).
       const ac = map.attributionControl.getContainer();
       ac.addEventListener("click", (e) => {
@@ -289,6 +299,18 @@ window.OxiMap = (function () {
       expectTerrain = withT ? terrainId() : null;
       pollStatus();
     }
+    // Time left of a running download (MIL-STD-1472H 5.1.2.1.6.8.2), from
+    // the rate since it started; said once it has run 2 s.
+    let runStart = null;
+    function timeLeft(s) {
+      if (s.state !== "running") { runStart = null; return ""; }
+      const now = performance.now();
+      if (!runStart || s.done < runStart.done) runStart = { t: now, done: s.done };
+      const el = (now - runStart.t) / 1000, n = s.done - runStart.done;
+      if (el < 2 || n <= 0) return ", estimating the time left";
+      const left = Math.round((s.total - s.done) / (n / el));
+      return ", about " + (left >= 120 ? Math.round(left / 60) + " min" : left + " s") + " left";
+    }
     async function pollStatus() {
       clearTimeout(poll);
       if (panel.hidden) return;
@@ -305,7 +327,7 @@ window.OxiMap = (function () {
         const label = { running: "Downloading", done: "Done", cancelled: "Cancelled", failed: "Stopped", idle: "" }[s.state] +
           (s.provider && !provider(s.provider) ? " (terrain)" : "");
         panel.querySelector("#mo-count").textContent = label + ": " + s.done.toLocaleString() + " of " + s.total.toLocaleString() +
-          " (" + s.fetched + " fetched, " + s.skipped + " already cached, " + s.failed + " failed, " + fmtBytes(s.bytes) + ")" +
+          " (" + s.fetched + " fetched, " + s.skipped + " already cached, " + s.failed + " failed, " + fmtBytes(s.bytes) + ")" + timeLeft(s) +
           (s.message ? " - " + s.message : "");
         panel.querySelector("#mo-cancel").hidden = !running;
         const st = panel.querySelector("#mo-start");

@@ -34,8 +34,8 @@
   let paramMap = {};
   const pv = (name) => (name in paramMap ? paramMap[name] : null);
 
-  const view = window.OxiViewport.create($("scene"), $("viewcube"), { arrow: $("offscreen"), scale: $("gridscale"),
-    overlays: "#pfd > :not([hidden]), #compass:not([hidden]), #viewcube, #view-home, #traffic-list:not([hidden]), #navbar, #layers:not([hidden]), #gridscale, #replay-banner:not([hidden]), #btn-stop, #warn-strip:not([hidden])" });
+  const view = window.OxiViewport.create($("scene"), { arrow: $("offscreen"), scale: $("gridscale"),
+    overlays: "#pfd > :not([hidden]), #compass:not([hidden]), #view-home, #traffic-list:not([hidden]), #navbar, #viewtools, #layers:not([hidden]), #gridscale, #replay-banner:not([hidden]), #emerg:not([hidden]), #warn-strip:not([hidden])" });
   const charts = window.OxiCharts.create($("charts"));
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
@@ -73,6 +73,29 @@
   $("btn-follow").classList.add("active");
 
   // ---------- helpers ----------
+  // Vertical speed scale (#vs-scale): 10 units per m/s, zero at 60, climb
+  // up, clamped at 5 m/s (the digits carry the value beyond that).
+  function vsScale(v) {
+    const el = $("vs-scale");
+    el.classList.toggle("stale", v == null);
+    const c = v == null ? 0 : Math.max(-5, Math.min(5, v));
+    const y = 60 - c * 10;
+    $("vs-ptr").setAttribute("d", "M21 " + y.toFixed(1) + "l9 -5v10z");
+    $("vs-bar").setAttribute("y", Math.min(60, y).toFixed(1));
+    $("vs-bar").setAttribute("height", Math.abs(60 - y).toFixed(1));
+  }
+  // Time left of the parameter download (MIL-STD-1472H 5.1.2.1.6.8.2),
+  // from the rate since it started; said once it has run 2 s.
+  let paramLoad = null; // { t, n, total }
+  function paramsLeft(f) {
+    const pr = f.params_received, pt = f.params_total;
+    if (!(f.source !== "none" && pt > 0 && pr < pt)) { paramLoad = null; return ""; }
+    const now = performance.now();
+    if (!paramLoad || pr < paramLoad.n || pt !== paramLoad.total) paramLoad = { t: now, n: pr, total: pt };
+    const el = (now - paramLoad.t) / 1000, n = pr - paramLoad.n;
+    if (el < 2 || n <= 0) return "";
+    return ", about " + Math.max(1, Math.round((pt - pr) / (n / el))) + " s left";
+  }
   const fmtTime = (us) => {
     const s = us / 1e6, m = Math.floor(s / 60);
     return String(m).padStart(2, "0") + ":" + (s - m * 60).toFixed(1).padStart(4, "0");
@@ -144,7 +167,7 @@
       if (limits.dist_m > 0 && rep(f, "horizontal") && d > limits.dist_m) a.push({ key: "lim-dist", level: "caution", text: "Distance " + d.toFixed(0) + " m from home: over the " + limits.dist_m + " m limit" });
     }
     if (f.source !== "none" && f.params_total > 0 && f.params_received < f.params_total) {
-      a.push({ key: "params", level: "advisory", text: "Parameters loading " + f.params_received + "/" + f.params_total + ": commands wait" });
+      a.push({ key: "params", level: "advisory", text: "Parameters loading " + f.params_received + "/" + f.params_total + paramsLeft(f) + ": commands wait" });
     }
     return a;
   }
@@ -305,6 +328,7 @@
     for (const id of ["hud", "compass", "horizon"]) $(id).classList.toggle("stale", !on);
     $("hud-alt").textContent = pos ? alt.toFixed(1) : "--";
     $("hud-vs").textContent = pos ? (-f.vel_ned_mps[2]).toFixed(1) : "--";
+    vsScale(pos ? -f.vel_ned_mps[2] : null);
     $("hud-hdg").textContent = on ? String(Math.round(hdg(f.yaw_rad))).padStart(3, "0") : "---";
     $("hud-gs").textContent = hpos ? Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]).toFixed(1) : "--";
     // Home is the origin of the local frame: distance, and the bearing to fly back.
@@ -376,6 +400,8 @@
     const TIP = { "btn-takeoff": "Take off: the vehicle climbs to its TKO_ALT_MAX (asks first)", "btn-land": "Land where it is (NAV_LAND)",
       "btn-stop": STOP_TIP };
     const reasons = new Map(); // reason -> button names
+    $("em-land").disabled = !!whyEmerg;
+    emergency();
     for (const id of ["btn-takeoff", "btn-land", "btn-stop"]) {
       const b = $(id);
       b.disabled = !!why[id];
@@ -393,7 +419,7 @@
     // Parameter download on connect: commands wait until it is complete.
     const pt = lf.params_total, pr = lf.params_received;
     const sp = $("sb-params");
-    sp.textContent = pt > 0 ? (pr < pt ? "loading " + pr + "/" + pt : pt + " loaded") : lf.source === "none" ? "-" : "waiting";
+    sp.textContent = pt > 0 ? (pr < pt ? "loading " + pr + "/" + pt + paramsLeft(lf) : pt + " loaded") : lf.source === "none" ? "-" : "waiting";
     sp.className = pt > 0 && pr >= pt ? "ok" : lf.source === "none" ? "" : "warn";
   }
 
@@ -449,8 +475,7 @@
   function selectTab(name) {
     document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
     document.querySelectorAll(".ribbon-page").forEach((p) => p.classList.toggle("active", p.dataset.page === name));
-    // SETTINGS changes the 3D scene, so it keeps the FLY workspace.
-    const v = name === "settings" ? "flight" : name;
+    const v = name;
     $("app").dataset.view = v;
     if (v === "flight") { view.setMission(mission.route()); mapView.setMission(mission.route()); }
     if (name === "settings") mapSettings.refresh();
@@ -460,6 +485,7 @@
     // ANALYZE shows the log viewer or the vehicle's logs (its own menu).
     if (v === "log" && !$("lv-main").hidden) logview.shown(); else logview.hidden();
     if (v === "log" && $("lv-main").hidden) vehicle.shown();
+    emergency();
   }
   // Leaving SETUP with staged card edits asks first (vehicle.leaveOk).
   for (const t of document.querySelectorAll(".tab")) {
@@ -495,7 +521,7 @@
   const answers = new Map(); // button -> { text, ok, until }
   function showAnswers() {
     const now = performance.now();
-    for (const b of document.querySelectorAll("#ribbon .rbtn[data-tip]")) {
+    for (const b of document.querySelectorAll("#ribbon .rbtn[data-tip], #emerg .emerg-btn[data-tip]")) {
       const a = answers.get(b);
       const fresh = a && a.until > now;
       if (a && !fresh) answers.delete(b);
@@ -517,7 +543,7 @@
     // Sent, then answered (MIL-STD-1472H 5.12.4.4): the button shows that
     // the command is out until the vehicle's answer (or no answer) comes.
     lastCmdAt = performance.now();
-    toast(label + ": sent, waiting for the vehicle's acknowledgement", "");
+    toast(label + ": sent, waiting for the vehicle's acknowledgement", "", { key: label });
     if (btn) {
       answers.set(btn, { text: label + ": sent, waiting for the vehicle's acknowledgement", ok: null, until: Infinity });
       showAnswers();
@@ -532,14 +558,19 @@
       if (!err || window.OxiBridge.isVehicleAnswer(err)) showAnswerTime(lastCmdAt - t0);
       else if (err === window.OxiBridge.noAnswer) showAnswerTime(null);
       if (!(retry && err === window.OxiBridge.noAnswer && armedLatch && lastFrame && lastFrame.source !== "none" && n < RETRY_MAX)) break;
-      toast(label + ": sending (" + (n + 1) + "), no acknowledgement yet", "warn");
+      toast(label + ": sending (" + (n + 1) + "), no acknowledgement yet", "warn", { key: label });
     }
     if (err && window.OxiBridge.kind === "tauri") console.warn(err);
+    // A refusal by the vehicle carries its reason (its STATUSTEXT) or what
+    // to do next (MIL-STD-1472H 5.1.2.1.6.11, 5.1.2.1.7.8).
+    const reason = err ? window.OxiBridge.refusalReason(err) : "";
+    const result = err ? (err === window.OxiBridge.noAnswer ? "no answer (timeout)" : "refused: " + err) + (reason ? "; " + reason : "") : "accepted by the vehicle";
     if (btn) {
-      answers.set(btn, { text: label + ": " + (err || "accepted by the vehicle"), ok: !err, until: performance.now() + ANSWER_SHOW_MS });
+      // A refusal stays on the button until its next press (5.1.2.1.7.13).
+      answers.set(btn, { text: label + ": " + result, ok: !err, until: err ? Infinity : performance.now() + ANSWER_SHOW_MS });
       showAnswers();
     }
-    toast(label + ": " + (err ? (err === window.OxiBridge.noAnswer ? "no answer (timeout)" : "refused: " + err) : "accepted by the vehicle"), err ? "warn" : "ok");
+    toast(label + ": " + result, err ? "warn" : "ok", { key: label, sticky: !!err });
     if (err && !window.OxiBridge.isVehicleAnswer(err)) {
       addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: " + err }]);
     }
@@ -552,15 +583,36 @@
     b.textContent = ms == null ? "none (timeout)" : Math.round(ms) + " ms";
     b.className = ms == null ? "bad" : ms > 1000 ? "warn" : "";
   }
-  // A short message under the title bar for each command result.
-  function toast(text, level) {
+  // A short message under the title bar for each command result. With
+  // `key` (the command's label) a newer message for the same command
+  // replaces the older one. A `sticky` one (a refusal, no answer) stays
+  // until it is dismissed or replaced (MIL-STD-1472H 5.1.2.1.7.13); the
+  // event log keeps every result as well.
+  const TOAST_MS = 6000, TOASTS_MAX = 5;
+  function toast(text, level, opt) {
+    const o = opt || {};
     const box = $("toasts");
+    if (o.key) for (const old of [...box.children]) if (old.dataset.key === o.key) old.remove();
     const t = document.createElement("div");
-    t.className = "toast " + (level || "");
-    t.textContent = text;
+    t.className = "toast " + (level || "") + (o.sticky ? " sticky" : "");
+    if (o.key) t.dataset.key = o.key;
+    if (o.sticky) {
+      t.setAttribute("role", "alert");
+      const span = document.createElement("span");
+      span.textContent = text;
+      const x = document.createElement("button");
+      x.className = "toast-x";
+      x.textContent = "Dismiss";
+      x.title = "Dismiss this message (the event log keeps it)";
+      x.addEventListener("click", () => t.remove());
+      t.append(span, x);
+    } else {
+      t.textContent = text;
+      setTimeout(() => t.remove(), TOAST_MS);
+    }
     box.appendChild(t);
-    while (box.children.length > 4) box.removeChild(box.firstChild);
-    setTimeout(() => t.remove(), 6000);
+    // Too many: the oldest passing message goes first, a sticky one last.
+    while (box.children.length > TOASTS_MAX) (box.querySelector(".toast:not(.sticky)") || box.firstChild).remove();
   }
   // The state the critical dialogs show (js/dialog.js).
   function stateRows() {
@@ -603,7 +655,7 @@
   // (MIL-STD-1472H 5.7.19.5.4.1, 5.7.19.5.4.2).
   const restartRefused = (label) => {
     if (!armedLatch) return false;
-    toast(label + ": not sent, the vehicle is armed. Land and disarm first.", "warn");
+    toast(label + ": not sent, the vehicle is armed. Land and disarm first.", "warn", { key: label, sticky: true });
     addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: vehicle armed (land and disarm first)" }]);
     return true;
   };
@@ -745,6 +797,22 @@
       rows: stateRows() }).then((ok) => { if (ok) send({ kind: "takeoff", heightM: h }, $("btn-takeoff"), "Take off"); });
   });
   $("btn-land").addEventListener("click", () => send({ kind: "land" }, $("btn-land"), "Land"));
+  // The emergency group (#emerg): the same commands as the FLY ribbon's
+  // Land and Return, on every tab while the vehicle is or was last seen
+  // armed; STOP MOTORS with it, always on FLY.
+  $("em-land").dataset.tip = "Land where it is (NAV_LAND)";
+  $("em-rtl").dataset.tip = "Return to launch (mode 6)";
+  $("em-land").addEventListener("click", () => send({ kind: "land" }, $("em-land"), "Land"));
+  $("em-rtl").addEventListener("click", () => send({ kind: "mode", mode: "ReturnToLaunch" }, $("em-rtl"), MODE_LABEL.ReturnToLaunch || "Return"));
+  function emergency() {
+    const lf = lastFrame;
+    const armed = !!(lf && lf.source !== "none" && armedLatch) || !!(flyStatus && flyStatus.stopping_motors);
+    const fly = $("app").dataset.view === "flight";
+    $("em-land").hidden = !armed;
+    $("em-rtl").hidden = !armed;
+    $("btn-stop").hidden = !fly && !armed;
+    $("emerg").hidden = $("em-land").hidden && $("btn-stop").hidden;
+  }
   // Stop motors: guarded but fast. Press and hold for STOP_HOLD_MS (the
   // fill shows the progress); releasing earlier does nothing. Space or
   // Enter held on the focused button do the same. No dialog: it must work
@@ -778,7 +846,7 @@
   async function stopFire() {
     $("btn-stop").classList.remove("holding");
     const err = await window.OxiBridge.stopMotors();
-    toast("Stop motors: " + (err || "forced disarm sent; repeating until the vehicle reports disarmed"), err ? "bad" : "warn");
+    toast("Stop motors: " + (err || "forced disarm sent; repeating until the vehicle reports disarmed"), err ? "bad" : "warn", { key: "Stop motors", sticky: !!err });
     if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "Stop motors not sent: " + err }]);
     flyTick();
   }
@@ -801,6 +869,45 @@
     view.follow = !view.follow; $("btn-follow").classList.toggle("active", view.follow);
   });
   $("btn-clear-trail").addEventListener("click", () => { view.clearTrail(); mapView.clearTrail(); });
+  // Side panel and timeline: closed by default so the view has the screen;
+  // the choice is kept on this computer.
+  function setDetails(on) {
+    $("details").hidden = !on;
+    $("btn-details").setAttribute("aria-expanded", String(on));
+    store("oxideck.view.details", on ? "1" : "0");
+  }
+  function setTimeline(on) {
+    // Closing it returns to live: the history is browsed in the timeline.
+    if (!on && !live) setLive(true);
+    $("app").classList.toggle("tl-open", on);
+    $("btn-timeline").setAttribute("aria-expanded", String(on));
+    store("oxideck.view.timeline", on ? "1" : "0");
+  }
+  $("btn-details").addEventListener("click", () => setDetails($("details").hidden));
+  $("details-close").addEventListener("click", () => setDetails(false));
+  $("btn-timeline").addEventListener("click", () => setTimeline(!$("app").classList.contains("tl-open")));
+  try {
+    setDetails(localStorage.getItem("oxideck.view.details") === "1");
+    setTimeline(localStorage.getItem("oxideck.view.timeline") === "1");
+  } catch (e) { setDetails(false); setTimeline(false); }
+  // The source fields open from one button; it shows the choice.
+  const SOURCE_SHORT = { mavlink: "UDP", serial: "USB", ble: "BLE" };
+  function sourceSummary() {
+    const k = $("source-select").value;
+    const t = k === "serial" ? $("source-port").value : k === "ble" ? ($("source-ble").selectedOptions[0] || {}).text || "" : $("source-addr").value;
+    $("source-sum").textContent = SOURCE_SHORT[k] + (t && !/^(no |not |scanning)/.test(t) ? " " + t.split(" · ")[0] : "");
+  }
+  function sourcePop(on) {
+    $("source-pop").hidden = !on;
+    $("btn-source").setAttribute("aria-expanded", String(on));
+    if (!on) sourceSummary();
+  }
+  $("btn-source").addEventListener("click", (e) => { e.stopPropagation(); sourcePop($("source-pop").hidden); });
+  $("source-pop").addEventListener("click", (e) => e.stopPropagation());
+  document.addEventListener("click", () => { if (!$("source-pop").hidden) sourcePop(false); });
+  window.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("source-pop").hidden) sourcePop(false); });
+  for (const id of ["source-select", "source-port", "source-ble", "source-addr"]) $(id).addEventListener("change", sourceSummary);
+  setInterval(sourceSummary, 1500); // the port list follows plugging
   $("view-home").addEventListener("click", () => view.home());
   // ---------- 3D view: camera modes, layers, instruments ----------
   const camButtons = document.querySelectorAll("#navbar [data-cam]");
@@ -812,7 +919,7 @@
   function setMap(on) {
     mapView.show(on);
     traffic.redraw();
-    for (const id of ["scene", "viewcube", "view-home", "gridscale"]) $(id).hidden = on;
+    for (const id of ["scene", "view-home", "gridscale"]) $(id).hidden = on;
     if (on) $("offscreen").hidden = true;
     $("btn-map").classList.toggle("active", on);
     if (on) camButtons.forEach((x) => x.classList.remove("active")); else markCam(camera3d);
@@ -839,9 +946,10 @@
       else if (n === "fit") target.fit();
     });
   }
-  $("btn-layers").addEventListener("click", (e) => { e.stopPropagation(); $("layers").hidden = !$("layers").hidden; });
+  const setLayers = (on) => { $("layers").hidden = !on; $("btn-layers").setAttribute("aria-expanded", String(on)); };
+  $("btn-layers").addEventListener("click", (e) => { e.stopPropagation(); setLayers($("layers").hidden); });
   $("layers").addEventListener("click", (e) => e.stopPropagation());
-  document.addEventListener("click", () => { $("layers").hidden = true; });
+  document.addEventListener("click", () => setLayers(false));
   const LAYERS = ["grid", "rings", "trail", "dropline", "mission", "hud", "compass", "horizon"];
   const sceneOpts = () => {
     const o = {};

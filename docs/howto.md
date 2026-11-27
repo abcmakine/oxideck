@@ -306,7 +306,7 @@ So the stub is a fake **`window.__TAURI__`** with two functions, defined
 | Fake | Used by `bridge.js` for |
 |---|---|
 | `__TAURI__.event.listen(name, cb)` | `"telemetry"`, `"gcs-events"`, `"status-text"`, `"command-result"`; `cb` receives `{ payload }` |
-| `__TAURI__.core.invoke(cmd, args)` | Every command. Ticketed ones (`arm`, `disarm`, `force_disarm`, `set_mode`, `reboot_oxiboot`, `reboot_rom_loader`, `save_params`, `calibrate_gyro`, `calibrate_accel`, `motor_test`) must return a number, then emit a `command-result` with that `id` (or the bridge says "no answer" after 4 s). `event_backlog` → array, `params` → `ParamEntry[]`, `serial_ports` → string array, `select_source`, `request_params`, `set_param` → anything. A thrown value is the refusal text. |
+| `__TAURI__.core.invoke(cmd, args)` | Every command. Ticketed ones (`arm`, `disarm`, `force_disarm`, `set_mode`, `takeoff`, `reboot_oxiboot`, `reboot_rom_loader`, `save_params`, `calibrate_gyro`, `calibrate_accel`, `motor_test`) must return a number, then emit a `command-result` with that `id` (or the bridge says "no answer" after 4 s). `event_backlog` → array, `params` → `ParamEntry[]`, `serial_ports` → string array, `select_source`, `request_params`, `set_param` → anything. A thrown value is the refusal text. |
 
 To simulate the vehicle's echo of a `set_param`, change the value **and
 increment `updates`** of that entry; the live-write flow waits for the
@@ -316,8 +316,17 @@ The stub below was run against the current UI: it connects, fills the
 Radio cards, and a mode-slot change goes through pending → echo →
 unsaved; with `__TAURI__.vehicle.armed = true` and
 `__TAURI__.outcomes.disarm = "Denied"` the Disarm button offers a forced
-disarm, and `__TAURI__.status([...])` delivers a STATUSTEXT burst. Save it
-as `stub-bridge.js`:
+disarm, and `__TAURI__.status([...])` delivers a STATUSTEXT burst
+(`__TAURI__.status(["PreArm: no position"], 4)` at severity warning, sent
+within 1 s of a refused command, becomes that refusal's reason). It also
+answers the SETUP pages PR 39 gave a card Save: **Video / OSD** (`osd_layout`
+returns a complete component 157 with three elements, `osd_place` packs and
+returns the value, `osd_request` and `osd_set` accept; the elements are
+`__TAURI__.osd`) and **Board alignment** (`BRD_*` parameters,
+`board_mounting_check` echoes the four values, `align_start` waits for
+pose 2, `align_pose2` / `align_level_only` give a small solution at once,
+`align_cancel`, `align_status`). `vehicle.vz` sets the vertical speed (NED,
+negative is a climb) for the V/S scale. Save it as `stub-bridge.js`:
 
 ```js
 // Fake Tauri for OxiDeck UI tests: load before js/bridge.js.
@@ -328,7 +337,7 @@ window.__TAURI__ = (function () {
   let ticket = 0;
   let source = "none";
   // Change these from the console to put the UI into a state.
-  const vehicle = { armed: false, battery_v: 15.8, battery_pct: 0, battery_cells: 4, battery: true, battery_known: false };
+  const vehicle = { armed: false, battery_v: 15.8, battery_pct: 0, battery_cells: 4, battery: true, battery_known: false, vz: 0 };
   const outcomes = {}; // command -> outcome, e.g. { disarm: "Denied" }; default Accepted
   const P = (name, value) => ({ name, value, index: 0, count: 0, updates: 1 });
   const params = [
@@ -340,6 +349,7 @@ window.__TAURI__ = (function () {
     P("OUT1_FUNC", -1), P("OUT2_FUNC", -1), P("OUT3_FUNC", -1), P("OUT4_FUNC", -1),
     P("RATE_RP_P", 0.15), P("RATE_RP_I", 0.2), P("RATE_RP_D", 0.003), P("RATE_Y_P", 0.2), P("RATE_Y_I", 0.1),
     P("GYRO_LPF_HZ", 60), P("GYRO_DLPF_HZ", 30), P("THR_HOVER", 0.5), // the Tuning section
+    P("BRD_ROT", 0), P("BRD_ROLL_OFF", 0), P("BRD_PITCH_OFF", 0), P("BRD_YAW_OFF", 0), // SETUP -> Board alignment
   ];
   let linkTarget = "";
   params.forEach((p, i) => { p.index = i; p.count = params.length; });
@@ -347,7 +357,7 @@ window.__TAURI__ = (function () {
     time_us: Math.round(performance.now() * 1000), source, link: source === "none" ? "Disconnected" : "Connected",
     armed: vehicle.armed, mode: "Stabilize", phase: "Unknown",
     roll_rad: 0.1 * Math.sin(performance.now() / 1000), pitch_rad: 0, yaw_rad: 0,
-    pos_ned_m: [0, 0, -2], vel_ned_mps: [0, 0, 0], battery_v: vehicle.battery_v, battery_pct: vehicle.battery_pct, battery_cells: vehicle.battery_cells,
+    pos_ned_m: [0, 0, -2], vel_ned_mps: [0, 0, vehicle.vz], battery_v: vehicle.battery_v, battery_pct: vehicle.battery_pct, battery_cells: vehicle.battery_cells,
     rc_ok: true, rc_channels: Array(16).fill(1500), rc_count: 16, rate_rps: [0, 0, 0],
     motor_out: [1000, 1000, 1000, 1000, 0, 0, 0, 0], rc_lq_pct: 100, gnss_sats: 0,
     vehicle_critical: false, logging: true, params_received: params.length, params_total: params.length,
@@ -356,10 +366,31 @@ window.__TAURI__ = (function () {
   });
   setInterval(() => emit("telemetry", frame()), 33);
   // STATUSTEXT goes out as its own event, every line in order.
-  const status = (texts) => emit("status-text", texts.map((text) => ({ time_us: 0, severity: 6, text })));
+  const status = (texts, severity) => emit("status-text", texts.map((text) => ({ time_us: 0, severity: severity === undefined ? 6 : severity, text })));
   setInterval(() => { if (source !== "none") status(["Oxipilot ready, reset: power-on"]); }, 1000);
-  const ticketed = ["arm", "disarm", "force_disarm", "set_mode", "reboot_oxiboot", "reboot_rom_loader", "save_params",
+  const ticketed = ["arm", "disarm", "force_disarm", "set_mode", "takeoff", "reboot_oxiboot", "reboot_rom_loader", "save_params",
     "calibrate_gyro", "calibrate_accel", "motor_test"];
+  // SETUP -> Video / OSD: MAVLink component 157. Position = shown (1 << 10) | row << 5 | col.
+  const pos = (shown, col, row) => (shown ? 1024 : 0) | (row << 5) | col;
+  const fp = (width) => ({ anchor: "Left", width, above: 0, below: 0 });
+  const osdEl = (name, label, sample, width, value) => ({ name, label, sample, width, value, stored: value });
+  const osd = [
+    osdEl("OSD_NAME_POS", "Craft name", "OXIPILOT", 8, pos(true, 11, 1)),
+    osdEl("OSD_BATV_POS", "Pack voltage", "16.4V", 5, pos(true, 1, 14)),
+    osdEl("OSD_RSSI_POS", "Link quality", "LQ 100", 6, pos(true, 23, 14)),
+  ];
+  const decode = (v) => ({ shown: (v & 1024) !== 0, col: v & 31, row: (v >> 5) & 31 });
+  const osdLayout = () => ({
+    component: 157, state: source === "none" ? "NotRequested" : "Complete", received: osd.length + 3, total: osd.length + 3,
+    status: 2, status_text: "running", video: 0, font: 0, rows: 16, mismatch: null,
+    elements: osd.map((e, index) => ({ name: e.name, index, value: e.value, updates: 1, position: decode(e.value), drawn_row: decode(e.value).row,
+      info: { label: e.label, sample: e.sample, footprint: fp(e.width), known: true }, unsaved: e.value !== e.stored })),
+    unsaved: osd.filter((e) => e.value !== e.stored).map((e) => e.name),
+    params: [{ name: "OSD_STATUS", value: 2 }, { name: "OSD_VIDEO", value: 0 }, { name: "OSD_FONT", value: 0 }].concat(osd.map((e) => ({ name: e.name, value: e.value }))),
+  });
+  // SETUP -> Board alignment: the two-pose tool, answered at once.
+  let align = { stage: "Idle", message: "", progress: 0, seconds_left: 0, old: null, pose1_deg: null, solution: null };
+  const mounting = () => ({ rot: params.find((p) => p.name === "BRD_ROT").value, roll_deg: 0, pitch_deg: 0, yaw_deg: 0 });
   async function invoke(cmd, args) {
     console.log("invoke", cmd, args);
     if (ticketed.includes(cmd)) {
@@ -383,12 +414,37 @@ window.__TAURI__ = (function () {
         p.value = args.value; p.updates += 1; // the vehicle's echo
         return null;
       }
+      case "osd_layout": return osdLayout();
+      case "osd_request": return null;
+      case "osd_place": { // returns the packed value sent
+        const e = osd.find((x) => x.name === args.name);
+        if (!e) throw "unknown OSD element " + args.name;
+        e.value = pos(args.shown, Math.max(0, Math.min(29, args.col)), Math.max(0, Math.min(15, args.row)));
+        return e.value;
+      }
+      case "osd_set": return null;
+      case "board_mounting_check": return { rot: args.rot, roll_deg: args.roll, pitch_deg: args.pitch, yaw_deg: args.yaw };
+      case "align_start": align = { ...align, stage: "WaitPose2", message: "Raise the nose about 30 degrees and hold it", old: mounting(), pose1_deg: [0.4, -0.2] }; return null;
+      case "align_pose2":
+      case "align_level_only":
+        align = { ...align, stage: "Solved", message: "", solution: { mounting: { rot: 0, roll_deg: 0.4, pitch_deg: -0.2, yaw_deg: 0 },
+          forward_change_deg: 0, confirm_forward: false, pose_angle_deg: cmd === "align_pose2" ? 31 : 0 } }; return null;
+      case "align_cancel": align = { ...align, stage: "Idle", message: "", solution: null }; return null;
+      case "align_status": return align;
       default: throw "stub: no command " + cmd;
     }
   }
-  return { core: { invoke }, event: { listen: async (name, cb) => { (listeners[name] = listeners[name] || []).push(cb); return () => {}; } }, emit, status, vehicle, outcomes };
+  return { core: { invoke }, event: { listen: async (name, cb) => { (listeners[name] = listeners[name] || []).push(cb); return () => {}; } }, emit, status, vehicle, outcomes, osd };
 })();
 ```
+
+The stub does not answer `fly_status`, `traffic_settings`, `map_*`, the
+log commands or `ble_scan`: they come back as "stub: no command ..." (the
+map then has no tiles, Take off says `TKO_ALT_MAX` is not read). Open
+`index.html#setup/osd` or `index.html#setup/sensors` (Board alignment) and
+press *Connect* first (or connect from the FLY ribbon). Turn the sound off
+in a test page (`OxiSound.set({ on: false, voice: false })`); a raised
+warning still sounds until it is acknowledged.
 
 The checklist card and the Logs section poll `preflight` and `log_status`:
 add `case "preflight": return { state, ready, items: [...] };` and
