@@ -1,0 +1,74 @@
+# OxiDeck UI and MIL-STD-1472H
+
+OxiDeck's user interface is checked against **MIL-STD-1472H**, *Department of
+Defense Design Criteria Standard: Human Engineering* (Distribution Statement
+A, approved for public release). Where 1472H says nothing, the colour and
+alerting practice of FAA AC 25-11B applies. Where the two conflict, 1472H
+wins.
+
+The table gives each requirement's paragraph, a short paraphrase (in our
+own words, not the standard's), its status, and where it is met in the code.
+Status values:
+
+- **meets**: the UI already did this.
+- **fixed**: changed by the PR that added this page.
+- **open**: not met yet, or not reviewed yet.
+- **n/a**: does not apply to a ground station.
+
+A UI change that rests on a requirement cites its paragraph in a code
+comment and updates its row here.
+
+## Reviewed requirements
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.2.2.7 | Characters reach a 6:1 contrast ratio against their background | meets | `ui/style.css` colour tokens (every text pair is 6:1 or more) |
+| 5.2.2.7 c | The user can raise the contrast | fixed | SETTINGS → Contrast: High puts every label and note at full text contrast (`ui/js/theme.js`, `[data-contrast="high"]` in `ui/style.css`) |
+| 5.7.3.5.1 | A visual warning flashes red at 3 to 5 Hz, 50 % duty | fixed | MASTER WARNING flashes at 4 Hz, 50 %, while unacknowledged (`ui/style.css`) |
+| 5.7.3.5.1.1 | Flashing warning text alternates between two intensities and stays readable | fixed | the flash is between two reds over a small area; the text never disappears |
+| 5.7.3.5.1.2 | All flashing warnings share one flash clock | fixed | one CSS animation for every warning element (`ui/js/alerts.js` header) |
+| 5.7.3.6 | Warning and caution text subtends 8.7 to 17.4 mrad at the longest viewing distance | fixed | `--fs-alert: 28px` (capital of about 20 px, 5.2 mm at 96 dpi, which is 8.7 mrad at 600 mm) for MASTER WARNING, the alert summary and the warning strip |
+| 5.7.3.7.1 | Listed warnings and cautions are grouped by level | fixed | the alert list shows Warning, Caution and Advisory groups |
+| 5.7.3.7.2 | The user can sort the list by priority or by time | fixed | an "Order" choice in the alert list: by level, newest first, oldest first |
+| 5.3.1.8 | Non-critical sounds can be turned off | meets | SETTINGS → Alerts turns the caution chime off; the warning tone cannot be turned off there, only acknowledged |
+| 5.3.1.9 | When non-critical sound is off, the screen says so | fixed | a "CAUTION SOUND OFF" badge in the header (`#snd-off-badge`) |
+| 5.3.2.1.5.2 | An acknowledged warning sound comes back after a set time if the condition remains | fixed | `REARM_MS` = 60 s while the vehicle is armed (`ui/js/alerts.js`) |
+| 5.3.2.2.3.5, 5.3.3.2.2.5, 5.3.5.11 | Volume control cannot make a warning inaudible; full level returns automatically | fixed | warnings always play at full level; the volume control sets cautions only, cannot go below 20 %, and each new caution's first chime is at full level (`ui/js/sound.js`) |
+| 5.3.2.6 | After a top-priority message, lower messages wait | fixed | no caution sound while a warning is unacknowledged (`ui/js/alerts.js`) |
+| 5.3.5.1 | A spoken warning follows an alerting tone | fixed | speech follows the tone and never replaces it (`ui/js/sound.js`) |
+| 5.3.5.9 | A critical spoken warning repeats until acknowledged | fixed | a warning's phrase repeats until acknowledged (`ui/js/sound.js`) |
+| 5.1.3.1.17 | Touch targets are large enough and separated | fixed | confirmation-dialog buttons (`ui/js/dialog.js`) at 60 px, about 15 mm at 96 dpi (`.cd-btns .btn`); ribbon buttons were already 60 px high |
+| 5.1.3.11.1.8.2 | A reference of abbreviations is easy to reach | fixed | SETTINGS → Reference → Abbreviations dialog (`#abbrev-dlg`) |
+| 5.12.4.4 | When the system answers with a delay, the control shows the command is out and then its result | fixed | a command button shows "sent, waiting" (dashed accent border, `.answer-wait`) until the vehicle accepts, refuses or does not answer (`ui/js/app.js` `send`) |
+| 5.12.3.4.12.1, 5.12.2.2.4.1 | A mode change the operator did not make is made known | fixed | an advisory "Mode changed by the vehicle: A → B" until acknowledged; arming, disarming and changes within 5 s of a command sent from OxiDeck are not reported (`ui/js/app.js` `modeWatch`) |
+| 5.7.2, 5.7.3 (operating limits; table XXXV) | Approaching a hazard is cautioned | fixed | SETTINGS → Limits: height above home (default 120 m) and distance from home (default 500 m) raise a caution while armed; 0 turns one off (`ui/js/app.js`) |
+| 5.7.3 (two senses) | Warnings are both seen and heard | meets | the alert area with MASTER WARNING/CAUTION, plus the tone and speech (since the themes PR) |
+| 5.1.1 (critical controls guarded) | A critical control cannot be used by accident | meets | arming and stop motors go through a confirmation dialog (since the themes PR) |
+
+## Not reviewed yet (open)
+
+The review stopped before reaching these sections. They are open until a
+later PR fills in their rows:
+
+- 5.1.2 control/display integration (beyond the command feedback above).
+- 5.1.3 information system controls, beyond the two rows above: menus,
+  data entry, error messages, undo.
+- 5.2.1 and the rest of 5.2.2: display layout, colour coding rules in full,
+  flicker, scales (5.2.4).
+- 5.4 labeling: wording, abbreviations used on screen against the reference,
+  label character sizes.
+- 5.7.19 software safety.
+- 5.12 remote and automated systems, beyond the three rows above: latency
+  display, loss of link, automation levels, video.
+
+## Not applicable
+
+Ground vehicles (5.6), maintainability (5.9), workstation and physical
+environment (5.10, 5.11), weapons (5.13), valves (5.14), habitability (5.15)
+and anthropometry (5.8) concern hardware and spaces, not this UI.
+
+## Not verified
+
+The changes were checked in a browser with the stubbed bridge (`docs/howto.md`),
+in both themes. They were not tried in the Tauri app, on a tablet, with sound
+on real speakers, or against a live vehicle.

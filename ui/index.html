@@ -30,6 +30,9 @@
       <span id="source-badge" class="badge" hidden>BROWSER PREVIEW: no data source</span>
       <!-- Master warning / caution (js/alerts.js): lit while an alert of that
            level is unacknowledged; a press acknowledges them. -->
+      <!-- Shown while the caution sound is off (MIL-STD-1472H 5.3.1.9); the
+           warning tone cannot be switched off. -->
+      <span id="snd-off-badge" class="badge snd-off" hidden title="Caution chime off (SETTINGS → ALERTS). The warning tone always sounds.">CAUTION SOUND OFF</span>
       <button id="master-warning" class="master mw" hidden title="Unacknowledged warning: press to acknowledge">&#9650; MASTER WARNING</button>
       <button id="master-caution" class="master mc" hidden title="Unacknowledged caution: press to acknowledge">&#9670; MASTER CAUTION</button>
       <!-- The one alert area: a steady summary; the list opens on a press. -->
@@ -186,6 +189,12 @@
               <option value="light">Light: Sunlight</option>
             </select>
           </label>
+          <label class="rfield" title="High: every label and note at the full text contrast">Contrast
+            <select id="opt-contrast">
+              <option value="standard">Standard</option>
+              <option value="high">High</option>
+            </select>
+          </label>
           <label class="rfield" title="The colour of what you select or set (cyan means a set value; amber and red are kept for cautions and warnings)">Accent
             <select id="opt-accent">
               <option value="standard">Standard</option>
@@ -236,12 +245,13 @@
       </div>
       <div class="rgroup">
         <div class="rbtns">
-          <label class="rfield" title="Warning tone (repeats until acknowledged) and caution chime"><input type="checkbox" id="snd-on" checked> Sound</label>
-          <label class="rfield">Volume
-            <input id="snd-vol" type="range" min="0" max="100" step="5" value="60">
+          <label class="rfield" title="Caution chime (repeats every 15 s until acknowledged). The warning tone cannot be switched off: acknowledge the warning to silence it."><input type="checkbox" id="snd-on" checked> Caution sound</label>
+          <label class="rfield" title="Repeats of the caution chime; a new caution always chimes first at full level. The warning tone is always at full level.">Caution volume
+            <input id="snd-vol" type="range" min="20" max="100" step="5" value="60">
           </label>
-          <label class="rfield" title="Spoken callouts for new warnings and cautions, where the system has a voice"><input type="checkbox" id="snd-voice"> Voice</label>
-          <button class="rbtn" id="snd-test" title="Play the warning tone once"><i class="ic ic-power"></i><span>Test</span></button>
+          <label class="rfield" title="Spoken callouts after the tone, where the system has a voice: a warning's callout repeats until it is acknowledged"><input type="checkbox" id="snd-voice"> Voice</label>
+          <button class="rbtn" id="snd-test" title="Play the warning tone once"><i class="ic ic-power"></i><span>Test warning</span></button>
+          <button class="rbtn" id="snd-test-caution" title="Play the caution chime once"><i class="ic ic-power"></i><span>Test caution</span></button>
         </div>
         <div class="rlabel">ALERTS</div>
       </div>
@@ -255,6 +265,23 @@
           </label>
         </div>
         <div class="rlabel">BATTERY</div>
+      </div>
+      <div class="rgroup">
+        <div class="rbtns">
+          <label class="rfield" title="Caution when the vehicle is armed and higher than this above home (0: off)">Height caution, m
+            <input id="lim-alt" type="number" step="10" min="0" max="10000" value="120">
+          </label>
+          <label class="rfield" title="Caution when the vehicle is armed and farther than this from home (0: off)">Distance caution, m
+            <input id="lim-dist" type="number" step="50" min="0" max="100000" value="500">
+          </label>
+        </div>
+        <div class="rlabel">LIMITS</div>
+      </div>
+      <div class="rgroup">
+        <div class="rbtns">
+          <button class="rbtn" id="btn-abbrev" title="What the short names on the screen stand for"><i class="ic ic-folder"></i><span>Abbreviations</span></button>
+        </div>
+        <div class="rlabel">REFERENCE</div>
       </div>
     </div>
   </section>
@@ -294,16 +321,16 @@
       <div id="pfd">
       <div id="hud">
         <div class="pfd-state">
-          <div><span>MODE</span><b id="pfd-mode">-</b></div>
-          <div><span>ARM</span><b id="pfd-arm" class="stale">?</b></div>
-          <div><span>BATT</span><b id="pfd-batt">-</b></div>
-          <div><span>LINK</span><b id="pfd-link">-</b></div>
+          <div title="Flight mode the vehicle reports"><span>MODE</span><b id="pfd-mode">-</b></div>
+          <div title="Armed state: ARMED means the motors can spin"><span>ARM</span><b id="pfd-arm" class="stale">?</b></div>
+          <div title="Battery: voltage, per cell, percentage"><span>BATT</span><b id="pfd-batt">-</b></div>
+          <div title="Data link to the vehicle"><span>LINK</span><b id="pfd-link">-</b></div>
         </div>
         <div class="pfd-fs" id="pfd-fs" hidden title="What the vehicle does on its own (SETUP → Safety); a missing one is said here plainly"></div>
         <div class="hud-row" title="Altitude above home (the vehicle's local frame)"><span>ALT (HOME)</span><b id="hud-alt">0.0</b><small>m</small></div>
-        <div class="hud-row"><span>V/S</span><b id="hud-vs">0.0</b><small>m/s</small></div>
-        <div class="hud-row"><span>G/S</span><b id="hud-gs">0.0</b><small>m/s</small></div>
-        <div class="hud-row"><span>HDG</span><b id="hud-hdg">000</b><small>°</small></div>
+        <div class="hud-row" title="Vertical speed: climb positive"><span>V/S</span><b id="hud-vs">0.0</b><small>m/s</small></div>
+        <div class="hud-row" title="Ground speed"><span>G/S</span><b id="hud-gs">0.0</b><small>m/s</small></div>
+        <div class="hud-row" title="Heading, degrees clockwise from north"><span>HDG</span><b id="hud-hdg">000</b><small>°</small></div>
         <div class="hud-row" title="Distance and bearing from the vehicle to home"><span>HOME</span><b id="hud-home">0</b><small id="hud-homedir">m</small></div>
         <div class="hud-row" id="hud-agl-row" title="Height above ground from the terrain model"><span>AGL</span><b id="hud-agl">-</b><small>m</small></div>
       </div>
@@ -664,6 +691,44 @@
     <div class="dlg-box">
       <div class="panel-head">MAP PROVIDERS <button class="mo-x" id="mp-close" title="Close (Escape)">✕</button></div>
       <div id="mp-body" class="dlg-body"></div>
+    </div>
+  </div>
+
+  <!-- SETTINGS -> REFERENCE -> Abbreviations (MIL-STD-1472H 5.1.3.11.1.8.2) -->
+  <div id="abbrev-dlg" class="dlg" hidden>
+    <div class="dlg-box">
+      <div class="panel-head">ABBREVIATIONS <button class="mo-x" id="abbrev-close" title="Close (Escape)">✕</button></div>
+      <div class="dlg-body abbrev">
+        <dl>
+          <dt>ADS-B</dt><dd>Automatic Dependent Surveillance-Broadcast: aircraft that report their own position</dd>
+          <dt>AGL</dt><dd>Above ground level (from the terrain model)</dd>
+          <dt>ALT (HOME)</dt><dd>Altitude above the home point</dd>
+          <dt>AltHold</dt><dd>Altitude hold mode</dd>
+          <dt>ARM</dt><dd>Armed state: the motors can spin</dd>
+          <dt>BATT</dt><dd>Battery</dd>
+          <dt>BLE</dt><dd>Bluetooth Low Energy</dd>
+          <dt>CPA</dt><dd>Closest point of approach (traffic)</dd>
+          <dt>CRSF</dt><dd>Crossfire, a radio-control receiver protocol</dd>
+          <dt>DFU</dt><dd>Device firmware update (USB)</dd>
+          <dt>ESC</dt><dd>Electronic speed controller (one per motor)</dd>
+          <dt>GCS</dt><dd>Ground control station: this program</dd>
+          <dt>GNSS</dt><dd>Global navigation satellite system (GPS and others)</dd>
+          <dt>G/S</dt><dd>Ground speed</dd>
+          <dt>HDG</dt><dd>Heading, degrees clockwise from north</dd>
+          <dt>IMU</dt><dd>Inertial measurement unit (gyroscope and accelerometer)</dd>
+          <dt>MSL</dt><dd>Mean sea level</dd>
+          <dt>NED</dt><dd>North, east, down: the vehicle's local frame</dd>
+          <dt>OSD</dt><dd>On-screen display in the video</dd>
+          <dt>PFD</dt><dd>Primary flight data: the block at the top left of FLY</dd>
+          <dt>PosHold</dt><dd>Position hold mode</dd>
+          <dt>RC</dt><dd>Radio control: the pilot's transmitter and its receiver</dd>
+          <dt>SBUS</dt><dd>A radio-control receiver protocol</dd>
+          <dt>UART</dt><dd>A serial port on the flight controller</dd>
+          <dt>UDP</dt><dd>A network link (MAVLink over the network)</dd>
+          <dt>V/S</dt><dd>Vertical speed, climb positive</dd>
+          <dt>VTX</dt><dd>Video transmitter</dd>
+        </dl>
+      </div>
     </div>
   </div>
 </div>

@@ -39,7 +39,19 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 | [docs/map.md](docs/map.md) | The map: providers and what their terms allow, the tile cache, offline areas, user providers, terrain elevation (ground heights, AGL, the mission profile's clearance check) |
 | [docs/roadmap.md](docs/roadmap.md) | What is wired, what is a design and what waits for the controller |
 | [docs/plan-ble-crazyflie.md](docs/plan-ble-crazyflie.md) | Plan: Bluetooth LE to a Crazyflie 2.1+ running Oxipilot, MAVLink tunnelled in CRTP, a commanded take-off / hover / land with Stop motors and the heartbeat as keep-alive (take-off on board since 2026-11-19), later gamepad flight (the device's numbers are in `ble-profiles/crazyflie-2.toml`) |
+| [docs/ui-mil-std-1472.md](docs/ui-mil-std-1472.md) | Which human-engineering requirements of MIL-STD-1472H the UI meets, which it does not yet, and where in the code |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | CLA, clean-room rules, PR gates |
+
+## Human-engineering standard
+
+The UI is designed and checked against **MIL-STD-1472H**, *Human Engineering*
+(US Department of Defense, Distribution Statement A, approved for public
+release). It covers controls, displays, alerts and sound, labels, and
+remotely operated systems. Where 1472H says nothing, the colour and alerting
+practice of FAA AC 25-11B (electronic flight displays) applies. Where the two
+conflict, 1472H wins. The paragraph-by-paragraph status is in
+[docs/ui-mil-std-1472.md](docs/ui-mil-std-1472.md). A UI change cites the
+paragraph it rests on.
 
 ## Screen layout
 
