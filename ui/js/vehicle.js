@@ -221,8 +221,7 @@ window.OxiVehicle = (function () {
       [RC_ROLE, "RC receiver", RC_BITS], [3, "GPS", 1 << 4], [4, "VTX control", (1 << 5) | (1 << 6)]];
     // [RC_PROTO code, label, SERn_ALLOW bit]
     const RC_PROTOS = [[1, "CRSF / ExpressLRS", 1 << 2], [2, "SBUS", 1 << 3]];
-    const pending = {};       // parameter name -> chosen value, not yet sent
-    let portMsg = "";
+    const pending = {};       // parameter name -> staged value, not yet sent (every editing card)
 
     function ports() {
       const n = [1, 2, 3, 4, 5, 6].filter((i) => params["SER" + i + "_ALLOW"] > 0);
@@ -241,12 +240,12 @@ window.OxiVehicle = (function () {
             opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
           }
         }
-        h += '<div class="prow"><span>UART' + i + (name in pending ? " *" : "") +
+        h += '<div class="prow"><span>UART' + i + mark(name) +
           '</span><select class="portsel" data-name="' + name + '">' + opts + "</select></div>";
       }
       h += "</div>";
-      h += saveRow();
-      h += '<div class="pnote">Choose what is plugged into each port; only what the port can carry is listed (pins on the board, inverter, MCU). The receiver protocol is in the Radio section. Choices apply after the vehicle restarts; the vehicle is refused if it is armed. The vehicle reports the result as STATUSTEXT "ports ..." on the BOARD AND FIRMWARE card.</div>';
+      h += cardBar("vh-ports");
+      h += '<div class="pnote">Choose what is plugged into each port; only what the port can carry is listed (pins on the board, inverter, MCU). The receiver protocol is in the Radio section. Nothing is sent until <i>Save and reboot</i>: it writes the choices, waits for the vehicle to confirm each, then stores them and the vehicle restarts to apply them; the vehicle refuses them while it is armed. The vehicle reports the result as STATUSTEXT "ports ..." on the BOARD AND FIRMWARE card.</div>';
       return h;
     }
 
@@ -360,11 +359,11 @@ window.OxiVehicle = (function () {
       const fcur = val("FRAME_TYPE") >= 0 ? val("FRAME_TYPE") : 0;
       let fopts = "";
       FRAMES.forEach(([name], i) => { fopts += '<option value="' + i + '"' + (fcur === i ? " selected" : "") + ">" + name + "</option>"; });
-      h += '<div class="mthr"><span>Frame</span><select id="m-frame" class="mselect-frame">' + fopts + "</select>" +
-        (unsaved.has("FRAME_TYPE") ? "<span>applies after <i>Save to the vehicle</i> (the vehicle restarts)</span>" : "") + "</div>";
+      h += '<div class="mthr"><span>Frame' + mark("FRAME_TYPE") + '</span><select id="m-frame" class="mselect-frame">' + fopts + "</select>" +
+        (unsaved.has("FRAME_TYPE") ? "<span>applies after <i>Store and restart</i></span>" : "") + "</div>";
       h += '<ol class="msteps"><li>Hold an output\'s button below and watch which motor turns.</li>' +
         "<li>Click that motor in the picture" + (lastSpun ? " (now: <b>M" + lastSpun + "</b>)" : "") + ".</li>" +
-        "<li>If it turned against the arrow, tick <i>reversed</i>. Then save and reboot. <i>Reversed</i> only acts on outputs that carry digital ESC commands; on brushed outputs it does nothing and the board file states the spin.</li></ol>";
+        "<li>If it turned against the arrow, tick <i>reversed</i>. <i>Save</i> sends the changes (test again to check them), <i>Store and restart</i> keeps them. <i>Reversed</i> only acts on outputs that carry digital ESC commands; on brushed outputs it does nothing and the board file states the spin.</li></ol>";
       h += frameSvg(byPos);
       if (outs.some((k) => val("OUT" + k + "_FUNC") === -1)) {
         h += '<div class="pnote">An output set to -1 follows the motor order in the board file, which OxiDeck cannot read: the picture shows its guess for those. ' +
@@ -386,7 +385,7 @@ window.OxiVehicle = (function () {
       }
       h += '<div class="mthr"><span>Test throttle</span><input type="range" id="m-thr" min="1" max="100" value="' + throttlePct +
         '"' + (propsOff ? "" : " disabled") + '><b id="m-thr-v">' + throttlePct + " %</b></div>";
-      h += '<div class="mrow mhead"><span>Output</span><span>Test</span><span>Motor</span><span>Direction</span></div>';
+      h += '<div class="mrow mhead"><span>Output</span><span>Test</span><span>Motor</span><span>Direction' + mark("MOT_REV") + "</span></div>";
       for (const k of outs) {
         const name = "OUT" + k + "_FUNC";
         const cur = outCode(k);
@@ -394,79 +393,165 @@ window.OxiVehicle = (function () {
         for (const [code, label] of pos) {
           opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
         }
-        h += '<div class="mrow' + (lastSpun === k ? " last" : "") + '"><b>M' + k + (unsaved.has(name) ? " *" : "") + "</b>" +
+        h += '<div class="mrow' + (lastSpun === k ? " last" : "") + '"><b>M' + k + mark(name) + "</b>" +
           '<button class="spinbtn' + (spinning === k ? " on" : "") + '" data-out="' + k + '"' + (propsOff ? "" : " disabled") + ">Hold to spin</button>" +
           '<select class="mselect" data-name="' + name + '">' + opts + "</select>" +
           '<label class="mrev"><input type="checkbox" class="revbox" data-bit="' + (k - 1) + '"' + (rev & (1 << (k - 1)) ? " checked" : "") + "> reversed</label></div>";
       }
-      h += liveSave();
-      h += '<div class="pnote">Changes take effect at once, so the next test shows them; <i>Save to the vehicle</i> stores them (the vehicle restarts). The direction goes to the ESCs as DShot commands; nothing is written into the ESCs. ' +
+      h += cardBar("vh-motors") + liveSave();
+      h += '<div class="pnote">Changes are sent with <i>Save</i>; the vehicle applies them at once, so the next test shows them. <i>Store and restart</i> keeps them across a restart. The direction goes to the ESCs as DShot commands; nothing is written into the ESCs. ' +
         (motorMsg ? esc(motorMsg) : "") + "</div>";
       return h;
     }
 
-    // Gives output `k` the motor at `pos`; the output that had it gets k's
-    // old motor, so the assignment stays one output per motor.
-    // Motor settings go to the vehicle at once (it applies them while
-    // disarmed), so the next test shows the change; "Save" stores them.
-    // A change is shown as asked until the vehicle's PARAM_VALUE answer
-    // arrives; then the vehicle's value is shown, and a value other than
-    // the one asked for is reported as refused.
+    // ---------- card edits: staged, written by the card's Save ----------
+    // A card control only stages its value in `pending` (MIL-STD-1472H
+    // 5.1.3.11.1.1 user pacing, 5.1.3.11.1.4 explicit completion action);
+    // nothing goes to the vehicle on change. The card's Save checks every
+    // staged value against its range first (5.1.3.11.1.5) and is disabled
+    // while one is invalid; then it writes each (PARAM_SET), waits for the
+    // vehicle's PARAM_VALUE answer and shows, per parameter, "confirmed",
+    // "refused" or "no answer" (5.1.3.11.1.2). Revert drops the card's
+    // staged values (5.1.3.11.1.9). A confirmed value is live on the
+    // vehicle but not stored (`unsaved`, "*"): "Store and restart" stores.
     const unsaved = new Set();
-    const liveReq = {};       // name -> { want, base, sent, at }
+    const liveReq = {};       // name -> { want, base, at }: written, answer awaited
+    const results = {};       // name -> { s: "ok" | "refused" | "noanswer" | "error", t }
+    const cardMsg = {};       // card id -> outcome of its last Save / Revert
+    const busyCard = {};      // card id -> true while its Save runs
     let liveMsg = "";
     const LIVE_WAIT_MS = 2500;
+    // Which parameters each card edits (its Save and Revert act on these).
+    const CARD_PARAMS = {
+      "vh-ports": (n) => /^SER\d_FUNC$/.test(n),
+      "vh-rcproto": (n) => n === "RC_PROTO",
+      "vh-modes": (n) => /^RC_(ARM|MODE|RTL|KILL)_CH$|^RC_MAP_|^RC_MODE\d$/.test(n),
+      "vh-rates": (n) => /^ACRO_/.test(n),
+      "vh-tuning": (n) => TUNING_FIELDS.some(([f]) => f === n),
+      "vh-motors": (n) => /^(FRAME_TYPE|MOT_REV|OUT\d_FUNC)$/.test(n),
+      "vh-vtx": (n) => /^VTX_/.test(n),
+    };
+    // Applied only at the next boot: Save also stores, and the vehicle restarts.
+    const REBOOT_CARDS = { "vh-ports": true, "vh-rcproto": true };
     const updatesOf = (name) => { const p = plist.find((x) => x.name === name); return p ? p.updates || 0 : 0; };
-    const vehicleValue = (name) => { const p = plist.find((x) => x.name === name); return p ? Number(p.value) : undefined; };
-    function sendLive(name, v) {
-      // Out of the parameter's range (js/parammeta.js): refused here, never sent.
-      const bad = paramRangeError(name, v);
-      if (bad) { liveMsg = bad; key = ""; render(); return; }
-      const old = liveReq[name];
-      liveReq[name] = { want: v, base: old ? old.base : updatesOf(name), sent: (old ? old.sent : 0) + 1, at: Date.now() };
-      params[name] = v;
-      liveMsg = "";
-      window.OxiBridge.setParam(name, v).then((err) => {
-        if (!err) return;
-        delete liveReq[name];
-        const was = vehicleValue(name);
-        if (was === undefined) delete params[name]; else params[name] = was;
-        liveMsg = name + ": " + err;
-        key = ""; render();
-      });
+    const same = (a, b) => Math.fround(Number(a)) === Math.fround(Number(b));
+    // Stages a value; one equal to the vehicle's is no change.
+    function stage(name, v) {
+      if (name in params && same(v, params[name])) delete pending[name];
+      else pending[name] = v;
+      delete results[name];
     }
-    // Settles the writes the vehicle has answered; called with each new
+    const cardPending = (id) => Object.keys(pending).filter((n) => CARD_PARAMS[id](n));
+    const cardErrors = (id) => cardPending(id).map((n) => paramRangeError(n, Number(pending[n]))).filter(Boolean);
+    // After a field's label: "changed" in words (not only colour,
+    // 5.1.3.1.16), the reason a value cannot be saved, the vehicle's answer.
+    function mark(name) {
+      let h = unsaved.has(name) ? " *" : "";
+      if (name in pending) {
+        h += ' <em class="pchg">changed</em>';
+        const bad = paramRangeError(name, Number(pending[name]));
+        if (bad) h += ' <small class="perr">' + esc(bad.replace(/; not sent$/, "")) + "</small>";
+      }
+      const r = results[name];
+      if (name in liveReq) h += ' <small class="pres">waiting for the vehicle...</small>';
+      else if (r) h += ' <small class="pres' + (r.s === "ok" ? " ok" : " bad") + '">' + esc(r.t) + "</small>";
+      return h;
+    }
+    // Save / Revert and the pending count, once per editing card.
+    function cardBar(id) {
+      const n = cardPending(id).length;
+      const bad = cardErrors(id).length;
+      const busy = !!busyCard[id];
+      const why = busy ? "writing, waiting for the vehicle's answers..."
+        : !n ? "" : bad ? "Save is blocked: " + bad + (bad > 1 ? " values are" : " value is") + " not valid (reason next to the field)"
+          : !linked() ? "Save needs the link to the vehicle" : "";
+      return '<div class="porthead cardbar"><button class="btn primary csave" data-card="' + id + '"' + (n && !bad && !busy && linked() ? "" : " disabled") + ">" +
+        (REBOOT_CARDS[id] ? "Save and reboot" : "Save") + (n ? " (" + n + ")" : "") + "</button>" +
+        '<button class="btn crevert" data-card="' + id + '"' + (n && !busy ? "" : " disabled") + ">Revert</button> <span>" +
+        esc([n ? n + (n > 1 ? " changes" : " change") + " pending, not sent" : "no changes pending", why, cardMsg[id] || ""].filter(Boolean).join(" · ")) + "</span></div>";
+    }
+    async function saveCard(id) {
+      const names = cardPending(id);
+      if (!names.length || busyCard[id] || cardErrors(id).length || !linked()) return false;
+      if (id === "vh-motors") stopSpin();
+      busyCard[id] = true;
+      cardMsg[id] = "";
+      key = ""; render();
+      for (const name of names) {
+        const v = Number(pending[name]);
+        delete results[name];
+        liveReq[name] = { want: v, base: updatesOf(name), at: Date.now() };
+        const err = await window.OxiBridge.setParam(name, v);
+        if (err) { delete liveReq[name]; results[name] = { s: "error", t: "not sent: " + err }; }
+      }
+      key = ""; render();
+      // settleLive() files the answers (every new list, twice a second); a
+      // dropped link empties liveReq.
+      while (names.some((n) => n in liveReq)) await new Promise((r) => setTimeout(r, 100));
+      busyCard[id] = false;
+      const ok = names.filter((n) => results[n] && results[n].s === "ok").length;
+      cardMsg[id] = ok + " of " + names.length + " confirmed by the vehicle";
+      if (REBOOT_CARDS[id]) {
+        if (ok < names.length) cardMsg[id] += "; nothing stored, no restart";
+        else {
+          const err = await window.OxiBridge.saveParams();
+          if (err) cardMsg[id] += "; not stored: " + err;
+          else {
+            cardMsg[id] = "saved; the vehicle restarts and applies them";
+            unsaved.clear(); accelDone = false; accelBusy = false; gyroBusy = false;
+          }
+        }
+      }
+      key = ""; shownHtml["vh-rates"] = null; shownHtml["vh-tuning"] = null; render();
+      return cardPending(id).length === 0;
+    }
+    function revertCard(id) {
+      for (const n of cardPending(id)) delete pending[n];
+      for (const n of Object.keys(results)) if (CARD_PARAMS[id](n)) delete results[n];
+      cardMsg[id] = "reverted to the vehicle's values";
+      key = ""; shownHtml["vh-rates"] = null; shownHtml["vh-tuning"] = null; render();
+    }
+    document.addEventListener("click", (e) => {
+      const t = e.target;
+      if (!t || !t.classList) return;
+      if (t.classList.contains("csave")) saveCard(t.dataset.card);
+      if (t.classList.contains("crevert")) revertCard(t.dataset.card);
+    });
+    // Files the vehicle's answers to a Save; called with each new
     // parameter list and twice a second (for the ones never answered).
+    // `params` always holds the vehicle's values; staged ones are in `pending`.
     function settleLive() {
       let changed = false;
       for (const [name, r] of Object.entries(liveReq)) {
         const p = plist.find((x) => x.name === name);
-        if (p && (p.updates || 0) - r.base >= r.sent) {
+        if (p && (p.updates || 0) - r.base >= 1) {
           delete liveReq[name];
           changed = true;
-          if (Math.fround(Number(p.value)) === Math.fround(r.want)) unsaved.add(name);
-          else liveMsg = name + " refused by the vehicle: it keeps " + fmt(p.value);
+          if (same(p.value, r.want)) { unsaved.add(name); results[name] = { s: "ok", t: "confirmed by the vehicle" }; }
+          else results[name] = { s: "refused", t: "refused by the vehicle: it keeps " + fmt(p.value) };
+          // The vehicle has answered: its value is shown again.
+          if (name in pending && same(pending[name], r.want)) delete pending[name];
         } else if (Date.now() - r.at > LIVE_WAIT_MS) {
           delete liveReq[name];
           changed = true;
-          const was = vehicleValue(name);
-          if (was === undefined) delete params[name]; else params[name] = was;
-          liveMsg = name + ": no answer from the vehicle";
-        } else params[name] = r.want;
+          results[name] = { s: "noanswer", t: "no answer from the vehicle; still pending" };
+        }
       }
       return changed;
     }
     setInterval(() => { if (settleLive()) { key = ""; render(); } }, 500);
     const linked = () => !!frame && frame.source !== "none" && frame.link === "Connected";
-    // The save row under every live-edited section.
-    const liveSave = () => '<div class="porthead"><button class="btn primary vsave"' + (unsaved.size ? "" : " disabled") +
-      ">Save to the vehicle</button> <span>" + esc([liveMsg, unsaved.size ? "changes are live, not stored yet" : ""].filter(Boolean).join(" · ")) + "</span></div>";
+    // The store row under every editing card: values the vehicle confirmed
+    // are live there but not stored; storing restarts it.
+    const liveSave = () => '<div class="porthead"><button class="btn vsave"' + (unsaved.size ? "" : " disabled") +
+      ">Store and restart</button> <span>" + esc([liveMsg, unsaved.size ? unsaved.size + (unsaved.size > 1 ? " saved values are" : " saved value is") +
+        " live on the vehicle, not stored (*); storing restarts the vehicle" : ""].filter(Boolean).join(" · ")) + "</span></div>";
 
     function assignMotor(k, pos) {
       const old = outCode(k);
-      // Written as an explicit position: the board default is never kept
+      // Staged as an explicit position: the board default is never kept
       // implicit once the user has checked the motors.
-      const set = (n, v) => sendLive("OUT" + n + "_FUNC", v);
+      const set = (n, v) => stage("OUT" + n + "_FUNC", v);
       for (const j of motorOutputs()) if (j !== k && outCode(j) === pos) set(j, old);
       set(k, pos);
       key = "";
@@ -586,12 +671,12 @@ window.OxiVehicle = (function () {
     document.addEventListener("change", (e) => {
       const t = e.target;
       if (t.id === "m-props") { propsOff = t.checked; if (!propsOff) { stopSpin(); lastSpun = 0; } key = ""; render(); }
-      if (t.id === "m-frame") { sendLive("FRAME_TYPE", Number(t.value)); key = ""; render(); }
+      if (t.id === "m-frame") { stage("FRAME_TYPE", Number(t.value)); key = ""; render(); }
       if (t.classList && t.classList.contains("mselect")) assignMotor(Number(t.dataset.name.slice(3, 4)), Number(t.value));
       if (t.classList && t.classList.contains("revbox")) {
         const bit = 1 << Number(t.dataset.bit);
-        const cur = params.MOT_REV || 0;
-        sendLive("MOT_REV", t.checked ? cur | bit : cur & ~bit);
+        const cur = val("MOT_REV") || 0;
+        stage("MOT_REV", t.checked ? cur | bit : cur & ~bit);
         key = "";
         render();
       }
@@ -630,7 +715,7 @@ window.OxiVehicle = (function () {
       for (let i = 0; i < 16; i++) {
         const us = frame.rc_channels[i], was = detect.base[i];
         if (us !== 65535 && was !== 65535 && Math.abs(us - was) > 300) {
-          sendLive(detect.name, i + 1);
+          stage(detect.name, i + 1);
           detect = null;
           key = "";
           return;
@@ -639,7 +724,7 @@ window.OxiVehicle = (function () {
     }
 
     function chanSelect(name, allowNone) {
-      const cur = params[name];
+      const cur = val(name);
       let o = allowNone ? '<option value="0"' + (cur === 0 ? " selected" : "") + ">Not used</option>" : "";
       for (let c = 1; c <= 16; c++) o += '<option value="' + c + '"' + (cur === c ? " selected" : "") + ">Channel " + c + "</option>";
       return '<select class="livesel" data-name="' + name + '">' + o + "</select>";
@@ -647,7 +732,7 @@ window.OxiVehicle = (function () {
 
     function switchRow(name, label, state) {
       const detecting = detect && detect.name === name;
-      return '<div class="swrow"><b>' + label + (unsaved.has(name) ? " *" : "") + "</b>" + chanSelect(name, name.startsWith("RC_MAP") ? false : true) +
+      return '<div class="swrow"><b>' + label + mark(name) + "</b>" + chanSelect(name, name.startsWith("RC_MAP") ? false : true) +
         '<button class="spinbtn detect' + (detecting ? " on" : "") + '" data-name="' + name + '"' + (frame && frame.armed ? " disabled" : "") + ">" +
         (detecting ? "Move it now..." : "Detect") + "</button>" +
         "<span>" + state + "</span></div>";
@@ -675,11 +760,11 @@ window.OxiVehicle = (function () {
       const pos = modeUs === null ? -1 : modePos(modeUs);
       for (let i = 1; i <= 6; i++) {
         const name = "RC_MODE" + i;
-        const cur = params[name];
+        const cur = val(name);
         let o = "";
         for (const [code, label] of MODES) o += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + label + "</option>";
         const lo = i === 1 ? "" : SLOT_EDGES[i - 2], hi = i === 6 ? "" : SLOT_EDGES[i - 1] - 1;
-        h += '<div class="swrow slot' + (pos === i - 1 ? " live" : "") + '"><b>Slot ' + i + (unsaved.has(name) ? " *" : "") + "</b>" +
+        h += '<div class="swrow slot' + (pos === i - 1 ? " live" : "") + '"><b>Slot ' + i + mark(name) + "</b>" +
           '<select class="livesel" data-name="' + name + '">' + o + "</select><span>" +
           (i === 1 ? "below " + SLOT_EDGES[0] : i === 6 ? "from " + SLOT_EDGES[4] : lo + " - " + hi) + " us</span><span>" +
           (pos === i - 1 ? "switch is here" : "") + "</span></div>";
@@ -694,14 +779,14 @@ window.OxiVehicle = (function () {
         if (c > 0) used[c] = n;
       }
       if (clash) h += '<div class="mbad">Arming is refused: ' + esc(clash) + ".</div>";
-      h += liveSave();
+      h += cardBar("vh-modes") + liveSave();
       h += '<div class="pnote">Press <i>Detect</i> and move the switch or stick on the transmitter: its channel is found. A 3-position mode switch lands on slots 1, 4 and 6; the slot the switch is in is highlighted. ' +
-        "A switch already high when the vehicle starts must be cycled before it arms. Changes apply at once; <i>Save to the vehicle</i> stores them.</div>";
+        "A switch already high when the vehicle starts must be cycled before it arms. A found channel or a chosen slot is only staged: <i>Save</i> sends the changes, <i>Store and restart</i> keeps them across a restart.</div>";
       return h;
     }
     document.addEventListener("change", (e) => {
       const t = e.target;
-      if (t.classList && t.classList.contains("livesel")) { sendLive(t.dataset.name, Number(t.value)); key = ""; render(); }
+      if (t.classList && t.classList.contains("livesel")) { stage(t.dataset.name, Number(t.value)); key = ""; render(); }
     });
     document.addEventListener("click", (e) => {
       const b = e.target.closest && e.target.closest(".detect");
@@ -734,8 +819,9 @@ window.OxiVehicle = (function () {
         '<path d="' + d + '" class="cline"/>' + dot + '<text x="62" y="12">' + Math.round(maxRate) + " deg/s</text></svg>";
     }
     function numField(name, label, step) {
-      return '<label class="rnum"><span>' + label + (unsaved.has(name) ? " *" : "") + '</span><input type="number" class="livenum" data-name="' + name +
-        '" step="' + step + '" value="' + params[name] + '"></label>';
+      const v = val(name);
+      return '<label class="rnum' + (name in pending ? " changed" : "") + '"><span>' + label + mark(name) + '</span><input type="number" class="livenum" data-name="' + name +
+        '" step="' + step + '" value="' + (Number.isFinite(v) ? v : "") + '"></label>';
     }
     // Six-side accelerometer calibration, as PX4/QGC, ArduPilot and INAV
     // do it. The vehicle decides which side it is resting on and reports
@@ -782,7 +868,7 @@ window.OxiVehicle = (function () {
       if (ACC_PARAMS.every((k) => k.startsWith("ACC_OFF") ? params[k] === 0 : params[k] === 1)) {
         h += '<div class="pnote">Not calibrated yet (offsets 0, scales 1): the vehicle flies on the raw sensor and the estimator absorbs small offsets by itself.</div>';
       }
-      if (accelDone) h += '<div class="pnote">The new values are in effect now. <b>Save to the vehicle</b> keeps them across a restart.</div>' + liveSave();
+      if (accelDone) h += '<div class="pnote">The new values are in effect now. <b>Store and restart</b> keeps them across a restart.</div>' + liveSave();
       return h;
     }
     // Gyro calibration: the vehicle measures the gyro bias by itself at
@@ -854,11 +940,11 @@ window.OxiVehicle = (function () {
         h += '<div class="pnote">Hover thrust is the motor command that holds the vehicle in a hover. The vehicle learns it in flight and writes it at disarm; ' +
           (hoverUnlearned() ? "it is still at the base value (<b>" + HOVER_DEFAULT + "</b>), so nothing has been learned yet." : "now <b>" + fmt(params.THR_HOVER) + "</b>, not the base value, so it was set or learned.") + "</div>";
       }
-      h += liveSave();
+      h += cardBar("vh-tuning") + liveSave();
       h += '<table class="thints"><thead><tr><th>Symptom</th><th>Parameter</th><th>Direction</th></tr></thead><tbody>';
       for (const [sym, par, dir] of TUNING_HINTS) h += "<tr><td>" + esc(sym) + "</td><td>" + esc(par) + "</td><td>" + esc(dir) + "</td></tr>";
       h += "</tbody></table>";
-      h += '<div class="pnote">The rate gains act at once; the filter cut-offs take effect at the next start and are refused while armed. A change is stored with <i>Save to the vehicle</i>. ' +
+      h += '<div class="pnote">Nothing is sent until <i>Save</i>. The rate gains act once saved; the filter cut-offs take effect at the next start and are refused while armed. <i>Store and restart</i> keeps a change across a restart. ' +
         "The autopilot's tuning page lists typical values for several vehicle classes.</div>";
       return h;
     }
@@ -871,23 +957,24 @@ window.OxiVehicle = (function () {
         return us === 65535 ? null : Math.max(-1, Math.min(1, (us - 1500) / 500));
       };
       let h = '<div class="rates">';
-      h += '<div class="rcol"><b>Roll and pitch</b>' + curveSvg(params.ACRO_RATE, params.ACRO_EXPO || 0, stick("RC_MAP_ROLL")) +
+      h += '<div class="rcol"><b>Roll and pitch</b>' + curveSvg(val("ACRO_RATE"), val("ACRO_EXPO") || 0, stick("RC_MAP_ROLL")) +
         numField("ACRO_RATE", "Rate at full stick, deg/s", 10) + numField("ACRO_EXPO", "Expo, 0..1", 0.05) + "</div>";
       if ("ACRO_YAW_RATE" in params) {
-        h += '<div class="rcol"><b>Yaw</b>' + curveSvg(params.ACRO_YAW_RATE, params.ACRO_EXPO_Y || 0, stick("RC_MAP_YAW")) +
+        h += '<div class="rcol"><b>Yaw</b>' + curveSvg(val("ACRO_YAW_RATE"), val("ACRO_EXPO_Y") || 0, stick("RC_MAP_YAW")) +
           numField("ACRO_YAW_RATE", "Rate at full stick, deg/s", 10) + numField("ACRO_EXPO_Y", "Expo, 0..1", 0.05) + "</div>";
       }
       h += "</div>";
-      h += liveSave();
-      h += '<div class="pnote">Manual mode turns the sticks into rotation rates: the curve shows the rate for each stick position (the dot is the stick now). ' +
+      h += cardBar("vh-rates") + liveSave();
+      h += '<div class="pnote">Manual mode turns the sticks into rotation rates: the curve shows the rate for each stick position (the dot is the stick now; a changed value is drawn before it is saved). ' +
         "Expo softens the centre for fine control and keeps the full rate at the end of the stick. Stabilize is set by STAB_TILT_MAX and STAB_YAW_RATE.</div>";
       return h;
     }
     document.addEventListener("change", (e) => {
       const t = e.target;
       if (t.classList && t.classList.contains("livenum")) {
-        const v = Number(t.value);
-        if (Number.isFinite(v)) { sendLive(t.dataset.name, v); key = ""; shownHtml["vh-rates"] = null; shownHtml["vh-tuning"] = null; render(); }
+        // An empty or invalid field is staged too: Save stays blocked and the reason is shown.
+        const v = t.value.trim() === "" ? NaN : Number(t.value);
+        stage(t.dataset.name, v); key = ""; shownHtml["vh-rates"] = null; shownHtml["vh-tuning"] = null; render();
       }
     });
 
@@ -956,19 +1043,19 @@ window.OxiVehicle = (function () {
       } else {
         h += row("Transmitter", NA("waiting for the vehicle's vtx line"));
       }
-      const star = (n) => (unsaved.has(n) ? " *" : "");
+      const star = mark;
       h += head("SETTINGS");
       h += '<div class="ports">';
       if ("VTX_PROTO" in params) {
-        const p = params.VTX_PROTO;
+        const p = val("VTX_PROTO");
         h += '<div class="prow"><span>Protocol' + star("VTX_PROTO") + '</span><select class="livesel" data-name="VTX_PROTO">' +
           [[0, "Board default"], [1, "SmartAudio"], [2, "IRC Tramp"]].map(([v, l]) => '<option value="' + v + '"' + (p === v ? " selected" : "") + ">" + l + "</option>").join("") +
           "</select></div>";
       }
       if ("VTX_BAND" in params) {
         // The selection as band and channel of the table in use.
-        const freq = params.VTX_FREQ > 0 ? params.VTX_FREQ
-          : params.VTX_BAND > 0 ? STANDARD_TABLE.bands[params.VTX_BAND - 1].freqs[params.VTX_CHANNEL - 1] : 0;
+        const freq = val("VTX_FREQ") > 0 ? val("VTX_FREQ")
+          : val("VTX_BAND") > 0 ? (STANDARD_TABLE.bands[val("VTX_BAND") - 1] || { freqs: [] }).freqs[val("VTX_CHANNEL") - 1] || 0 : 0;
         let bi = -1, ci = -1;
         vtxTable.bands.forEach((b, i) => { const c = b.freqs.indexOf(freq); if (freq > 0 && bi < 0 && c >= 0) { bi = i; ci = c; } });
         if (vtxSel.band >= 0 && vtxSel.band < vtxTable.bands.length && freq === 0) bi = vtxSel.band;
@@ -981,9 +1068,9 @@ window.OxiVehicle = (function () {
         h += '<div class="prow"><span>Channel' + star("VTX_CHANNEL") + '</span><select id="vtx-chan"' + (bi < 0 ? " disabled" : "") + ">" + co + "</select></div>";
       }
       if ("VTX_LEVEL" in params) {
-        const cur = params.VTX_LEVEL;
+        const cur = val("VTX_LEVEL");
         const n = levels.length || vtxTable.labels.length;
-        let po = '<option value="0"' + (cur === 0 ? " selected" : "") + ">By power: at most " + params.VTX_POWER + " mW</option>";
+        let po = '<option value="0"' + (cur === 0 ? " selected" : "") + ">By power: at most " + val("VTX_POWER") + " mW</option>";
         for (let i = 1; i <= Math.max(n, cur); i++) {
           const mw = levels[i - 1], label = vtxTable.labels[i - 1];
           po += '<option value="' + i + '"' + (cur === i ? " selected" : "") + ">Level " + i +
@@ -991,26 +1078,26 @@ window.OxiVehicle = (function () {
         }
         h += '<div class="prow"><span>Power when armed' + star("VTX_LEVEL") + '</span><select class="livesel" data-name="VTX_LEVEL">' + po + "</select></div>";
       }
-      const cur = params.VTX_POWER;
+      const cur = val("VTX_POWER");
       let opts = "";
       for (const mw of VTX_MW.includes(cur) ? VTX_MW : [cur].concat(VTX_MW).sort((a, b) => a - b)) {
         opts += '<option value="' + mw + '"' + (cur === mw ? " selected" : "") + ">" + mw + " mW</option>";
       }
       h += '<div class="prow"><span>Power limit (by power)' + star("VTX_POWER") + '</span><select class="livesel" data-name="VTX_POWER"' +
-        (params.VTX_LEVEL > 0 ? " disabled" : "") + ">" + opts + "</select></div>";
+        (val("VTX_LEVEL") > 0 ? " disabled" : "") + ">" + opts + "</select></div>";
       h += '<div class="prow"><span>Lowest power while disarmed' + star("VTX_LOW_DISARM") +
-        '</span><label class="mrev"><input type="checkbox" class="livebox" data-name="VTX_LOW_DISARM"' + (params.VTX_LOW_DISARM ? " checked" : "") + "> on</label></div>";
+        '</span><label class="mrev"><input type="checkbox" class="livebox" data-name="VTX_LOW_DISARM"' + (val("VTX_LOW_DISARM") ? " checked" : "") + "> on</label></div>";
       if ("VTX_PIT" in params) {
         h += '<div class="prow"><span>Pit mode while disarmed' + star("VTX_PIT") +
-          '</span><label class="mrev"><input type="checkbox" class="livebox" data-name="VTX_PIT"' + (params.VTX_PIT ? " checked" : "") + "> on</label></div>";
+          '</span><label class="mrev"><input type="checkbox" class="livebox" data-name="VTX_PIT"' + (val("VTX_PIT") ? " checked" : "") + "> on</label></div>";
       }
       h += "</div>";
-      h += liveSave();
+      h += cardBar("vh-vtx") + liveSave();
       h += head("VTX TABLE");
       h += row("In use", vtxTable.name + " · " + vtxTable.bands.length + " bands" + (vtxTable.labels.length ? " · " + vtxTable.labels.length + " power labels" : ""));
       h += '<div class="porthead"><button class="btn" id="vtx-import">Import a Betaflight VTX table...</button>' +
         '<button class="btn" id="vtx-std"' + (vtxTable === STANDARD_TABLE ? " disabled" : "") + ">Use the standard table</button> <span>" + esc(vtxMsg) + '</span><input type="file" id="vtx-file" accept=".json,application/json" hidden></div>';
-      h += '<div class="pnote">Changes apply at once; <i>Save to the vehicle</i> stores them (a protocol change needs the restart that saving causes). ' +
+      h += '<div class="pnote">Nothing is sent until <i>Save</i>; the vehicle applies saved values at once. <i>Store and restart</i> keeps them (a protocol change needs that restart). ' +
         "The power levels are the ones the transmitter reports; SmartAudio 1 and 2 have the four classic levels. Pit mode works on SmartAudio 2.1 and Tramp; elsewhere the lowest power is used. " +
         "A band of the standard table is selected by its channel number (works on transmitters with locked frequencies); any other band by frequency, which some transmitters allow only when unlocked. " +
         "25 mW is the 5.8 GHz limit without a licence in Turkey and the EU; check that the frequency is allowed where you fly.</div>";
@@ -1021,9 +1108,9 @@ window.OxiVehicle = (function () {
       const b = vtxTable.bands[bi];
       const std = stdBand(b);
       if (std) {
-        sendLive("VTX_FREQ", 0); sendLive("VTX_BAND", std); sendLive("VTX_CHANNEL", ci + 1);
+        stage("VTX_FREQ", 0); stage("VTX_BAND", std); stage("VTX_CHANNEL", ci + 1);
       } else {
-        sendLive("VTX_BAND", 0); sendLive("VTX_FREQ", b.freqs[ci]);
+        stage("VTX_BAND", 0); stage("VTX_FREQ", b.freqs[ci]);
       }
     }
     document.addEventListener("change", (e) => {
@@ -1031,10 +1118,10 @@ window.OxiVehicle = (function () {
       if (t.id === "vtx-band") {
         const v = Number(t.value);
         vtxSel.band = v;
-        if (v === -1) { sendLive("VTX_BAND", 0); sendLive("VTX_FREQ", 0); }
+        if (v === -1) { stage("VTX_BAND", 0); stage("VTX_FREQ", 0); }
         else if (v >= 0) {
           // Keep the channel number when the new band has it.
-          const c = Math.max(0, (params.VTX_CHANNEL || 1) - 1);
+          const c = Math.max(0, (val("VTX_CHANNEL") || 1) - 1);
           if (vtxTable.bands[v].freqs[c] > 0) setVtxChannel(v, c);
         }
         key = ""; render();
@@ -1044,7 +1131,7 @@ window.OxiVehicle = (function () {
         setVtxChannel(Number(bsel.value), Number(t.value));
         key = ""; render();
       }
-      if (t.classList && t.classList.contains("livebox")) { sendLive(t.dataset.name, t.checked ? 1 : 0); key = ""; render(); }
+      if (t.classList && t.classList.contains("livebox")) { stage(t.dataset.name, t.checked ? 1 : 0); key = ""; render(); }
       if (t.id === "vtx-file" && t.files && t.files[0]) {
         const file = t.files[0];
         const rd = new FileReader();
@@ -1068,12 +1155,6 @@ window.OxiVehicle = (function () {
       }
     });
 
-    function saveRow() {
-      const dirty = Object.keys(pending).length > 0;
-      return '<div class="porthead"><button class="btn primary ports-save"' + (dirty ? "" : " disabled") +
-        ">Save and reboot</button> <span>" + esc(portMsg) + "</span></div>";
-    }
-
     // The receiver protocol, limited to what the port with the RC role can
     // carry (every port, while the role is still the board's default: the
     // ground station does not know the board file).
@@ -1094,37 +1175,17 @@ window.OxiVehicle = (function () {
           opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
         }
       }
-      return '<div class="ports"><div class="prow"><span>Protocol' + ("RC_PROTO" in pending ? " *" : "") +
-        '</span><select class="portsel" data-name="RC_PROTO">' + opts + "</select></div></div>" + saveRow() +
+      return '<div class="ports"><div class="prow"><span>Protocol' + mark("RC_PROTO") +
+        '</span><select class="portsel" data-name="RC_PROTO">' + opts + "</select></div></div>" + cardBar("vh-rcproto") +
         '<div class="pnote">Which port the receiver is on is chosen in the Ports section. Only protocols that port can carry are listed (SBUS needs an inverted input). Applies after the vehicle restarts.</div>';
-    }
-
-    async function savePorts() {
-      portMsg = "sending...";
-      render();
-      for (const [name, v] of Object.entries(pending)) {
-        const err = await window.OxiBridge.setParam(name, v);
-        if (err) { portMsg = err; render(); return; }
-      }
-      const err = await window.OxiBridge.saveParams();
-      if (err) { portMsg = "not saved: " + err; render(); return; }
-      portMsg = "saved; the vehicle restarts and applies them";
-      for (const k of Object.keys(pending)) delete pending[k];
-      unsaved.clear(); accelDone = false; accelBusy = false; gyroBusy = false;
-      render();
     }
 
     document.addEventListener("change", (e) => {
       const s = e.target;
       if (!s.classList || !s.classList.contains("portsel")) return;
-      const v = Number(s.value);
-      if (v === params[s.dataset.name]) delete pending[s.dataset.name];
-      else pending[s.dataset.name] = v;
+      stage(s.dataset.name, Number(s.value));
       key = "";
       render();
-    });
-    document.addEventListener("click", (e) => {
-      if (e.target && e.target.classList && e.target.classList.contains("ports-save")) savePorts();
     });
 
     // A channel's name: the function the vehicle maps to it (RC_MAP_*,
@@ -1164,7 +1225,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, portMsg, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -1294,8 +1355,37 @@ window.OxiVehicle = (function () {
       pkey = "";
       render();
     }
+    // Leaving a section (or the SETUP tab) with staged card edits asks
+    // first: Stay, Discard or Save (MIL-STD-1472H 5.16.4.2 a: warn of a
+    // probable loss of entered data before it happens).
+    async function leaveOk() {
+      const ids = [...document.querySelectorAll('.vsec[data-sec="' + section + '"] .card-body')]
+        .map((b) => b.id).filter((id) => CARD_PARAMS[id] && cardPending(id).length);
+      if (!ids.length || !window.OxiDialog) return true;
+      const names = ids.flatMap(cardPending);
+      const blocked = ids.some((id) => cardErrors(id).length) || !linked();
+      const rows = names.map((n) => [n, fmt(params[n]) + " -> " + (Number.isFinite(Number(pending[n])) ? fmt(pending[n]) : "not a number"),
+        paramRangeError(n, Number(pending[n])) ? "bad" : ""]);
+      const buttons = [["stay", "Stay", false], ["discard", "Discard changes", false]];
+      if (!blocked) buttons.push(["save", ids.some((id) => REBOOT_CARDS[id]) ? "Save and reboot" : "Save", true]);
+      const a = await window.OxiDialog.choose({
+        title: "UNSAVED CHANGES",
+        text: names.length + (names.length > 1 ? " changes are" : " change is") + " not sent to the vehicle yet (vehicle value -> changed value)." +
+          (blocked ? " They cannot be saved now (" + (linked() ? "a value is not valid" : "no link to the vehicle") + ")." : ""),
+        rows, buttons,
+      });
+      if (a === "discard") { ids.forEach(revertCard); return true; }
+      if (a === "save") {
+        let ok = true;
+        for (const id of ids) ok = (await saveCard(id)) && ok;
+        return ok;   // a refused or unanswered value keeps the user here
+      }
+      return false;
+    }
     for (const b of document.querySelectorAll("#vnav button[data-sec]")) {
-      b.addEventListener("click", () => showSection(b.dataset.sec));
+      b.addEventListener("click", async () => {
+        if (b.dataset.sec === section || (await leaveOk())) showSection(b.dataset.sec);
+      });
     }
 
     // ---------- parameters ----------
@@ -1438,6 +1528,7 @@ window.OxiVehicle = (function () {
           for (const k of Object.keys(lines)) delete lines[k];
           for (const k of Object.keys(pending)) delete pending[k];
           for (const k of Object.keys(liveReq)) delete liveReq[k];
+          for (const k of Object.keys(results)) delete results[k];
           unsaved.clear();
           detect = null;
           if (spinning) { frame = f; stopSpin(); }
@@ -1465,6 +1556,9 @@ window.OxiVehicle = (function () {
         renderParams();
       },
       shown() { key = ""; render(); },
+      // Before the SETUP tab is left: true when there is nothing staged,
+      // or the user chose Save (and it went through) or Discard.
+      leaveOk,
       // Opens a section by name (deep link #vehicle/<section>).
       show(name) { showSection(name); },
     };
