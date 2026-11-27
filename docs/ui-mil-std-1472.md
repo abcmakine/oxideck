@@ -11,7 +11,7 @@ own words, not the standard's), its status, and where it is met in the code.
 Status values:
 
 - **meets**: the UI already did this.
-- **fixed**: changed by one of the review PRs (#36, and the one that added the section).
+- **fixed**: changed by one of the review PRs (#36, the one that added the section, and the SETUP card Save PR).
 - **open**: not met yet, or not reviewed yet.
 - **n/a**: does not apply to a ground station.
 
@@ -109,7 +109,15 @@ comment and updates its row here.
 | 5.1.3.12.2.3 | Only the menu choices available now are offered | open (kept on purpose) | unavailable actions stay visible but greyed, with the reason written beside them (`#fly-why`), so the operator learns why rather than wondering where a button went |
 | 5.1.3.12.2.4 to 5.1.3.12.2.6 | Menus look the same, are always at hand and are in a logical order | meets | one ribbon per tab, same layout; tabs always visible; FLY ordered connection, motors, actions, mode, view |
 | 5.1.3.12.2.14 | Hierarchical menus allow a step back to the level above | meets | SETUP and SETTINGS pages are one level, reached from a side list that stays visible |
-| Undo of field edits | (5.1.3.11.1.10, general) | open | plan field edits and settings have no undo; parameters have "Discard" before Write |
+| Undo of field edits | (5.1.3.11.1.10, general) | open | plan field edits and settings have no undo; parameters have "Discard" before Write, SETUP cards "Revert" before Save |
+| 5.1.3.11.1.1 | Data entry is paced by the user, not the system | fixed | SETUP cards stage every edit; nothing goes to the vehicle until the card's Save (`ui/js/vehicle.js` `stage`, `saveCard`) |
+| 5.1.3.11.1.2 | The system tells the user whether an entry was accepted or rejected | fixed | after a card's Save each parameter shows "confirmed by the vehicle", "refused by the vehicle: it keeps x", "no answer" or "not sent", from the vehicle's `PARAM_VALUE` echo (`settleLive`, `mark`) |
+| 5.1.3.11.1.4 | Data entry needs an explicit completion action | fixed | SETUP cards: Save (n) / Save and reboot (n); the Parameters page already had Save |
+| 5.1.3.11.1.5 | Entries are checked for format and legal range | fixed | a staged value out of range or not a number blocks the card's Save, the reason under the field (`cardErrors`, `paramRangeError`) |
+| 5.1.3.11.1.9 | Cancelling needs an explicit action | fixed | Revert on each SETUP card; Discard in the leave dialog |
+| 5.1.3.11.4.5 | A key with no function now is greyed out | fixed | a card's Save and Revert are disabled with nothing pending (`cardBar`) |
+| 5.1.3.1.16 | Colour coding is redundant to another code | fixed | a changed field carries the word "changed", results a check or cross mark and words (`.pchg`, `.pres` in `ui/style.css`) |
+| 5.16.4.2 a | Before an exit, pending transactions are checked and a probable data loss is announced | fixed | leaving a SETUP section or the SETUP tab with staged edits asks Stay / Discard / Save, listing each change (`leaveOk`, `OxiDialog.choose`) |
 
 ## Not reviewed yet (open)
 

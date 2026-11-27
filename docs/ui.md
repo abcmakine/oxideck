@@ -414,9 +414,9 @@ and two disabled buttons (Reboot, Flash).
 ## SETUP cards
 
 "Lines" below are the latest STATUSTEXT of each kind, kept in `lines`
-(see [STATUSTEXT kinds](#statustext-kinds)). "Live write" and "pending"
-are the two write flows described in
-[Live parameter writes](#live-parameter-writes).
+(see [STATUSTEXT kinds](#statustext-kinds)). "Card save" is the write
+flow of every editing card, described in
+[Parameter writes from the cards](#live-parameter-writes).
 
 ### Summary
 
@@ -432,7 +432,7 @@ are the two write flows described in
 
 | Card | Shows | Uses |
 |---|---|---|
-| SWITCHES AND FLIGHT MODES (`vh-modes`, `modes()`) | Switch rows (`SWITCHES`: `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`; 0 = not used) with live position (low < 1300, high ≥ 1700), six mode slots `RC_MODE1..6` (options `MODES`: 1 Manual .. 6 Return) with pulse bands from `SLOT_EDGES` (1230, 1360, 1490, 1620, 1750) and the live slot highlighted, stick rows (`STICKS`: `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`, `RC_MAP_YAW`), a clash warning when two functions share a channel; *Detect* buttons | Parameters above; `frame.rc_channels`, `frame.rc_count`, `frame.armed`; **live write** (`.livesel`, `.detect`) |
+| SWITCHES AND FLIGHT MODES (`vh-modes`, `modes()`) | Switch rows (`SWITCHES`: `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`; 0 = not used) with live position (low < 1300, high ≥ 1700), six mode slots `RC_MODE1..6` (options `MODES`: 1 Manual .. 6 Return) with pulse bands from `SLOT_EDGES` (1230, 1360, 1490, 1620, 1750) and the live slot highlighted, stick rows (`STICKS`: `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`, `RC_MAP_YAW`), a clash warning when two functions share a channel; *Detect* buttons | Parameters above; `frame.rc_channels`, `frame.rc_count`, `frame.armed`; **card save** (`.livesel`, `.detect`) |
 
 ### Safety
 
@@ -444,7 +444,7 @@ are the two write flows described in
 
 | Card | Shows | Uses |
 |---|---|---|
-| PORTS (`vh-ports`, `ports()`) | One select per UART whose `SERn_ALLOW` > 0 (n = 1..6): *Board default* (-1) and the roles whose protocol bits fit the port (`ROLES`: 0 none, 1 telemetry, 2 RC receiver, 3 GPS, 4 VTX control), then *Save and reboot* | Parameters `SERn_ALLOW` (read-only, board), `SERn_FUNC`; **pending** flow (`.portsel`, `.ports-save`) |
+| PORTS (`vh-ports`, `ports()`) | One select per UART whose `SERn_ALLOW` > 0 (n = 1..6): *Board default* (-1) and the roles whose protocol bits fit the port (`ROLES`: 0 none, 1 telemetry, 2 RC receiver, 3 GPS, 4 VTX control), then *Save and reboot* | Parameters `SERn_ALLOW` (read-only, board), `SERn_FUNC`; **card save** with *Save and reboot* (`.portsel`) |
 
 `SERn_ALLOW` bits: 1 MAVLink 2, 2 CRSF, 3 SBUS, 4 UBX, 5 SmartAudio,
 6 Tramp (`RC_BITS` = bits 2 and 3).
@@ -453,13 +453,13 @@ are the two write flows described in
 
 | Card | Shows | Uses |
 |---|---|---|
-| RECEIVER (`vh-rcproto`, `rcProtocol()`) | `RC_PROTO`: board default, then the protocols (`RC_PROTOS`: 1 CRSF / ExpressLRS, 2 SBUS) the RC-role port can carry (all ports' bits while no port has the RC role), plus the current value | Parameters `RC_PROTO`, `SERn_ALLOW`, `SERn_FUNC` (pending values count); **pending** flow |
-| RATES AND EXPO (`vh-rates`, `rates()`) | Roll/pitch and yaw curves `rate = max * ((1 - e) x + e x^3)` with the live stick as a dot, number fields | Parameters `ACRO_RATE`, `ACRO_EXPO`, `ACRO_YAW_RATE`, `ACRO_EXPO_Y`, `RC_MAP_ROLL`, `RC_MAP_YAW`; `frame.rc_channels`; **live write** (`.livenum`) |
+| RECEIVER (`vh-rcproto`, `rcProtocol()`) | `RC_PROTO`: board default, then the protocols (`RC_PROTOS`: 1 CRSF / ExpressLRS, 2 SBUS) the RC-role port can carry (all ports' bits while no port has the RC role), plus the current value | Parameters `RC_PROTO`, `SERn_ALLOW`, `SERn_FUNC` (staged values count); **card save** with *Save and reboot* |
+| RATES AND EXPO (`vh-rates`, `rates()`) | Roll/pitch and yaw curves `rate = max * ((1 - e) x + e x^3)` with the live stick as a dot, number fields | Parameters `ACRO_RATE`, `ACRO_EXPO`, `ACRO_YAW_RATE`, `ACRO_EXPO_Y`, `RC_MAP_ROLL`, `RC_MAP_YAW`; `frame.rc_channels`; **card save** (`.livenum`) |
 | RC INPUT (`vh-rc`, `rcInput()`) | Channel count, link quality, 16 bars (1000..2000 µs as 0..100 %); each channel named by the function mapped to it (`rcName`) or `AUXn` | `frame.reported.rc`, `rc_count`, `rc_lq_pct`, `rc_channels`; parameters `RC_MAP_*`, `RC_*_CH` |
 
 **Detect** (`detectStep`, run on every frame): pressing *Detect* stores a
 copy of the channels; the first channel that then moves more than 300 µs
-from that copy is written to the parameter (live write). It stops after
+from that copy is staged for the parameter (card save: sent by *Save*). It stops after
 15 s, when the link drops, or when the vehicle arms; it is refused while
 armed.
 
@@ -467,7 +467,7 @@ armed.
 
 | Card | Shows | Uses |
 |---|---|---|
-| MOTORS (`vh-motors`, `motors()`) | Propeller warning with the safety checkbox (`#m-props`), frame select (`#m-frame`), the frame picture (`frameSvg`: each position with its output(s), expected spin; clickable after a test), a warning when a position has not exactly one output, live output bars, test throttle slider (`#m-thr`, 1..100 %, default 5), one row per output: *Hold to spin* (`.spinbtn[data-out]`), motor position select (`.mselect`), *reversed* (`.revbox[data-bit]`) | Parameters `FRAME_TYPE`, `OUT1_FUNC..OUT8_FUNC`, `MOT_REV`; `frame.motor_out`; Tauri `motor_test`; **live write** |
+| MOTORS (`vh-motors`, `motors()`) | Propeller warning with the safety checkbox (`#m-props`), frame select (`#m-frame`), the frame picture (`frameSvg`: each position with its output(s), expected spin; clickable after a test), a warning when a position has not exactly one output, live output bars, test throttle slider (`#m-thr`, 1..100 %, default 5), one row per output: *Hold to spin* (`.spinbtn[data-out]`), motor position select (`.mselect`), *reversed* (`.revbox[data-bit]`) | Parameters `FRAME_TYPE`, `OUT1_FUNC..OUT8_FUNC`, `MOT_REV`; `frame.motor_out`; Tauri `motor_test`; **card save** |
 
 - `FRAMES` is a copy of the vehicle's frame tables
   (`core_vehicle::Frame::geometry`): per frame, motors in the vehicle's
@@ -493,7 +493,7 @@ armed.
 
 | Card | Shows | Uses |
 |---|---|---|
-| TUNING (`vh-tuning`, `tuning()`) | Number fields for the rate gains (`RATE_RP_P/I/D`, `RATE_Y_P/I`), the two gyro cut-offs (`GYRO_LPF_HZ`, `GYRO_DLPF_HZ`) and the hover thrust (`THR_HOVER`), introduced as "parameters to look at if the base values do not hold"; a line saying whether the hover thrust is still at the base value 0.5 (nothing learned yet) or has been set or learned; a symptom / parameter / direction table (`TUNING_HINTS`), as the autopilot's first flight and tuning page | Parameters above through `numField` (live write, `.livenum`) and `liveSave()`; a missing parameter drops its field, none at all shows "not reported" |
+| TUNING (`vh-tuning`, `tuning()`) | Number fields for the rate gains (`RATE_RP_P/I/D`, `RATE_Y_P/I`), the two gyro cut-offs (`GYRO_LPF_HZ`, `GYRO_DLPF_HZ`) and the hover thrust (`THR_HOVER`), introduced as "parameters to look at if the base values do not hold"; a line saying whether the hover thrust is still at the base value 0.5 (nothing learned yet) or has been set or learned; a symptom / parameter / direction table (`TUNING_HINTS`), as the autopilot's first flight and tuning page | Parameters above through `numField` (card save, `.livenum`), `cardBar()` and `liveSave()`; a missing parameter drops its field, none at all shows "not reported" |
 
 The hints are generic: no vehicle, preset or per-vehicle value is in the
 page or the code. The same `hoverUnlearned()` check adds a note to the
@@ -518,14 +518,14 @@ ADR-0045). The page only drives the steps and writes the result.
 Accelerometer: after an accepted start, a 200 ms timer waits until an
 `acccal` line arrives, the link drops or the vehicle arms. A line
 containing `done` sets `accelDone`: the six `ACC_*` parameters are marked
-unsaved and the list is read again, so *Save to the vehicle* appears.
+unsaved and the list is read again, so *Store and restart* appears.
 Gyro: a 200 ms timer waits up to 5 s for a `gyrocal` line.
 
 ### VTX
 
 | Card | Shows | Uses |
 |---|---|---|
-| VIDEO TRANSMITTER (`vh-vtx`, `vtx()`) | TRANSMITTER: protocol, channel, power (or pit mode) parsed from the `vtx` line, or "no answer". SETTINGS: protocol (`VTX_PROTO`), band (`#vtx-band`) and channel (`#vtx-chan`), power level (`VTX_LEVEL`, labels from the `vtx levels` line and the table), power limit (`VTX_POWER`, disabled while a level is chosen), `VTX_LOW_DISARM`, `VTX_PIT` (`.livebox`). VTX TABLE: name, import (`#vtx-import` → `#vtx-file`), back to standard (`#vtx-std`) | Parameters `VTX_POWER` (presence gate), `VTX_PROTO`, `VTX_BAND`, `VTX_CHANNEL`, `VTX_FREQ`, `VTX_LEVEL`, `VTX_LOW_DISARM`, `VTX_PIT`; lines `vtx`, `vtxlv`; **live write** |
+| VIDEO TRANSMITTER (`vh-vtx`, `vtx()`) | TRANSMITTER: protocol, channel, power (or pit mode) parsed from the `vtx` line, or "no answer". SETTINGS: protocol (`VTX_PROTO`), band (`#vtx-band`) and channel (`#vtx-chan`), power level (`VTX_LEVEL`, labels from the `vtx levels` line and the table), power limit (`VTX_POWER`, disabled while a level is chosen), `VTX_LOW_DISARM`, `VTX_PIT` (`.livebox`). VTX TABLE: name, import (`#vtx-import` → `#vtx-file`), back to standard (`#vtx-std`) | Parameters `VTX_POWER` (presence gate), `VTX_PROTO`, `VTX_BAND`, `VTX_CHANNEL`, `VTX_FREQ`, `VTX_LEVEL`, `VTX_LOW_DISARM`, `VTX_PIT`; lines `vtx`, `vtxlv`; **card save** |
 
 The VTX table lives in OxiDeck (`localStorage` `oxideck.vtx.table`),
 default `STANDARD_TABLE` (bands A, B, E, F, R). `importVtxTable` reads a
@@ -617,7 +617,8 @@ and values, so `parammeta.js` is a snapshot of the Oxipilot parameter
 definitions (its header names the commit); a parameter it does not know
 has no metadata and is not range-checked. A value outside the range, or
 a fraction for a whole-number parameter, is refused before anything is
-sent (the edited table and the live writes of the cards alike).
+sent (the edited table); in a card it blocks *Save*, with the reason next
+to the field.
 
 ## STATUSTEXT kinds
 
@@ -687,79 +688,114 @@ Forcing a redraw:
 `vehicle.update(f)` calls `render()` only while `#vehicle-view` or
 ANALYZE → Logs on the vehicle is visible (`pageShown()`); `vehicle.shown()` (tab entered) and `showSection` reset `key` and
 render. `vehicle.params(list)` rebuilds `params` (name → number) from the
-vehicle's list, re-applies pending live writes (`settleLive`) and renders.
+vehicle's list, files the answers to a card's Save (`settleLive`) and renders.
 
 ## Live parameter writes
 
-There are three ways a SETUP control writes parameters. All of them end
-in `MAV_CMD_PREFLIGHT_STORAGE` (`saveParams`), after which Oxipilot
-restarts to store and the link comes back by itself.
+(Anchor kept for old links; the section is "parameter writes from the
+cards".) There are two ways the SETUP tab writes parameters: the card
+save of every editing card, and the edits of the Parameters page. Board
+alignment (`boardalign.js`) has its own *Write, save and restart* with
+the same echo check, and Video / OSD writes each change at once because
+the goggles are its preview (see [Video / OSD](#video--osd)).
 
 ```
-                 live write (sendLive)          pending (Ports, RC_PROTO)     edits (Parameters page)
-on change        PARAM_SET at once              pending[name] = value         pedits[name] = text
-shown as         the asked value until the      the chosen value, "*"         the typed text, row
-                 echo; "*" once confirmed                                     marked "changed"
-confirmed by     PARAM_VALUE echo (updates++)   -                             -
-saved by         .vsave "Save to the vehicle"   .ports-save "Save and reboot" #vh-psave / ribbon Save params
-                 -> saveParams                  -> setParam each, saveParams  -> setParam each, saveParams
+                 card save (stage / saveCard)               edits (Parameters page)
+on change        pending[name] = value (nothing sent)       pedits[name] = text (nothing sent)
+shown as         the staged value, "changed" tag, the       the typed text, row marked "changed"
+                 range error under the label                and "*", range error under it
+Save             card's Save (n): range check, PARAM_SET    #vh-psave / ribbon Save params:
+                 each, wait for each PARAM_VALUE echo,      range check, setParam each, saveParams
+                 per-parameter result under the label
+confirmed by     PARAM_VALUE echo (updates grows)           - (not awaited)
+stored by        .vsave "Store and restart" -> saveParams   the same Save (saveParams)
+                 (Ports, Receiver: Save and reboot stores
+                 by itself once every value is confirmed)
 ```
 
-### Live write in detail
+Every path ends in `MAV_CMD_PREFLIGHT_STORAGE` (`saveParams`), after
+which Oxipilot restarts to store and the link comes back by itself.
 
-`sendLive(name, v)` (`vehicle.js`):
+### Card save in detail
 
-1. Records `liveReq[name] = { want, base, sent, at }`: `base` is the
-   parameter's `updates` count when the first of a series was sent,
-   `sent` counts the writes of the series, `at` the time.
-2. Sets `params[name] = v` so the card shows the asked value at once
-   (**pending**).
-3. Calls `OxiBridge.setParam(name, v)`. If the back end refuses (for
-   example while parameters are loading), the request is dropped, the
-   vehicle's value is restored and the reason goes to `liveMsg`.
+The rule (MIL-STD-1472H 5.1.3.11.1.1, 5.1.3.11.1.4): a card control never
+writes. In the spirit of QGroundControl's setup pages, edits are pending
+until the user presses the card's *Save*.
 
-`settleLive()` runs on every new parameter list and every 500 ms:
-
-- **Echo:** when the vehicle's entry has `updates - base >= sent`, every
-  write of the series was answered. `ParamEntry.updates` grows with every
-  `PARAM_VALUE`, so even an answer that repeats the old value counts. If
-  the value equals the asked one (compared with `Math.fround`, as f32),
-  the name goes into `unsaved` (**unsaved**: live on the vehicle, not
-  stored); otherwise `liveMsg` says the vehicle **refused** it and keeps
-  its value.
-- **No echo** within `LIVE_WAIT_MS` (2.5 s): the request is dropped, the
-  vehicle's value shown again, `liveMsg` says there was no answer.
-- Otherwise `params[name]` is set back to the asked value (the list just
-  rebuilt `params` from the vehicle).
-
-**Save:** `liveSave()` draws the button `.vsave` ("Save to the vehicle",
-enabled while `unsaved` is not empty) with `liveMsg`. The click stops a
-motor test, calls `saveParams()` and, if accepted, clears `unsaved`.
-Unsaved names show a `*` next to their label.
+- **Stage** (`stage(name, v)`): the card's controls (`.livesel`,
+  `.livenum`, `.livebox`, `.portsel`, `#m-frame`, `.mselect`, the motor
+  picture, `.revbox`, `#vtx-band`, `#vtx-chan`, *Detect*) put the value in
+  `pending`. A value equal to the vehicle's removes the entry. `params`
+  always holds the vehicle's values; the cards read `val(name)` (staged,
+  else the vehicle's), so the rate curves and the motor picture show a
+  change before it is saved.
+- **Which card owns what:** `CARD_PARAMS` maps each card body to its
+  parameters: `vh-modes` (`RC_*_CH`, `RC_MAP_*`, `RC_MODEn`), `vh-rates`
+  (`ACRO_*`), `vh-tuning` (`TUNING_FIELDS`), `vh-motors` (`FRAME_TYPE`,
+  `OUTn_FUNC`, `MOT_REV`), `vh-vtx` (`VTX_*`), `vh-ports` (`SERn_FUNC`),
+  `vh-rcproto` (`RC_PROTO`). Save and Revert act on the card's own names
+  only.
+- **Marks** (`mark(name)`, after the label): a `changed` tag in words
+  (not only colour, 5.1.3.1.16), the range error from `paramRangeError`
+  (`js/parammeta.js`), "waiting for the vehicle...", then the answer:
+  "confirmed by the vehicle" (with a check mark), "refused by the vehicle:
+  it keeps x", "no answer from the vehicle; still pending" or "not sent:
+  reason" (with a cross). `*` still marks a value live on the vehicle but
+  not stored (`unsaved`).
+- **The bar** (`cardBar(id)`): *Save (n)* (*Save and reboot (n)* on Ports
+  and Receiver), *Revert*, and the line "n changes pending, not sent",
+  with why Save is disabled (an invalid value, no link, a save running)
+  and the outcome of the last Save ("2 of 3 confirmed by the vehicle").
+  Both buttons are disabled with nothing pending (5.1.3.11.4.5); Save also
+  while a staged value is out of range or not a number (5.1.3.11.1.5),
+  without a link, and while it runs.
+- **Save** (`saveCard(id)`): stops a motor test (Motors), then for each
+  staged name records `liveReq[name] = { want, base, at }` (`base` is the
+  entry's `updates` count) and calls `OxiBridge.setParam`; a refusal by
+  the back end is filed at once as "not sent". It then waits until every
+  name is answered. `settleLive()` runs on every new parameter list and
+  every 500 ms: when `updates - base >= 1` the vehicle answered (even an
+  answer that repeats the old value counts); a value equal to the asked
+  one (compared as f32) is **confirmed** and goes into `unsaved`, another
+  is **refused**; both drop the staged value, so the field shows the
+  vehicle's value again. No answer within `LIVE_WAIT_MS` (2.5 s): **no
+  answer**, and the value stays staged for another Save or a Revert.
+  On Ports and Receiver (`REBOOT_CARDS`, values applied at boot), Save
+  then calls `saveParams` only if every value was confirmed ("nothing
+  stored, no restart" otherwise).
+- **Revert** (`revertCard(id)`, 5.1.3.11.1.9): drops the card's staged
+  values and results; nothing is sent.
+- **Store** (`liveSave()`, `.vsave` "Store and restart"): enabled while
+  `unsaved` is not empty; stops a motor test, calls `saveParams()` and,
+  if accepted, clears `unsaved`. Staged values are not part of it.
+- **Leaving** (`leaveOk()`, 5.16.4.2 a): a click on another section of the
+  SETUP menu, or on another tab while SETUP is shown, first checks the
+  shown section's cards. With staged values a dialog
+  (`OxiDialog.choose`) lists each as "vehicle value -> changed value" and
+  offers *Stay* (focus, Escape, a click outside), *Discard changes* and
+  *Save* (*Save and reboot* when Ports or Receiver is among them; not
+  offered while a value is invalid or the link is down). Save leaves only
+  if every value was confirmed; otherwise the user stays and sees the
+  results. Enter chooses nothing.
 
 When the link drops or the source changes, `vehicle.update` empties
-`lines`, `pending`, `liveReq` and `unsaved`: the vehicle may restart and
-lose what was not stored.
+`lines`, `pending`, `liveReq`, the results and `unsaved`: the vehicle may
+restart and lose what was not stored, and staged values were relative to
+values that may no longer hold.
 
 Because the parameter list is polled every 500 ms (`app.js`), an echo is
 seen up to half a second after it arrives.
 
-### Pending and edits
+### Edits (Parameters page)
 
-- **Pending** (`pending`, `saveRow()`, `savePorts()`): `SERn_FUNC` and
-  `RC_PROTO` apply only at the next boot, so they are not sent one by
-  one. A choice equal to the vehicle's value removes the entry. *Save and
-  reboot* sends each with `setParam` (stops at the first error), then
-  `saveParams`; success clears `pending` and `unsaved`.
-- **Edits** (`pedits`, `saveParamEdits()`): every field is text until
-  Save. A field equal to the vehicle's value is not an edit. Save checks
-  all are numbers, sends them with `setParam`, then `saveParams`; success
-  clears the edits and `unsaved`. Escape drops one field's edit, Enter
-  ends editing, Discard drops all. A refused value shows the vehicle's
-  value again after the restart, when the list is read again.
-
-Neither waits for the `PARAM_VALUE` echoes before sending
-`PREFLIGHT_STORAGE`.
+`pedits`, `saveParamEdits()`: every field is text until Save. A field
+equal to the vehicle's value is not an edit. Save checks all are numbers
+in range, sends them with `setParam`, then `saveParams`; success clears
+the edits and `unsaved`. Escape drops one field's edit, Enter ends
+editing, Discard drops all. A refused value shows the vehicle's value
+again after the restart, when the list is read again. This page does not
+wait for the `PARAM_VALUE` echoes before `PREFLIGHT_STORAGE`, and leaving
+it with edits does not ask (its edits are kept while OxiDeck runs).
 
 ## Conventions
 
@@ -793,7 +829,7 @@ Neither waits for the `PARAM_VALUE` echoes before sending
   listeners on their elements would be lost. All card controls are handled
   by listeners on `document` (`click`, `change`, `input`, `pointerdown`,
   `pointerup`, `pointercancel`) that test a class or id on `e.target`:
-  `.livesel`, `.livenum`, `.livebox`, `.portsel`, `.ports-save`, `.vsave`,
+  `.livesel`, `.livenum`, `.livebox`, `.portsel`, `.csave`, `.crevert`, `.vsave`,
   `.accelcal`, `.gyrocal`, `.detect`, `.spinbtn`, `.mselect`, `.revbox`,
   `.mpos.pick`, `#m-props`, `#m-frame`, `#m-thr`, `#vtx-band`, `#vtx-chan`,
   `#vtx-import`, `#vtx-file`, `#vtx-std`, `#lg-list`, `#lg-cancel`,

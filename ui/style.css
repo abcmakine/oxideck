@@ -492,6 +492,17 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .porthead .btn:hover:not([disabled]) { border-color: var(--text-dim); }
 .porthead .btn.primary:not([disabled]) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .porthead .btn[disabled] { opacity: 0.45; cursor: default; }
+/* Staged card edits (vehicle.js cardBar / mark): "changed" in words, not only colour (MIL-STD-1472H 5.1.3.1.16). */
+.cardbar { flex-wrap: wrap; }
+.pchg { font-style: normal; font-weight: 600; font-size: var(--fs-1); color: var(--text); background: var(--accent-soft);
+  border: var(--rule) solid var(--accent); border-radius: var(--radius); padding: 0 4px; margin-left: 4px; }
+.card-body .perr, .card-body .pres { display: block; font-weight: normal; font-size: var(--fs-1); color: var(--text-dim); }
+.card-body .perr, .card-body .pres.bad { color: var(--bad-fg); }
+.card-body .pres.ok { color: var(--text); }
+.card-body .pres.ok::before { content: "\2713 "; }
+.card-body .pres.bad::before { content: "\2717 "; }
+.rnum.changed input { border-color: var(--accent); }
+.cd-btns .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
 /* Motors (Oxipilot ADR-0015) */
 .mwarn { border: 1px solid var(--warn); background: var(--warn-bg); padding: 8px 10px;

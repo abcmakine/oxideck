@@ -461,7 +461,13 @@
     if (v === "log" && !$("lv-main").hidden) logview.shown(); else logview.hidden();
     if (v === "log" && $("lv-main").hidden) vehicle.shown();
   }
-  for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => selectTab(t.dataset.tab));
+  // Leaving SETUP with staged card edits asks first (vehicle.leaveOk).
+  for (const t of document.querySelectorAll(".tab")) {
+    t.addEventListener("click", async () => {
+      if ($("app").dataset.view === "vehicle" && t.dataset.tab !== "vehicle" && !(await vehicle.leaveOk())) return;
+      selectTab(t.dataset.tab);
+    });
+  }
 
   // A mode change the operator did not command here (a failsafe, the RC
   // switch, the vehicle's own logic) is said as an advisory until it is

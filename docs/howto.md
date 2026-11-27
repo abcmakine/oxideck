@@ -188,30 +188,32 @@ A control that changes a vehicle parameter. No Rust change is needed:
 own `PARAM_VALUE`. The parameter must exist in the firmware
 (oxipilot `crates/core-autopilot/src/params.rs`).
 
-1. **Choose the flow** ([ui.md](ui.md#live-parameter-writes)):
-   - the vehicle applies it at once (most settings): **live write**;
-   - it applies only at the next boot (`SERn_FUNC`, `RC_PROTO` style):
-     **pending** with *Save and reboot*.
+1. **Choose the card** ([ui.md](ui.md#live-parameter-writes)): every
+   card control only stages its value; the card's *Save* writes it. Add
+   the parameter to the card's entry in `CARD_PARAMS`; a card whose
+   values apply only at the next boot (`SERn_FUNC`, `RC_PROTO` style) is
+   also in `REBOOT_CARDS` (*Save and reboot*).
 2. **Emit the control** from a card function in `ui/js/vehicle.js` with
    the parameter name in `data-name`. The existing delegated handlers then
-   do the write, so markup is all you need:
+   stage the value, so markup is all you need:
 
-   | Control | Class | Handler writes |
+   | Control | Class | Handler stages |
    |---|---|---|
-   | `<select>` | `livesel` | `sendLive(name, Number(value))` |
-   | `<input type="number">` | `livenum` | `sendLive(name, Number(value))` if finite (see `numField`) |
-   | `<input type="checkbox">` | `livebox` | `sendLive(name, checked ? 1 : 0)` |
-   | `<select>` | `portsel` | `pending[name] = Number(value)` |
+   | `<select>` | `livesel` | `stage(name, Number(value))` |
+   | `<input type="number">` | `livenum` | `stage(name, Number(value))`, an empty field as not a number (see `numField`) |
+   | `<input type="checkbox">` | `livebox` | `stage(name, checked ? 1 : 0)` |
+   | `<select>` | `portsel` | `stage(name, Number(value))` |
 
-3. **Show the state:** read the value with `params[name]` (live; it holds
-   the asked value while the echo is pending) or `val(name)` /
-   `pending[name]` (pending flow). Mark unsaved names with
-   `unsaved.has(name) ? " *" : ""` (live) or `name in pending` (pending).
-4. **Add the save row** once per card: `liveSave()` (live) or `saveRow()`
-   (pending).
+3. **Show the state:** read the value with `val(name)` (staged, else the
+   vehicle's; `params[name]` is always the vehicle's) and put
+   `mark(name)` after the label: the "changed" tag, the range error and
+   the vehicle's answer to Save.
+4. **Add the bar** once per card: `cardBar(id)` (Save, Revert, pending
+   count), then `liveSave()` (Store and restart) unless the card is in
+   `REBOOT_CARDS`.
 5. **Gate the card** on the parameter's presence (see the card guide).
 6. For a control that writes more than one parameter, or computes the
-   value, call `sendLive()` from your own handler (see `setVtxChannel`,
+   value, call `stage()` from your own handler (see `setVtxChannel`,
    `assignMotor`).
 
 ## Parse a new STATUSTEXT
