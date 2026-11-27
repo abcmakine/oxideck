@@ -48,8 +48,9 @@
   --c-5: #8FA3B8; --c-6: #B89878; --c-7: #7FB7BE; --c-8: #C8C8A9;
   --font: "Segoe UI", "Inter", system-ui, sans-serif;
   --mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
-  /* Five sizes, none under 12 px. */
-  --fs-1: 12px; --fs-2: 14px; --fs-3: 16px; --fs-4: 20px; --fs-5: 28px;
+  /* Five sizes: 14 px only for set-up notes; everything read in flight is
+     16 px or more (labels, event log, alerts, ribbon, traffic, HUD). */
+  --fs-1: 14px; --fs-2: 16px; --fs-3: 18px; --fs-4: 24px; --fs-5: 32px;
   --w-label: 600; --w-value: 500; --w-strong: 700;
   --track-caps: .08em;
   /* One spacing scale and one touch size. */
@@ -768,9 +769,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 #vh-align .porthead { padding: 0 10px 0 16px; }
 
 /* ---------- air traffic (ui/js/traffic.js) ---------- */
-/* TCAS-like: other traffic a neutral arrow; advisory (TA) amber inside a
-   circle; warning (RA) red inside a square. Shape and the label's TA / RA
-   word carry the level as well as colour. */
+/* Other traffic a neutral arrow; TRAFFIC CAUTION (the back end's
+   "advisory") amber inside a circle; TRAFFIC WARNING red inside a square.
+   Shape and the label's words carry the level as well as colour. */
 .map-traffic { --lvl: var(--text); }
 .map-traffic.lvl-advisory, .tr-row.lvl-advisory { --lvl: var(--warn); }
 .map-traffic.lvl-warning, .tr-row.lvl-warning { --lvl: var(--bad); }
@@ -784,8 +785,9 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
   font: var(--fs-1)/1.25 var(--mono); color: var(--text); background: var(--overlay);
   border-left: 3px solid var(--lvl); padding: 1px 5px; border-radius: var(--radius); }
 .map-traffic span b { font-weight: var(--w-strong); color: var(--text); }
-.map-traffic.lvl-advisory span b::before { content: "TA "; color: var(--warn-fg); }
-.map-traffic.lvl-warning span b::before { content: "RA "; color: var(--bad-fg); }
+.lvlw { font-style: normal; font-weight: var(--w-strong); letter-spacing: var(--track-caps); }
+.lvl-advisory .lvlw { color: var(--warn-fg); }
+.lvl-warning .lvlw { color: var(--bad-fg); }
 .map-traffic.stale { opacity: .45; }
 #traffic-list { position: absolute; right: 12px; top: 140px; z-index: 1000; width: 240px; max-height: 45%;
   overflow: auto; background: var(--overlay); border: 1px solid var(--line-soft); border-radius: var(--radius);
@@ -801,8 +803,6 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .tr-row b { font-weight: 500; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tr-row span { color: var(--text-dim); text-align: right; }
 .tr-row.lvl-warning b { color: var(--bad-fg); }
-.tr-row.lvl-advisory b::before { content: "TA "; color: var(--warn-fg); }
-.tr-row.lvl-warning b::before { content: "RA "; }
 .tr-row.lvl-advisory i { border-radius: 50%; }
 .tr-row.lvl-warning i { border-radius: 0; }
 .tr-row i { width: 8px; height: 8px; }
@@ -1021,7 +1021,7 @@ select:focus, input:focus { outline: 2px solid var(--accent); outline-offset: 0;
 .title-right { min-width: 0; }
 span.rfield { text-transform: none; letter-spacing: 0; }
 /* Sunlight: a tinted state box has a 1 px border in its text colour. */
-:root[data-theme="light"] .rbtn.active, :root[data-theme="light"] .tl-controls .live.on, :root[data-theme="light"] #sb-arm.armed,
+:root[data-theme="light"] #mode-buttons .rbtn.active,
 :root[data-theme="light"] .pfd-state b.armed, :root[data-theme="light"] .modepos.live, :root[data-theme="light"] .swrow.live,
 :root[data-theme="light"] .pf-sum.pf-Ready { border-color: var(--ok-fg); outline-color: var(--ok-fg); }
 :root[data-theme="light"] .alert-sum.lvl-caution, :root[data-theme="light"] .tl-controls .live, :root[data-theme="light"] #replay-banner,
@@ -1034,3 +1034,139 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .rcbar { grid-template-columns: 120px 1fr 84px; }
 /* Equal padding: bar lists and tools line up with the rows above them. */
 .rcbars, .mthr, .porthead, .msteps, .mwarn, .sides { margin-left: var(--sp-4); margin-right: var(--sp-3); }
+
+/* ======================================================================
+   Human-factors review (2026-11-27): flight text 16 px, the ARMED hazard
+   block, STOP MOTORS on its own, toasts, the critical dialog, the
+   warning strip, the attitude indicator, parameter metadata.
+   ====================================================================== */
+
+/* ---------- text read in flight: 16 px or more (H2) ---------- */
+.tab, .rlabel, .rbtn, .rbtn.minor, .panel-head, .panel-head span, .tl-head, .tl-head .legend, #events li, .alert-sum, .master,
+.theme-toggle, #traffic-list, #traffic-list .tr-head, #traffic-list .tr-note, .tr-row, .map-traffic span, #statusbar,
+.hud-row span, .hud-row small, .pfd-state span, #compass-tape span, #gridscale, .al-row b, .al-row time, .al-row span,
+#navbar button.wide, #layers, #layers .lhead, .pgroup-head, #props-body .prow span, #props-body .prow b, .map-ground,
+.tl-controls button, #scrub-time, .map-nofix, #replay-banner, .stale-note {
+  font-size: var(--fs-2);
+}
+#props-body .pnote { font-size: var(--fs-2); }
+/* Arm and mode on the HUD at the HUD value size. */
+.pfd-state { grid-template-columns: 76px auto; }
+.pfd-state b, .hud-row b { font-size: var(--fs-4); }
+.hud-row { grid-template-columns: 112px 92px 70px; }
+#compass { height: 40px; }
+#compass-tape span { top: 15px; }
+.rbtn { height: 64px; }
+#app { grid-template-rows: 52px 116px minmax(0, 1fr) 260px 36px; }
+#app:not([data-view="flight"]) { grid-template-rows: 52px 116px minmax(0, 1fr) 36px; }
+
+/* ---------- ARMED: a hazard block (H3) ----------
+   Solid amber, black text: armed is a hazard that needs attention
+   (amber), not a warning that needs action now (red is kept for those,
+   for MASTER WARNING and STOP MOTORS), and never green (it is not "all
+   well"). The word carries it as well as the colour. */
+#sb-arm.armed, .pfd-state b.armed, :root[data-theme="light"] .pfd-state b.armed {
+  background: var(--warn); color: var(--on-warn); outline: 2px solid var(--warn-fg); padding: 0 var(--sp-2);
+  font-weight: var(--w-strong); letter-spacing: var(--track-caps);
+}
+.pfd-state b.stale-armed { outline-style: dashed; }
+#btn-arm.active, .rgroup.critical #btn-arm.active { background: var(--warn); border-color: var(--warn-fg); color: var(--on-warn); }
+.pfd-state b.bad { color: var(--bad-fg); background: var(--bad-bg); padding: 0 var(--sp-1); outline: 2px solid var(--bad); }
+/* Dark cockpit: LIVE, Follow and Connected are calm in their normal state. */
+.tl-controls .live.on, :root[data-theme="light"] .tl-controls .live.on { color: var(--text); background: var(--bg-1); border-color: var(--line); }
+.rbtn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+.rgroup.critical .rbtn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--text); }
+/* The engaged flight mode stays green (normal / engaged). */
+#mode-buttons .rbtn.active, .rgroup.critical #mode-buttons .rbtn.active { background: var(--ok-bg); border-color: var(--ok); color: var(--ok-fg); }
+
+/* Failsafes the vehicle lacks, said plainly in the PFD block (S5). */
+.pfd-fs { margin-top: var(--sp-2); padding: var(--sp-1) var(--sp-2); max-width: 290px; font-size: var(--fs-2); font-weight: var(--w-strong);
+  letter-spacing: var(--track-caps); color: var(--warn-fg); border-left: 4px solid var(--warn); background: var(--warn-bg); }
+
+/* ---------- STOP MOTORS: its own place, hold to fire (S1) ---------- */
+:root { --stop: #B00000; --on-stop: #FFFFFF; }
+.stopbtn { position: absolute; right: var(--sp-3); bottom: var(--sp-3); z-index: 4; width: 168px; min-height: 76px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; overflow: hidden;
+  background: var(--stop); color: var(--on-stop); border: 3px solid var(--stop); border-radius: var(--radius); cursor: pointer;
+  touch-action: none; user-select: none; --hold: 0; }
+.stopbtn b { position: relative; font-size: var(--fs-3); font-weight: var(--w-strong); letter-spacing: var(--track-caps); }
+.stopbtn small { position: relative; font-size: var(--fs-2); }
+.stopbtn .stop-fill { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--hold) * 100%); background: var(--on-stop); opacity: .4; }
+.stopbtn:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+.stopbtn.holding { border-color: var(--on-stop); }
+.stopbtn.sending { border-color: var(--on-stop); animation: none; }
+.stopbtn:disabled { background: var(--bg-1); color: var(--bad-fg); border: 3px dashed var(--bad); cursor: default; }
+#gridscale { right: calc(168px + 2 * var(--sp-3)); }
+.fly-why { font-size: var(--fs-2); color: var(--text-dim); max-width: 460px; }
+
+/* ---------- every warning, when more than one (L2) ---------- */
+#warn-strip { position: absolute; top: 60px; left: 50%; transform: translateX(-50%); z-index: 4; min-width: 360px; max-width: 70%;
+  background: var(--bad-bg); border: var(--rule) solid var(--bad); border-radius: var(--radius); }
+#warn-strip > div { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); color: var(--bad-fg);
+  font-size: var(--fs-2); min-height: 36px; }
+#warn-strip > div + div { border-top: 1px solid var(--bad); }
+#warn-strip b { letter-spacing: var(--track-caps); }
+
+/* ---------- command results (H1) ---------- */
+#toasts { position: fixed; top: 60px; left: 50%; transform: translateX(-50%); z-index: 25; display: flex; flex-direction: column;
+  gap: var(--sp-1); pointer-events: none; width: min(560px, 92vw); }
+.toast { padding: var(--sp-2) var(--sp-3); font-size: var(--fs-2); background: var(--bg-1); color: var(--text);
+  border: var(--rule) solid var(--line); border-left: 6px solid var(--text-dim); border-radius: var(--radius); }
+.toast.warn { background: var(--warn-bg); color: var(--warn-fg); border-left-color: var(--warn); }
+.toast.bad { background: var(--bad-bg); color: var(--bad-fg); border-left-color: var(--bad); }
+
+/* ---------- the critical-command dialog (M4) ---------- */
+.crit-dlg { z-index: 40; }
+.cd-box { width: min(600px, 94vw); }
+.cd-body { padding: var(--sp-3) var(--sp-4); font-size: var(--fs-2); user-select: text; }
+.cd-body p { margin: 0 0 var(--sp-3); }
+.cd-rows { border: var(--rule) solid var(--line); border-radius: var(--radius); }
+.cd-row { display: grid; grid-template-columns: 200px 1fr; gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); min-height: 32px; align-items: center; }
+.cd-row + .cd-row { border-top: 1px solid var(--line-soft); }
+.cd-row span { color: var(--text-dim); }
+.cd-row b { font-family: var(--mono); font-weight: var(--w-value); }
+.cd-row.warn b { color: var(--warn-fg); } .cd-row.warn { background: var(--warn-bg); }
+.cd-row.bad b { color: var(--bad-fg); } .cd-row.bad { background: var(--bad-bg); }
+.cd-keys { color: var(--text-dim); font-size: var(--fs-1); margin-top: var(--sp-3) !important; }
+.cd-btns { display: flex; align-items: center; padding: var(--sp-3) var(--sp-4); border-top: var(--rule) solid var(--line); }
+.cd-gap { flex: 1; min-width: 48px; }
+.cd-btns .btn { min-width: 140px; background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius);
+  cursor: pointer; font-size: var(--fs-2); }
+.cd-btns .btn.cd-ok.danger { background: var(--stop); border-color: var(--stop); color: var(--on-stop); letter-spacing: var(--track-caps); }
+.cd-btns .btn:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+/* ---------- attitude indicator: scalable, roll scale, pitch ladder (L1) ---------- */
+/* The attitude indicator grows with the window height (the PFD block
+   above it is fixed): 112 px on a short window, up to 220 px on a tall one. */
+:root { --adi: clamp(112px, calc(100vh - 860px), 220px); }
+#horizon { width: var(--adi); height: var(--adi); }
+.hz-ladder path { stroke: var(--horizon); stroke-width: 0.8; fill: none; }
+.hz-ladder text { fill: var(--horizon); font: 600 9px var(--font); dominant-baseline: middle; }
+.hz-roll-scale path { stroke: var(--text); stroke-width: 1.2; }
+.hz-roll-ptr { fill: var(--horizon); stroke: var(--own-edge); stroke-width: 0.5; }
+
+/* ---------- parameter metadata (M3) ---------- */
+.ptable .prow.pmrow { grid-template-columns: 1fr auto 120px; column-gap: var(--sp-2); }
+.ptable .prow.pmrow .pmeta, .ptable .prow.pmrow .perr { grid-column: 1 / -1; font-size: var(--fs-1); color: var(--text-dim); padding-bottom: var(--sp-1); }
+.ptable .prow.pmrow .perr { color: var(--bad-fg); }
+.ptable .prow.invalid input.pval { border-color: var(--bad); outline: 2px solid var(--bad); }
+.punit { color: var(--text-dim); font-family: var(--mono); font-size: var(--fs-1); }
+.pfs { font-size: var(--fs-1); font-weight: var(--w-strong); letter-spacing: var(--track-caps); color: var(--warn-fg);
+  border: 1px solid var(--warn); padding: 0 4px; margin-left: var(--sp-1); }
+/* Layout fixes after the 16 px step: the header keeps one line, the
+   dialog sits over the map layers, the warning strip clears the PFD. */
+#tabs { flex: none; }
+.tab { padding: 0 var(--sp-3); }
+.title-right { flex: 1 1 auto; justify-content: flex-end; }
+.master, .theme-toggle { white-space: nowrap; flex: none; }
+.alert-sum { flex: 0 1 auto; min-width: 120px; max-width: none; }
+.dlg, .crit-dlg { z-index: 2000; }
+#warn-strip { top: auto; bottom: 76px; }
+#traffic-list { width: 360px; }
+.fly-why { align-self: stretch; display: flex; align-items: center; white-space: pre-line; width: 230px; padding: 0 var(--sp-2);
+  font-size: var(--fs-2); line-height: 1.3; color: var(--text-dim); border-right: var(--rule) solid var(--line); }
+.fly-why:empty { display: none; }
+/* Without a live link only the numbers dim; the state block (ARMED?,
+   LINK LOST, missing failsafes) keeps full strength. */
+#hud.stale { opacity: 1; }
+#hud.stale .hud-row { opacity: .45; }

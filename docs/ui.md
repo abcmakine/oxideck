@@ -74,7 +74,7 @@ Each colour has one meaning (glass-cockpit practice, FAA AC 25-11B):
 |---|---|
 | `--bad` (`--warning`), red | warning, immediate action |
 | `--warn` (`--caution`), amber | caution |
-| `--ok`, green | normal or engaged (the active mode, ARMED, a live switch position) |
+| `--ok`, green | normal or engaged (the active flight mode, a live switch position) |
 | `--accent`, cyan (blue in Sunlight) | what the operator selected or set: the selected row, a changed parameter, a focused field, a set value |
 | `--route`, magenta | the mission route |
 | `--text` | measured data and labels |
@@ -83,8 +83,11 @@ Each colour has one meaning (glass-cockpit practice, FAA AC 25-11B):
 Chrome and decoration use the greys only. Dark cockpit: a normal state is
 grey (the tree's health dots, the link dot when connected, a loaded
 parameter count, bars); only an abnormal one is coloured. Every text pair
-meets 4.5:1 (checked for both themes). Type: five sizes (`--fs-1` 12 px ..
-`--fs-5`), nothing under 12 px; labels in capitals with tracking; numbers
+meets 4.5:1 (checked for both themes). Type: five sizes (`--fs-1` 14 px,
+`--fs-2` 16 px, `--fs-3` 18 px, `--fs-4` 24 px, `--fs-5` 32 px); everything
+read in flight (labels, ribbon, event log, alert text, traffic list, status
+bar) is 16 px or more, 14 px only for set-up notes; the HUD values, arm and
+mode included, are 24 px; labels in capitals with tracking; numbers
 in the monospace (`--mono`, a system stack: JetBrains Mono if installed,
 then Cascadia Mono, Consolas) with tabular figures. Every control is at
 least `--touch` (44 px) high.
@@ -106,17 +109,53 @@ shape (triangle, diamond, circle) as well as the colour.
 |---|---|
 | Vehicle CRITICAL | warning |
 | Failsafe (event log) | warning, until acknowledged |
-| Traffic RA (ADS-B level *warning*) | warning |
+| TRAFFIC WARNING (ADS-B level *warning*) | warning |
+| LINK LOST mm:ss while the vehicle was last seen armed | warning |
+| BATTERY CRITICAL: cell voltage under `BAT_CRIT_V` (or SETTINGS → BATTERY) for 2 s | warning |
 | GCS log not recording (arming blocked) | caution |
-| Battery below 30 % | caution |
-| A source is chosen but no vehicle data flows | caution |
-| Traffic TA (ADS-B level *advisory*) | caution |
+| Battery low: cell voltage under `BAT_WARN_V` (or SETTINGS → BATTERY) for 2 s; below 30 % only when no cell voltage is known | caution |
+| A source is chosen but no vehicle data flows (vehicle not seen armed) | caution |
+| TRAFFIC CAUTION (ADS-B level *advisory*) | caution |
 | Parameters still loading (commands wait) | advisory |
+
+Traffic alerts name distance, bearing and relative height, and say that
+the aircraft come from ADS-B and the alert is computed by the ground
+station. With more than one warning, the summary names every warning and
+a strip over the FLY view lists them (`#warn-strip`).
+
+**Sound** (`js/sound.js`, Web Audio, no files): the warning tone (a fast
+high-low pair, three times, every 2 s) repeats while any warning is
+unacknowledged; a new caution chimes once; advisories are silent. MASTER
+WARNING / MASTER CAUTION acknowledge and silence. Vibration
+(`navigator.vibrate`) where the platform has it; spoken callouts
+(`speechSynthesis`) when *Voice* is on. SETTINGS → ALERTS: Sound (default
+on), Volume, Voice (default off), Test; stored as `oxideck.sound`.
+Browsers start audio only after a first press in the window.
+
+**Battery limits.** Per cell: the vehicle's `BAT_WARN_V` and `BAT_CRIT_V`
+when it has them, else SETTINGS → BATTERY (*Cell caution* 3.5 V, *Cell
+warning* 3.3 V; `oxideck.battery`). The cell count is the frame's, else
+`BAT_CELLS`; with neither, only the percentage rule applies.
+
+**Failsafes the vehicle lacks** are said in the PFD block while a source
+is open (`#pfd-fs`): "NO GCS-LOSS FAILSAFE" (Oxipilot has no ground-link
+failsafe parameter today), and "NO LOW-BATTERY FAILSAFE" when
+`BAT_CRIT_ACT` is 0 ("UNKNOWN" until it is read).
 
 ### Primary flight data
 
-`#pfd`, top left of the 3D view and the map: mode, arm state, battery and
-link, then ALT, V/S, G/S, HDG, HOME, AGL, then the attitude. The layer
+`#pfd`, top left of the 3D view and the map: mode, arm state, battery
+(voltage, per cell, percentage) and link (LINK LOST mm:ss since the last
+data), then ALT (HOME), V/S, G/S, HDG, HOME, AGL, then the attitude: its
+size follows the window height (`--adi`, 112 px to 220 px), with
+a roll scale (0, 10, 20, 30, 45, 60°) and a pitch ladder (every 5°,
+numbers at 10 and 20°). The frame has no MSL altitude, so ALT is always
+above home; AGL (terrain) is the only other datum and is labelled.
+**ARMED** is a solid amber block with black text, in the PFD block and the
+status bar: a hazard that needs attention, not a warning (red stays for
+MASTER WARNING and STOP MOTORS) and never green. Without a live link the
+state last seen is shown as "ARMED?" (dashed). LIVE, Follow and Connected
+are neutral in their normal state. The layer
 switches *Numbers* and *Horizon* still hide its parts. The status bar keeps
 the same state at the bottom.
 
@@ -161,23 +200,41 @@ and screenshots.
   COM7") like one made by hand;
   `#source-port`, `#source-addr` or `#source-ble` (Bluetooth LE: the
   Device list; there is no Scan button), `#btn-connect`), MOTORS (`#btn-arm`
-  with a `confirm()`, `#btn-disarm`, `#btn-stop` "Stop motors"), ACTIONS
+  behind the critical dialog, `#btn-disarm`), ACTIONS
   (`#btn-takeoff`, `#btn-land`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
   `PositionHold`, `ReturnToLaunch`), VIEW (`#btn-follow`,
   `#btn-clear-trail`).
-- **ACTIONS and Stop motors.** Take off, Land and Stop motors are enabled
-  only with a live link and the vehicle armed (their tooltip says why
-  not). *Take off* asks first (`confirm()`, with the height) and sends one
-  `NAV_TAKEOFF` to the vehicle's `TKO_ALT_MAX` (`{kind: "takeoff",
-  heightM}` through `OxiBridge.command`, Tauri `takeoff`); without
-  `TKO_ALT_MAX` read yet it says so and sends nothing. *Land* sends one
-  `NAV_LAND` (Tauri `land`). Both show the vehicle's answer on the button
-  like the mode buttons. *Stop motors* (`OxiBridge.stopMotors`, Tauri
-  `stop_motors`) asks nothing: the back end sends a forced disarm and
-  repeats it every 100 ms until the vehicle accepts one or reports
-  disarmed (2 s at most); a flying vehicle falls. It is an ordinary
-  ribbon button, nothing large or red (owner, 2026-11-18).
+- **ACTIONS and Stop motors.** *Take off* is enabled with a live link and
+  the vehicle armed. *Land* and *Stop motors* stay enabled whenever a
+  source is open and the vehicle was last seen armed, also while the link
+  is degraded or lost (that is when they are needed); *Return* (MODE) is
+  never greyed out. Why a button is not available is written beside the
+  ribbon (`#fly-why`), not only in its tooltip. *Arm*, *Take off* and the
+  forced disarm go through the critical dialog (`js/dialog.js`): it shows
+  link, mode, battery, GNSS and the failsafes, Enter does not confirm,
+  Escape cancels, focus starts on Cancel, and the confirm button is named
+  after the action and set apart. *Take off* sends one `NAV_TAKEOFF` to the
+  vehicle's `TKO_ALT_MAX` (`{kind: "takeoff", heightM}` through
+  `OxiBridge.command`, Tauri `takeoff`); without `TKO_ALT_MAX` read yet it
+  says so and sends nothing. *Land* sends `NAV_LAND` (Tauri `land`).
+  *Land* and *Return* are sent again when no answer comes (the back end's
+  1.5 s), up to 8 times, while the vehicle was last seen armed; each try
+  says "sending (n), no acknowledgement yet".
+  Every command result shows without hovering: a message under the title
+  bar (`#toasts`: accepted, refused with the reason, no answer) and the
+  button's state; the vehicle's answers are in the event log (the back
+  end logs them), and a refusal made before sending is logged by the UI.
+  **STOP MOTORS** (`#btn-stop`, bottom right of the 3D view and the map,
+  away from Arm and Disarm; solid red, white text) is guarded but fast:
+  press and hold 0.6 s, a fill shows the progress, and releasing earlier
+  does nothing; Space or Enter held on the focused button do the same.
+  It then calls `OxiBridge.stopMotors` (Tauri `stop_motors`): the back end
+  sends a forced disarm every 100 ms for 2 s, then every 500 ms, until the
+  vehicle accepts one or reports disarmed, for at most 30 s; it goes on
+  over a degraded link (it needs only the transport and the last known
+  target). While it repeats, the button says "sending, no acknowledgement
+  yet". A flying vehicle falls.
   `flyTick()` reads `OxiBridge.flyStatus()` (Tauri `fly_status`) every
   500 ms: `TKO_ALT_MAX` for Take off, whether Stop motors is still
   repeating, and on Bluetooth LE the link quality the status bar shows
@@ -274,8 +331,10 @@ and screenshots.
   relative altitude); a row click centres the map on it. Layers →
   *Air traffic (ADS-B)* hides both (`oxideck.traffic.show`). A rise in
   level is logged once as a `Traffic` event ("Traffic TCABC (4BA9C1):
-  warning, 420 m at 053°, +80 m relative"). No sound, nothing is sent to
-  the vehicle, and the 3D scene does not draw traffic. Nothing here has
+  warning, 420 m at 053°, +80 m relative"). The levels go to the alert
+  area as TRAFFIC WARNING / TRAFFIC CAUTION (with their sound); the map
+  label and the list name them in words. Nothing is sent to the vehicle,
+  and the 3D scene does not draw traffic. Nothing here has
   been tried with a real receiver; the tests use synthesised frames
   (`src-tauri/tests/traffic.rs`).
 
@@ -549,6 +608,16 @@ not stop it.
 This card does not go through `render()` / `put`; it has its own key
 (`pkey` = list + filter + edits) and is not redrawn while a field has
 focus.
+
+Each row shows the unit, the range, the default and a one-line meaning
+from `js/parammeta.js`, and FAILSAFE on the parameters a failsafe uses
+(`RC_TIMEOUT_T`, `FS_*`, `RTL_*`, `BAT_WARN_V`, `BAT_CRIT_V`,
+`BAT_CRIT_ACT`, `BAT_CELLS`, `DISARM_IDLE_T`). MAVLink carries only names
+and values, so `parammeta.js` is a snapshot of the Oxipilot parameter
+definitions (its header names the commit); a parameter it does not know
+has no metadata and is not range-checked. A value outside the range, or
+a fraction for a whole-number parameter, is refused before anything is
+sent (the edited table and the live writes of the cards alike).
 
 ## STATUSTEXT kinds
 

@@ -26,9 +26,16 @@
   const events = [];
   let live = true, cursor = -1, selection = "vehicle";
   let rateCount = 0, lastFrame = null;
+  // The arm state last seen on a live link (kept while the link is lost:
+  // "armed, then silent" still counts as armed) and when data last came.
+  let armedLatch = false, lastLiveMs = 0;
+  const mmss = (ms) => { const s = Math.floor(ms / 1000); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+  // Parameters by name (filled from the vehicle's list).
+  let paramMap = {};
+  const pv = (name) => (name in paramMap ? paramMap[name] : null);
 
   const view = window.OxiViewport.create($("scene"), $("viewcube"), { arrow: $("offscreen"), scale: $("gridscale"),
-    overlays: "#pfd > :not([hidden]), #compass:not([hidden]), #viewcube, #view-home, #traffic-list:not([hidden]), #navbar, #layers:not([hidden]), #gridscale, #replay-banner:not([hidden])" });
+    overlays: "#pfd > :not([hidden]), #compass:not([hidden]), #viewcube, #view-home, #traffic-list:not([hidden]), #navbar, #layers:not([hidden]), #gridscale, #replay-banner:not([hidden]), #btn-stop, #warn-strip:not([hidden])" });
   const charts = window.OxiCharts.create($("charts"));
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
@@ -45,16 +52,17 @@
   const mapSettings = window.OxiMapSettings.create(mapView);
   // Air traffic from the vehicle (ADSB_VEHICLE): on the map and in a list.
   const traffic = window.OxiTraffic.create(mapView, $("traffic-list"));
-  // Traffic alert levels go to the alert area too: an advisory (TA) is a
-  // caution, a warning (RA) a warning. Shown or not on the map.
+  // Traffic alert levels go to the alert area too: the back end's
+  // "advisory" level is a TRAFFIC CAUTION, its "warning" a TRAFFIC WARNING.
+  // The aircraft come from ADS-B; the alert is computed by the ground
+  // station, not by the aircraft. Shown or not on the map.
   window.OxiBridge.onTraffic((s) => {
     traffic.update(s);
     const list = [];
     for (const e of (s && s.entries) || []) {
       if (e.stale || (e.level !== "advisory" && e.level !== "warning")) continue;
-      const who = e.callsign || e.icao;
-      const d = e.distance_m == null ? "" : " at " + (e.distance_m >= 1000 ? (e.distance_m / 1000).toFixed(1) + " km" : Math.round(e.distance_m) + " m");
-      list.push({ key: e.icao, level: e.level === "warning" ? "warning" : "caution", text: "Traffic " + (e.level === "warning" ? "RA" : "TA") + ": " + who + d });
+      list.push({ key: e.icao, level: e.level === "warning" ? "warning" : "caution",
+        text: (e.level === "warning" ? "TRAFFIC WARNING " : "TRAFFIC CAUTION ") + window.OxiTraffic.describe(e) + " (ADS-B; alert computed by the ground station)" });
     }
     window.OxiAlerts.set("traffic", list);
   });
@@ -113,15 +121,55 @@
     const a = [];
     if (f.source !== "none" && !f.logging) a.push({ key: "gcs-log", level: "caution", text: "GCS log not recording: arming is blocked" });
     if (isLive(f) && f.vehicle_critical) a.push({ key: "critical", level: "warning", text: "Vehicle CRITICAL" + (f.status_text ? ": " + f.status_text : "") + " (details: SETUP tab)" });
+    // Battery: per cell against the vehicle's BAT_CRIT_V / BAT_WARN_V (or
+    // SETTINGS -> BATTERY when the vehicle has none), held 2 s like the
+    // vehicle filters it; the percentage only when no cell voltage is known.
     // An unknown percentage (MAVLink -1) is no reason for an alert.
-    if (rep(f, "battery_pct") && f.battery_pct < 30) a.push({ key: "battery", level: "caution", text: "Battery low: " + f.battery_pct.toFixed(0) + " %" });
-    // A source is chosen but no vehicle data flows (the Connect button and
-    // the status bar show it too). No source at all is the normal start.
-    if (f.source !== "none" && f.link !== "Connected") a.push({ key: "link", level: "caution", text: "No vehicle data: " + (LINK_LABEL[f.link] || f.link) });
+    const b = batteryState(f);
+    if (b.level === "warning") a.push({ key: "battery", level: "warning", text: "BATTERY CRITICAL " + b.text });
+    else if (b.level === "caution") a.push({ key: "battery", level: "caution", text: "Battery low " + b.text });
+    else if (b.cell == null && rep(f, "battery_pct") && f.battery_pct < 30) a.push({ key: "battery", level: "caution", text: "Battery low: " + f.battery_pct.toFixed(0) + " %" });
+    // A source is chosen but no vehicle data flows. Lost while the vehicle
+    // was last seen armed: a warning; otherwise a caution. No source at all
+    // is the normal start.
+    if (f.source !== "none" && f.link !== "Connected") {
+      const t = lastLiveMs ? "LINK LOST " + mmss(performance.now() - lastLiveMs) : "No vehicle data: " + (LINK_LABEL[f.link] || f.link);
+      a.push({ key: "link", level: armedLatch ? "warning" : "caution", text: t + (armedLatch ? " (vehicle last seen armed)" : "") });
+    }
     if (f.source !== "none" && f.params_total > 0 && f.params_received < f.params_total) {
       a.push({ key: "params", level: "advisory", text: "Parameters loading " + f.params_received + "/" + f.params_total + ": commands wait" });
     }
     return a;
+  }
+
+  // Battery per cell: { cell (V or null), level, text }. The limits are the
+  // vehicle's BAT_WARN_V / BAT_CRIT_V when it has them, else SETTINGS ->
+  // BATTERY. A level counts once it has held for 2 s.
+  const BAT_KEY = "oxideck.battery";
+  const batSettings = (() => { try { return JSON.parse(localStorage.getItem(BAT_KEY) || "null"); } catch (e) { return null; } })() || { warn_v: 3.5, crit_v: 3.3 };
+  const batSince = { warn: 0, crit: 0 };
+  function batteryLimits() {
+    const w = pv("BAT_WARN_V"), c = pv("BAT_CRIT_V");
+    return { warn: w != null ? w : batSettings.warn_v, crit: c != null ? Math.min(c, w != null ? w : c) : batSettings.crit_v,
+      src: w != null && c != null ? "vehicle BAT_WARN_V / BAT_CRIT_V" : "SETTINGS → BATTERY" };
+  }
+  function batteryState(f) {
+    const cells = f.battery_cells > 0 ? f.battery_cells : pv("BAT_CELLS") > 0 ? pv("BAT_CELLS") : 0;
+    if (!isLive(f) || !rep(f, "battery") || !cells) { batSince.warn = batSince.crit = 0; return { cell: null, level: "" }; }
+    const cell = f.battery_v / cells, lim = batteryLimits(), now = performance.now();
+    const held = (k, limit) => { if (cell < limit) { if (!batSince[k]) batSince[k] = now; return now - batSince[k] >= 2000; } batSince[k] = 0; return false; };
+    const crit = held("crit", lim.crit), warn = held("warn", lim.warn);
+    const text = cell.toFixed(2) + " V/cell (limit " + (crit ? lim.crit : lim.warn).toFixed(2) + " V, " + lim.src + ")";
+    return { cell, level: crit ? "warning" : warn ? "caution" : "", text };
+  }
+  // What the vehicle does on its own when the battery or the ground link
+  // goes: BAT_CRIT_ACT (0 warn only, 1 Land, 2 Return); no parameter for a
+  // ground-link loss exists in Oxipilot today.
+  function failsafes() {
+    const act = pv("BAT_CRIT_ACT");
+    const battery = act == null ? null : act === 1 ? "Land" : act === 2 ? "Return" : "none (warn only)";
+    const gcs = Object.keys(paramMap).some((n) => /^(FS_GCS|GCS_.*(FS|LOSS)|COM_DL)/.test(n));
+    return { battery, gcs };
   }
 
   function renderProps(f) {
@@ -137,7 +185,7 @@
       html += group("ATTITUDE", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw (heading)", hdg(f.yaw_rad).toFixed(1) + "°"]]);
       html += group("POSITION (NED, from home)", [
         ["North", hpos ? num(f.pos_ned_m[0], 2, "m") : null], ["East", hpos ? num(f.pos_ned_m[1], 2, "m") : null],
-        ["Height", pos ? num(alt, 2, "m") : null]]);
+        ["Altitude (home)", pos ? num(alt, 2, "m") : null]]);
       html += group("VELOCITY", [["Ground speed", hpos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
       const perCell = ["Per cell", rep(f, "battery") && f.battery_cells > 0 ? num(f.battery_v / f.battery_cells, 2, "V") + " (" + f.battery_cells + "S, BAT_CELLS)" : null];
       if (rep(f, "battery") && rep(f, "battery_pct")) {
@@ -152,7 +200,7 @@
       html += group("IMU (from the attitude estimate)", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw", deg(f.yaw_rad)], ["Health", null]]);
       html += '<div class="pnote">Raw accelerometer/gyro and sensor health are not in the telemetry yet (awaiting controller support).</div>';
     } else if (s === "baro") {
-      html += group("BARO", [["Height", pos ? num(alt, 2, "m") : null], ["Climb", pos ? num(vs, 2, "m/s") : null], ["Health", null]]);
+      html += group("BARO", [["Altitude (home)", pos ? num(alt, 2, "m") : null], ["Climb", pos ? num(vs, 2, "m/s") : null], ["Health", null]]);
       html += '<div class="pnote">Boot and error status of the baro: SETUP tab.</div>';
     } else if (s === "gnss") {
       html += group("GNSS", [["Satellites", rep(f, "gnss") ? String(f.gnss_sats) : null, f.gnss_sats >= 8 ? "good" : "warn"],
@@ -175,6 +223,8 @@
   setInterval(async () => {
     if (window.OxiBridge.kind !== "tauri") return;
     paramList = await window.OxiBridge.params();
+    paramMap = {};
+    for (const q of paramList) paramMap[q.name] = q.value;
     const sig = JSON.stringify(paramList);
     if (sig !== paramSig) { paramSig = sig; vehicle.params(paramList); mission.params(paramList); boardAlign.params(paramList); }
   }, 500);
@@ -275,31 +325,54 @@
     // Primary flight data block (top left of the view): mode, arm, battery, link.
     $("pfd-mode").textContent = $("sb-mode").textContent;
     const pa = $("pfd-arm");
-    pa.textContent = !lon ? "?" : lf.armed ? "ARMED" : "DISARMED";
-    pa.className = arm.className;
+    // Without a live link: the state last seen, marked as such.
+    pa.textContent = !lon ? (lf.source !== "none" && armedLatch ? "ARMED?" : "?") : lf.armed ? "ARMED" : "DISARMED";
+    pa.className = !lon ? (lf.source !== "none" && armedLatch ? "armed stale-armed" : "stale") : arm.className;
+    const bs = batteryState(lf);
     const pb = $("pfd-batt");
-    pb.textContent = !rep(lf, "battery") ? "-" : lf.battery_v.toFixed(1) + " V" + (rep(lf, "battery_pct") ? " " + lf.battery_pct.toFixed(0) + " %" : "");
-    pb.className = rep(lf, "battery_pct") && lf.battery_pct < 30 ? "warn" : "";
+    pb.textContent = !rep(lf, "battery") ? "-" : lf.battery_v.toFixed(1) + " V" + (bs.cell != null ? " " + bs.cell.toFixed(2) + "/c" : "") +
+      (rep(lf, "battery_pct") ? " " + lf.battery_pct.toFixed(0) + " %" : "");
+    pb.className = bs.level === "warning" ? "bad" : bs.level === "caution" || (bs.cell == null && rep(lf, "battery_pct") && lf.battery_pct < 30) ? "warn" : "";
     const pl = $("pfd-link");
-    pl.textContent = lf.source === "none" ? "none" : LINK_LABEL[lf.link] || lf.link;
-    pl.className = lf.source !== "none" && lf.link !== "Connected" ? "warn" : "";
+    const lost = lf.source !== "none" && lf.link !== "Connected";
+    pl.textContent = lf.source === "none" ? "none" : lost && lastLiveMs ? "LINK LOST " + mmss(performance.now() - lastLiveMs) : LINK_LABEL[lf.link] || lf.link;
+    pl.className = lost ? (armedLatch ? "bad" : "warn") : "";
+    // Failsafes the vehicle does not have, said plainly while a source is open.
+    const fs = failsafes(), fsMiss = [];
+    if (!fs.gcs) fsMiss.push("NO GCS-LOSS FAILSAFE");
+    if (fs.battery === "none (warn only)") fsMiss.push("NO LOW-BATTERY FAILSAFE");
+    else if (fs.battery == null) fsMiss.push("LOW-BATTERY FAILSAFE UNKNOWN");
+    $("pfd-fs").hidden = lf.source === "none" || !fsMiss.length;
+    $("pfd-fs").textContent = fsMiss.join(" · ");
     window.OxiAlerts.set("vehicle", alerts(lf));
     // SYS_STATUS voltage; per cell when BAT_CELLS sets the count (0: the
     // vehicle counts the cells itself and does not report the count).
     $("sb-batt").textContent = !rep(lf, "battery") ? "-"
       : (rep(lf, "battery_pct") ? lf.battery_pct.toFixed(0) + " % · " : "") + lf.battery_v.toFixed(2) + " V" +
         (lf.battery_cells > 0 ? " · " + lf.battery_cells + "S " + (lf.battery_v / lf.battery_cells).toFixed(2) + " V/cell" : "");
-    // ACTIONS and Stop motors need a live link and an armed vehicle (the
-    // vehicle takes off only armed and on the ground; it refuses Land
-    // while disarmed).
-    const why = !lon ? "no live link to the vehicle" : !lf.armed ? "the vehicle is disarmed: arm first" : "";
-    for (const [id, tip] of [["btn-takeoff", "Take off: the vehicle climbs to its TKO_ALT_MAX (asks first)"],
-      ["btn-land", "Land where it is (NAV_LAND)"],
-      ["btn-stop", "Stop motors: forced disarm at once, repeated until the vehicle reports disarmed (at most 2 s); no confirmation, a flying vehicle falls"]]) {
+    // Take off needs a live link and an armed vehicle on the ground. Land
+    // and Stop motors stay available whenever a source is open and the
+    // vehicle was last seen armed, also while the link is degraded or lost:
+    // that is when they are needed. Return (MODE) is never greyed out.
+    const stopping = !!(flyStatus && flyStatus.stopping_motors);
+    const whyTko = !lon ? "no live link" : !lf.armed ? "disarmed: arm first" : "";
+    const whyEmerg = lf.source === "none" ? "no source open" : !armedLatch && !stopping ? "vehicle not seen armed" : "";
+    const why = { "btn-takeoff": whyTko, "btn-land": whyEmerg, "btn-stop": whyEmerg };
+    const TIP = { "btn-takeoff": "Take off: the vehicle climbs to its TKO_ALT_MAX (asks first)", "btn-land": "Land where it is (NAV_LAND)",
+      "btn-stop": STOP_TIP };
+    const reasons = new Map(); // reason -> button names
+    for (const id of ["btn-takeoff", "btn-land", "btn-stop"]) {
       const b = $(id);
-      b.disabled = !!why && !(id === "btn-stop" && flyStatus && flyStatus.stopping_motors);
-      if (!answers.has(b)) b.dataset.tip = why ? b.querySelector("span").textContent + " is not available: " + why : tip;
+      b.disabled = !!why[id];
+      const name = id === "btn-stop" ? "Stop" : b.querySelector("span").textContent;
+      if (why[id]) reasons.set(why[id], (reasons.get(why[id]) || []).concat(name));
+      if (!answers.has(b)) b.dataset.tip = why[id] ? name + " is not available: " + why[id] : TIP[id];
     }
+    // The reasons as text beside the groups, not only in tooltips.
+    const whyText = [...reasons].map(([r, names]) => names.join(", ").toUpperCase() + ": " + r).join("\n");
+    if ($("fly-why").textContent !== whyText) $("fly-why").textContent = whyText;
+    $("stop-state").textContent = stopping ? "sending, no acknowledgement yet" : "hold 0.6 s";
+    $("btn-stop").classList.toggle("sending", stopping);
     showAnswers();
     $("sb-runtime").textContent = "t = " + fmtTime(lf.time_us);
     // Parameter download on connect: commands wait until it is complete.
@@ -336,6 +409,8 @@
       history.length = 0; view.clearTrail(); mapView.clearTrail(); setLive(true);
     }
     const sourceChanged = !lastFrame || f.source !== lastFrame.source;
+    if (sourceChanged) { armedLatch = false; lastLiveMs = 0; }
+    if (isLive(f)) { armedLatch = f.armed; lastLiveMs = performance.now(); }
     lastFrame = f;
     if (sourceChanged) syncLink();
     showLink(f);
@@ -377,6 +452,7 @@
   // refusal and "no answer" in the event log, and the button that sent the
   // command shows the answer for a few seconds (class and tooltip).
   const ANSWER_SHOW_MS = 5000;
+  const STOP_TIP = "STOP MOTORS: press and hold 0.6 s (or hold Space / Enter on it). A forced disarm at once, repeated until the vehicle reports disarmed; a flying vehicle falls. Releasing earlier does nothing.";
   const answers = new Map(); // button -> { text, ok, until }
   function showAnswers() {
     const now = performance.now();
@@ -389,25 +465,72 @@
       b.title = fresh ? a.text : b.dataset.tip;
     }
   }
+  // Every result is shown without hovering: a message (js/toast in this
+  // file) and the button's state; the back end logs the vehicle's answers
+  // in the event log, and a refusal made here (before anything is sent) is
+  // logged here. Land and Return are sent again while no answer comes and
+  // the vehicle was last seen armed (a degraded link), up to RETRY_MAX times.
+  const RETRY_MAX = 8;
   async function send(cmd, btn, label) {
-    const err = await window.OxiBridge.command(cmd);
+    const retry = cmd.kind === "land" || (cmd.kind === "mode" && cmd.mode === "ReturnToLaunch");
+    let err = null;
+    for (let n = 1; ; n++) {
+      err = await window.OxiBridge.command(cmd);
+      if (!(retry && err === window.OxiBridge.noAnswer && armedLatch && lastFrame && lastFrame.source !== "none" && n < RETRY_MAX)) break;
+      toast(label + ": sending (" + (n + 1) + "), no acknowledgement yet", "warn");
+    }
     if (err && window.OxiBridge.kind === "tauri") console.warn(err);
     if (btn) {
       answers.set(btn, { text: label + ": " + (err || "accepted by the vehicle"), ok: !err, until: performance.now() + ANSWER_SHOW_MS });
       showAnswers();
     }
+    toast(label + ": " + (err ? (err === window.OxiBridge.noAnswer ? "no answer (timeout)" : "refused: " + err) : "accepted by the vehicle"), err ? "warn" : "ok");
+    if (err && !window.OxiBridge.isVehicleAnswer(err)) {
+      addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: " + err }]);
+    }
     return err;
   }
-  $("btn-arm").addEventListener("click", () => {
-    if (confirm("Arm the vehicle? The motors start spinning. Make sure nobody is near the propellers.")) send({ kind: "arm" }, $("btn-arm"), "Arm");
+  // A short message under the title bar for each command result.
+  function toast(text, level) {
+    const box = $("toasts");
+    const t = document.createElement("div");
+    t.className = "toast " + (level || "");
+    t.textContent = text;
+    box.appendChild(t);
+    while (box.children.length > 4) box.removeChild(box.firstChild);
+    setTimeout(() => t.remove(), 6000);
+  }
+  // The state the critical dialogs show (js/dialog.js).
+  function stateRows() {
+    const f = lastFrame;
+    if (!f) return [["Vehicle", "no data"]];
+    const lon = isLive(f);
+    const b = batteryState(f), fs = failsafes();
+    return [
+      ["Link", lon ? "live" : "NO LIVE LINK", lon ? "" : "bad"],
+      ["Mode", lon && rep(f, "mode") ? MODE_LABEL[f.mode] || f.mode : "unknown", lon ? "" : "warn"],
+      ["Battery", rep(f, "battery") ? f.battery_v.toFixed(2) + " V" + (b.cell != null ? " · " + b.cell.toFixed(2) + " V/cell" : "") +
+        (rep(f, "battery_pct") ? " · " + f.battery_pct.toFixed(0) + " %" : "") : "not reported", b.level === "warning" ? "bad" : b.level ? "warn" : rep(f, "battery") ? "" : "warn"],
+      ["GNSS", rep(f, "gnss") ? f.gnss_sats + " satellites" : "not reported", rep(f, "gnss") && f.gnss_sats >= 8 ? "" : "warn"],
+      ["Low-battery failsafe", fs.battery || "unknown (BAT_CRIT_ACT not read)", fs.battery && fs.battery !== "none (warn only)" ? "" : "warn"],
+      ["GCS-loss failsafe", fs.gcs ? "yes" : "none on this vehicle", fs.gcs ? "" : "warn"],
+      ["RC-loss failsafe", "Hold, then Return / Land (SETUP → Safety)"],
+    ];
+  }
+  $("btn-arm").addEventListener("click", async () => {
+    const ok = await window.OxiDialog.confirm({ title: "ARM THE VEHICLE", danger: true, confirm: "ARM",
+      text: "The motors start spinning. Make sure nobody is near the propellers.", rows: stateRows() });
+    if (ok) send({ kind: "arm" }, $("btn-arm"), "Arm");
   });
   // A disarm the vehicle denies (Oxipilot: it is in the air) is offered
   // again as a forced one, behind its own confirmation.
   $("btn-disarm").addEventListener("click", async () => {
     const err = await send({ kind: "disarm" }, $("btn-disarm"), "Disarm");
     if (err !== window.OxiBridge.denied) return;
-    if (!confirm("The vehicle refused to disarm: it reports that it is in the air.\n\n" +
-      "FORCE DISARM? The motors stop at once. If the vehicle is flying, it falls.")) return;
+    const ok = await window.OxiDialog.confirm({ title: "FORCE DISARM", danger: true, confirm: "FORCE DISARM",
+      text: "The vehicle refused to disarm: it reports that it is in the air. A forced disarm stops the motors at once. If the vehicle is flying, it falls.",
+      rows: stateRows() });
+    if (!ok) return;
     send({ kind: "force_disarm" }, $("btn-disarm"), "Force disarm");
   });
   // Two restarts into a loader (Oxipilot ADR-0042): OxiBoot for a firmware
@@ -531,17 +654,61 @@
       showAnswers();
       return;
     }
-    if (confirm("Take off to " + h.toFixed(2) + " m (the vehicle's TKO_ALT_MAX)?\n\n" +
-      "The vehicle climbs in altitude hold and holds there; Land brings it down, Stop motors stops the motors at once. " +
-      "Nobody near the propellers.")) send({ kind: "takeoff", heightM: h }, $("btn-takeoff"), "Take off");
+    window.OxiDialog.confirm({ title: "TAKE OFF TO " + h.toFixed(2) + " M", danger: true, confirm: "TAKE OFF",
+      text: "The vehicle climbs to its TKO_ALT_MAX in altitude hold and holds there; Land brings it down, Stop motors stops the motors at once. Nobody near the propellers.",
+      rows: stateRows() }).then((ok) => { if (ok) send({ kind: "takeoff", heightM: h }, $("btn-takeoff"), "Take off"); });
   });
   $("btn-land").addEventListener("click", () => send({ kind: "land" }, $("btn-land"), "Land"));
-  $("btn-stop").addEventListener("click", async () => {
+  // Stop motors: guarded but fast. Press and hold for STOP_HOLD_MS (the
+  // fill shows the progress); releasing earlier does nothing. Space or
+  // Enter held on the focused button do the same. No dialog: it must work
+  // in an emergency, in one movement.
+  const STOP_HOLD_MS = 600;
+  let stopHold = null;
+  function stopBegin() {
+    const b = $("btn-stop");
+    if (b.disabled || stopHold) return;
+    const t0 = performance.now();
+    // The timer decides; the animation frame only draws the fill.
+    const step = () => {
+      if (!stopHold) return;
+      b.style.setProperty("--hold", Math.min(1, (performance.now() - t0) / STOP_HOLD_MS).toFixed(3));
+      stopHold.raf = requestAnimationFrame(step);
+    };
+    stopHold = { raf: requestAnimationFrame(step), timer: setTimeout(() => {
+      if (!stopHold) return;
+      cancelAnimationFrame(stopHold.raf); stopHold = null;
+      b.style.setProperty("--hold", "0");
+      stopFire();
+    }, STOP_HOLD_MS) };
+    b.classList.add("holding");
+  }
+  function stopEnd() {
+    const b = $("btn-stop");
+    if (stopHold) { cancelAnimationFrame(stopHold.raf); clearTimeout(stopHold.timer); stopHold = null; }
+    b.classList.remove("holding");
+    b.style.setProperty("--hold", "0");
+  }
+  async function stopFire() {
+    $("btn-stop").classList.remove("holding");
     const err = await window.OxiBridge.stopMotors();
-    answers.set($("btn-stop"), { text: "Stop motors: " + (err || "forced disarm repeating until disarmed"), ok: !err, until: performance.now() + ANSWER_SHOW_MS });
-    showAnswers();
+    toast("Stop motors: " + (err || "forced disarm sent; repeating until the vehicle reports disarmed"), err ? "bad" : "warn");
+    if (err) addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: "Stop motors not sent: " + err }]);
     flyTick();
-  });
+  }
+  {
+    const b = $("btn-stop");
+    b.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      try { b.setPointerCapture(e.pointerId); } catch (x) { /* a pointer the page cannot capture */ }
+      stopBegin();
+    });
+    for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) b.addEventListener(ev, stopEnd);
+    b.addEventListener("keydown", (e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); stopBegin(); } else if (e.key === " " || e.key === "Enter") e.preventDefault(); });
+    b.addEventListener("keyup", (e) => { if (e.key === " " || e.key === "Enter") { e.preventDefault(); stopEnd(); } });
+    b.addEventListener("blur", stopEnd);
+    b.addEventListener("click", (e) => e.preventDefault());
+  }
 
   $("btn-follow").addEventListener("click", () => {
     if (mapView.visible) { mapView.setFollow(!mapView.follow); $("btn-follow").classList.toggle("active", mapView.follow); return; }
@@ -646,6 +813,26 @@
     logview.themeChanged();
     redraw();
   });
+
+  // ---------- SETTINGS -> ALERTS and BATTERY ----------
+  {
+    const c = window.OxiSound.config;
+    $("snd-on").checked = c.on; $("snd-vol").value = String(Math.round(c.volume * 100)); $("snd-voice").checked = c.voice;
+    const apply = () => {
+      window.OxiSound.set({ on: $("snd-on").checked, volume: Number($("snd-vol").value) / 100, voice: $("snd-voice").checked });
+      window.OxiAlerts.resound();
+    };
+    for (const id of ["snd-on", "snd-vol", "snd-voice"]) $(id).addEventListener("change", apply);
+    $("snd-test").addEventListener("click", () => window.OxiSound.test("warning"));
+    $("bat-warn").value = String(batSettings.warn_v); $("bat-crit").value = String(batSettings.crit_v);
+    const applyBat = () => {
+      const w = Number($("bat-warn").value), cv = Number($("bat-crit").value);
+      if (!(w >= 2.8 && w <= 4.2 && cv >= 2.5 && cv <= w)) { toast("Battery limits: caution 2.8 .. 4.2 V, warning 2.5 V .. the caution value", "warn"); return; }
+      batSettings.warn_v = w; batSettings.crit_v = cv;
+      store(BAT_KEY, JSON.stringify(batSettings));
+    };
+    $("bat-warn").addEventListener("change", applyBat); $("bat-crit").addEventListener("change", applyBat);
+  }
 
   // ---------- browser tree ----------
   for (const n of document.querySelectorAll(".tree .node")) {

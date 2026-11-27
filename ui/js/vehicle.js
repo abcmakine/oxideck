@@ -419,6 +419,9 @@ window.OxiVehicle = (function () {
     const updatesOf = (name) => { const p = plist.find((x) => x.name === name); return p ? p.updates || 0 : 0; };
     const vehicleValue = (name) => { const p = plist.find((x) => x.name === name); return p ? Number(p.value) : undefined; };
     function sendLive(name, v) {
+      // Out of the parameter's range (js/parammeta.js): refused here, never sent.
+      const bad = paramRangeError(name, v);
+      if (bad) { liveMsg = bad; key = ""; render(); return; }
       const old = liveReq[name];
       liveReq[name] = { want: v, base: old ? old.base : updatesOf(name), sent: (old ? old.sent : 0) + 1, at: Date.now() };
       params[name] = v;
@@ -1296,6 +1299,29 @@ window.OxiVehicle = (function () {
     }
 
     // ---------- parameters ----------
+    // Metadata (js/parammeta.js, a snapshot of the Oxipilot definitions):
+    // unit, range, default, a one-line meaning; and which parameters feed a
+    // failsafe (marked in the table).
+    const META = window.OxiParamMeta || {};
+    const FAILSAFE_PARAM = /^(RC_TIMEOUT_T|FS_|RTL_|BAT_WARN_V|BAT_CRIT_V|BAT_CRIT_ACT|BAT_CELLS|DISARM_IDLE_T|GF_|FENCE_)/;
+    function paramRangeError(name, v) {
+      const m = META[name];
+      if (!Number.isFinite(v)) return name + ": not a number";
+      if (!m || m.lo == null || m.hi == null) return "";
+      if (v < m.lo || v > m.hi) return name + ": " + v + " is outside " + m.lo + " .. " + m.hi + (m.u ? " " + m.u : "") + "; not sent";
+      if ((m.t === "i32" || m.t === "bool" || m.t === "u8" || m.t === "i8") && !Number.isInteger(v)) return name + ": a whole number is needed; not sent";
+      return "";
+    }
+    function paramInfo(name) {
+      const m = META[name];
+      if (!m) return '<small class="pmeta">no metadata for this parameter</small>';
+      const bits = [];
+      if (m.lo != null) bits.push("range " + m.lo + " .. " + m.hi + (m.u ? " " + m.u : ""));
+      else if (m.u) bits.push(m.u);
+      if (m.d != null) bits.push("default " + m.d + (m.u ? " " + m.u : ""));
+      if (m.disarmed) bits.push("only while disarmed");
+      return '<small class="pmeta">' + (m.m ? esc(m.m) + ". " : "") + esc(bits.join(" · ")) + "</small>";
+    }
     // Edits are kept here until "Save" writes them to the vehicle
     // (PARAM_SET each) and stores them (PREFLIGHT_STORAGE; Oxipilot
     // restarts to do that). Re-rendered only when the list, the filter or
@@ -1327,11 +1353,18 @@ window.OxiVehicle = (function () {
       let h = '<div class="ptable">';
       for (const p of shown) {
         const edited = p.name in pedits;
-        h += '<div class="prow' + (edited ? " changed" : "") + '"><span title="index ' + p.index + (edited ? ", on the vehicle: " + fmt(p.value) : "") + '">' +
-          esc(p.name) + (edited ? " *" : "") + "</span>" +
-          '<input class="pval" data-name="' + esc(p.name) + '" value="' + esc(edited ? pedits[p.name] : fmt(p.value)) + '"></div>';
+        const m = META[p.name] || {};
+        const fs = FAILSAFE_PARAM.test(p.name);
+        const bad = edited ? paramRangeError(p.name, Number(pedits[p.name])) : "";
+        h += '<div class="prow pmrow' + (edited ? " changed" : "") + (bad ? " invalid" : "") + '"><span title="index ' + p.index + (edited ? ", on the vehicle: " + fmt(p.value) : "") + '">' +
+          esc(p.name) + (edited ? " *" : "") + (fs ? ' <b class="pfs" title="Feeds a failsafe">FAILSAFE</b>' : "") + "</span>" +
+          '<span class="punit">' + esc(m.u || "") + "</span>" +
+          '<input class="pval" data-name="' + esc(p.name) + '" value="' + esc(edited ? pedits[p.name] : fmt(p.value)) + '"' +
+          (m.lo != null ? ' title="' + m.lo + " .. " + m.hi + (m.u ? " " + esc(m.u) : "") + '"' : "") + ">" +
+          paramInfo(p.name) + (bad ? '<small class="perr">' + esc(bad) + "</small>" : "") + "</div>";
       }
       h += "</div>";
+      h += '<div class="pnote">Unit, range, default and meaning come from a snapshot of the Oxipilot parameter definitions shipped with OxiDeck (the vehicle sends only names and values); a value outside the range is refused here and not sent. FAILSAFE marks the parameters a failsafe uses.</div>';
       h += '<div class="pnote">' + shown.length + " of " + plist.length + " shown. Change values, then <i>Save to the vehicle</i>: it writes them and stores them; Oxipilot restarts to store, and the link comes back by itself. " +
         "The vehicle answers with the value in effect, so a refused change (out of range, or a disarmed-only parameter while armed) shows the old value again. Escape drops the edit in the field.</div>";
       body.innerHTML = h;
@@ -1346,8 +1379,8 @@ window.OxiVehicle = (function () {
     // ribbon's "Save params".
     async function saveParamEdits() {
       for (const [name, text] of Object.entries(pedits)) {
-        const v = Number(text);
-        if (!Number.isFinite(v)) { pnote(name + ": not a number"); return; }
+        const bad = paramRangeError(name, Number(text));
+        if (bad) { pnote(bad); return; }
       }
       const names = Object.keys(pedits);
       for (const name of names) {
@@ -1377,7 +1410,13 @@ window.OxiVehicle = (function () {
       const p = plist.find((x) => x.name === inp.dataset.name);
       if (p && inp.value.trim() !== "" && Number(inp.value) === Number(p.value)) delete pedits[inp.dataset.name];
       else pedits[inp.dataset.name] = inp.value.trim();
-      inp.closest(".prow").classList.toggle("changed", inp.dataset.name in pedits);
+      const row = inp.closest(".prow");
+      row.classList.toggle("changed", inp.dataset.name in pedits);
+      const bad = inp.dataset.name in pedits ? paramRangeError(inp.dataset.name, Number(inp.value)) : "";
+      row.classList.toggle("invalid", !!bad);
+      let err = row.querySelector(".perr");
+      if (bad && !err) { err = document.createElement("small"); err.className = "perr"; row.appendChild(err); }
+      if (err) { if (bad) err.textContent = bad; else err.remove(); }
       paramButtons();
     });
     $("vh-params").addEventListener("keydown", (e) => {

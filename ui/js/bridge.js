@@ -75,8 +75,13 @@ window.OxiBridge = (function () {
 
   return {
     kind: hasTauri ? "tauri" : "browser",
-    // The reason a command resolves with when the vehicle DENIED it.
+    // The reason a command resolves with when the vehicle DENIED it, and
+    // when no answer came in time.
     denied: WHY.Denied,
+    noAnswer: WHY.NoAnswer,
+    // Whether a command's result text is the vehicle's answer (logged by the
+    // back end) rather than a refusal made before sending.
+    isVehicleAnswer: (t) => Object.values(WHY).includes(t),
 
     // statusCb gets every STATUSTEXT in order ([{time_us, severity, text}]);
     // the frame's status_text is only the latest.

@@ -13,7 +13,9 @@
 //   unacknowledged; pressing it acknowledges that level. Acknowledging
 //   never removes a condition that is still present.
 // Level is told by the word (WARNING / CAUTION / ADVISORY) and the shape
-// (triangle / diamond / circle) as well as the colour. Display only.
+// (triangle / diamond / circle) as well as the colour, and by sound: the
+// warning tone repeats until acknowledged, a caution chimes once
+// (js/sound.js). With more than one warning, all of them are shown.
 "use strict";
 
 window.OxiAlerts = (function () {
@@ -74,11 +76,43 @@ window.OxiAlerts = (function () {
     // Dark cockpit: a quiet line when all is normal; the most severe alert
     // (and how many more) otherwise.
     const top = list[0];
+    const warnings = list.filter((a) => a.level === "warning");
     sum.className = "alert-sum" + (top ? " lvl-" + top.level : "");
-    sum.innerHTML = top
-      ? '<i class="al-shape"></i><b>' + WORD[top.level] + "</b> " + esc(top.text) + (list.length > 1 ? " <small>+" + (list.length - 1) + "</small>" : "")
-      : "No alerts";
+    // More than one warning: every warning is named, here and in the strip
+    // over the FLY view, not only the newest.
+    sum.innerHTML = warnings.length > 1
+      ? '<i class="al-shape"></i><b>' + warnings.length + " WARNINGS</b> " + warnings.map((a) => esc(a.text)).join(" · ") +
+        (list.length > warnings.length ? " <small>+" + (list.length - warnings.length) + "</small>" : "")
+      : top
+        ? '<i class="al-shape"></i><b>' + WORD[top.level] + "</b> " + esc(top.text) + (list.length > 1 ? " <small>+" + (list.length - 1) + "</small>" : "")
+        : "No alerts";
+    const strip = $("warn-strip");
+    if (strip) {
+      strip.hidden = warnings.length < 2;
+      strip.innerHTML = warnings.length < 2 ? "" : warnings.map((a) =>
+        '<div class="lvl-warning"><i class="al-shape"></i><b>WARNING</b> ' + esc(a.text) + (a.active ? "" : " <small>(cleared)</small>") + "</div>").join("");
+    }
     if (!pop.hidden) renderList(list);
+    sound(list);
+  }
+
+  // The warning tone sounds while any warning is unacknowledged; a new
+  // caution chimes once; advisories are silent (js/sound.js).
+  const heard = new Set();
+  function sound(list) {
+    const S = window.OxiSound;
+    if (!S) return;
+    S.warning(list.some((a) => a.level === "warning" && !a.acked));
+    const now = new Set();
+    for (const a of list) {
+      const id = a.key + "|" + a.level;
+      now.add(id);
+      if (a.acked || heard.has(id)) continue;
+      heard.add(id);
+      if (a.level === "caution") S.caution();
+      if (a.level !== "advisory") S.say(WORD[a.level].toLowerCase() + ". " + a.text.replace(/\s*\(.*\)$/, ""));
+    }
+    for (const id of heard) if (!now.has(id)) heard.delete(id);
   }
 
   function renderList(list) {
@@ -120,5 +154,5 @@ window.OxiAlerts = (function () {
     render();
   });
 
-  return { set, raise, list: sorted };
+  return { set, raise, list: sorted, resound() { lastSig = ""; render(); } };
 })();
