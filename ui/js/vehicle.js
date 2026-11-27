@@ -35,6 +35,9 @@ window.OxiVehicle = (function () {
   function esc(t) {
     return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   }
+  // The card save's shared parts (js/cardsave.js): range check, marks, bars.
+  const CS = window.OxiCardSave;
+  const paramRangeError = CS.rangeError;
   // Trusted HTML travels as { html }; every other value is text and is
   // escaped (STATUSTEXT, parameter names and imported files reach these).
   const NA = (why) => ({ html: '<b class="na">' + esc(why || "not reported") + "</b>" });
@@ -434,7 +437,7 @@ window.OxiVehicle = (function () {
     // Applied only at the next boot: Save also stores, and the vehicle restarts.
     const REBOOT_CARDS = { "vh-ports": true, "vh-rcproto": true };
     const updatesOf = (name) => { const p = plist.find((x) => x.name === name); return p ? p.updates || 0 : 0; };
-    const same = (a, b) => Math.fround(Number(a)) === Math.fround(Number(b));
+    const same = CS.same;
     // Stages a value; one equal to the vehicle's is no change.
     function stage(name, v) {
       if (name in params && same(v, params[name])) delete pending[name];
@@ -445,31 +448,17 @@ window.OxiVehicle = (function () {
     const cardErrors = (id) => cardPending(id).map((n) => paramRangeError(n, Number(pending[n]))).filter(Boolean);
     // After a field's label: "changed" in words (not only colour,
     // 5.1.3.1.16), the reason a value cannot be saved, the vehicle's answer.
-    function mark(name) {
-      let h = unsaved.has(name) ? " *" : "";
-      if (name in pending) {
-        h += ' <em class="pchg">changed</em>';
-        const bad = paramRangeError(name, Number(pending[name]));
-        if (bad) h += ' <small class="perr">' + esc(bad.replace(/; not sent$/, "")) + "</small>";
-      }
-      const r = results[name];
-      if (name in liveReq) h += ' <small class="pres">waiting for the vehicle...</small>';
-      else if (r) h += ' <small class="pres' + (r.s === "ok" ? " ok" : " bad") + '">' + esc(r.t) + "</small>";
-      return h;
-    }
+    // (markup shared with boardalign.js and osd.js: js/cardsave.js).
+    const mark = (name) => CS.markHtml({
+      unsaved: unsaved.has(name), changed: name in pending,
+      error: name in pending ? paramRangeError(name, Number(pending[name])) : "",
+      waiting: name in liveReq, result: results[name],
+    });
     // Save / Revert and the pending count, once per editing card.
-    function cardBar(id) {
-      const n = cardPending(id).length;
-      const bad = cardErrors(id).length;
-      const busy = !!busyCard[id];
-      const why = busy ? "writing, waiting for the vehicle's answers..."
-        : !n ? "" : bad ? "Save is blocked: " + bad + (bad > 1 ? " values are" : " value is") + " not valid (reason next to the field)"
-          : !linked() ? "Save needs the link to the vehicle" : "";
-      return '<div class="porthead cardbar"><button class="btn primary csave" data-card="' + id + '"' + (n && !bad && !busy && linked() ? "" : " disabled") + ">" +
-        (REBOOT_CARDS[id] ? "Save and reboot" : "Save") + (n ? " (" + n + ")" : "") + "</button>" +
-        '<button class="btn crevert" data-card="' + id + '"' + (n && !busy ? "" : " disabled") + ">Revert</button> <span>" +
-        esc([n ? n + (n > 1 ? " changes" : " change") + " pending, not sent" : "no changes pending", why, cardMsg[id] || ""].filter(Boolean).join(" · ")) + "</span></div>";
-    }
+    const cardBar = (id) => CS.barHtml({
+      id, n: cardPending(id).length, bad: cardErrors(id).length, busy: !!busyCard[id], linked: linked(),
+      label: REBOOT_CARDS[id] ? "Save and reboot" : "Save", msg: cardMsg[id],
+    });
     async function saveCard(id) {
       const names = cardPending(id);
       if (!names.length || busyCard[id] || cardErrors(id).length || !linked()) return false;
@@ -514,6 +503,7 @@ window.OxiVehicle = (function () {
     document.addEventListener("click", (e) => {
       const t = e.target;
       if (!t || !t.classList) return;
+      if (!CARD_PARAMS[t.dataset.card]) return;   // boardalign.js and osd.js handle their own
       if (t.classList.contains("csave")) saveCard(t.dataset.card);
       if (t.classList.contains("crevert")) revertCard(t.dataset.card);
     });
@@ -543,9 +533,7 @@ window.OxiVehicle = (function () {
     const linked = () => !!frame && frame.source !== "none" && frame.link === "Connected";
     // The store row under every editing card: values the vehicle confirmed
     // are live there but not stored; storing restarts it.
-    const liveSave = () => '<div class="porthead"><button class="btn vsave"' + (unsaved.size ? "" : " disabled") +
-      ">Store and restart</button> <span>" + esc([liveMsg, unsaved.size ? unsaved.size + (unsaved.size > 1 ? " saved values are" : " saved value is") +
-        " live on the vehicle, not stored (*); storing restarts the vehicle" : ""].filter(Boolean).join(" · ")) + "</span></div>";
+    const liveSave = () => CS.storeHtml({ cls: "vsave", count: unsaved.size, enabled: unsaved.size > 0, msg: liveMsg });
 
     function assignMotor(k, pos) {
       const old = outCode(k);
@@ -1358,26 +1346,31 @@ window.OxiVehicle = (function () {
     // Leaving a section (or the SETUP tab) with staged card edits asks
     // first: Stay, Discard or Save (MIL-STD-1472H 5.16.4.2 a: warn of a
     // probable loss of entered data before it happens).
+    // The cards of boardalign.js and osd.js answer through OxiCardSave.card(id).
     async function leaveOk() {
-      const ids = [...document.querySelectorAll('.vsec[data-sec="' + section + '"] .card-body')]
-        .map((b) => b.id).filter((id) => CARD_PARAMS[id] && cardPending(id).length);
-      if (!ids.length || !window.OxiDialog) return true;
+      const bodies = [...document.querySelectorAll('.vsec[data-sec="' + section + '"] .card-body')].map((b) => b.id);
+      const ids = bodies.filter((id) => CARD_PARAMS[id] && cardPending(id).length);
+      const others = bodies.map((id) => CS.card(id)).filter((c) => c && c.rows().length);
+      if ((!ids.length && !others.length) || !window.OxiDialog) return true;
       const names = ids.flatMap(cardPending);
-      const blocked = ids.some((id) => cardErrors(id).length) || !linked();
       const rows = names.map((n) => [n, fmt(params[n]) + " -> " + (Number.isFinite(Number(pending[n])) ? fmt(pending[n]) : "not a number"),
-        paramRangeError(n, Number(pending[n])) ? "bad" : ""]);
+        paramRangeError(n, Number(pending[n])) ? "bad" : ""]).concat(...others.map((c) => c.rows()));
+      const why = (ids.length && !linked() ? "no link to the vehicle" : ids.some((id) => cardErrors(id).length) ? "a value is not valid" : "") ||
+        others.map((c) => c.blocked()).find(Boolean) || "";
+      const labels = ids.filter((id) => REBOOT_CARDS[id]).map(() => "Save and reboot").concat(others.map((c) => c.label)).filter((l) => l && l !== "Save");
       const buttons = [["stay", "Stay", false], ["discard", "Discard changes", false]];
-      if (!blocked) buttons.push(["save", ids.some((id) => REBOOT_CARDS[id]) ? "Save and reboot" : "Save", true]);
+      if (!why) buttons.push(["save", labels[0] || "Save", true]);
       const a = await window.OxiDialog.choose({
         title: "UNSAVED CHANGES",
-        text: names.length + (names.length > 1 ? " changes are" : " change is") + " not sent to the vehicle yet (vehicle value -> changed value)." +
-          (blocked ? " They cannot be saved now (" + (linked() ? "a value is not valid" : "no link to the vehicle") + ")." : ""),
+        text: rows.length + (rows.length > 1 ? " changes are" : " change is") + " not sent to the vehicle yet (vehicle value -> changed value)." +
+          (why ? " They cannot be saved now (" + why + ")." : ""),
         rows, buttons,
       });
-      if (a === "discard") { ids.forEach(revertCard); return true; }
+      if (a === "discard") { ids.forEach(revertCard); others.forEach((c) => c.revert()); return true; }
       if (a === "save") {
         let ok = true;
         for (const id of ids) ok = (await saveCard(id)) && ok;
+        for (const c of others) ok = (await c.save()) && ok;
         return ok;   // a refused or unanswered value keeps the user here
       }
       return false;
@@ -1394,14 +1387,6 @@ window.OxiVehicle = (function () {
     // failsafe (marked in the table).
     const META = window.OxiParamMeta || {};
     const FAILSAFE_PARAM = /^(RC_TIMEOUT_T|FS_|RTL_|BAT_WARN_V|BAT_CRIT_V|BAT_CRIT_ACT|BAT_CELLS|DISARM_IDLE_T|GF_|FENCE_)/;
-    function paramRangeError(name, v) {
-      const m = META[name];
-      if (!Number.isFinite(v)) return name + ": not a number";
-      if (!m || m.lo == null || m.hi == null) return "";
-      if (v < m.lo || v > m.hi) return name + ": " + v + " is outside " + m.lo + " .. " + m.hi + (m.u ? " " + m.u : "") + "; not sent";
-      if ((m.t === "i32" || m.t === "bool" || m.t === "u8" || m.t === "i8") && !Number.isInteger(v)) return name + ": a whole number is needed; not sent";
-      return "";
-    }
     function paramInfo(name) {
       const m = META[name];
       if (!m) return '<small class="pmeta">no metadata for this parameter</small>';
