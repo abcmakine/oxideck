@@ -523,7 +523,6 @@ mod tunnel {
     }
 }
 
-
 /// The MAVLink source through a fake BLE carrier against a fake vehicle.
 mod end_to_end {
     use super::support::*;
@@ -823,7 +822,8 @@ mod end_to_end {
             }
             // Armed in Stabilize on the ground without a take-off: the
             // idle disarm (DISARM_IDLE_T 5 s).
-            if self.armed && self.mode == 2 && self.height == 0.0 && now - self.armed_at > 5_000_000 {
+            if self.armed && self.mode == 2 && self.height == 0.0 && now - self.armed_at > 5_000_000
+            {
                 self.disarm();
                 self.text(MavSeverity::MAV_SEVERITY_INFO, "disarmed: idle");
             }
@@ -1090,7 +1090,11 @@ mod end_to_end {
         fn arm(&mut self) {
             assert!(self.until(60.0, |b| b.src.fly_status().unwrap().params_complete));
             self.src.command(Command::Arm).unwrap();
-            assert!(self.until(5.0, |b| b.armed()), "never armed: {:?}", self.events);
+            assert!(
+                self.until(5.0, |b| b.armed()),
+                "never armed: {:?}",
+                self.events
+            );
         }
     }
 
@@ -1102,7 +1106,10 @@ mod end_to_end {
         // At least one packet per poll period (null packets, pieces).
         let per_s = w.writes as f32 / 20.0;
         let expected = 1e6 / on_the_pump(timing().poll_period_us) as f32;
-        assert!(per_s >= 0.9 * expected, "{per_s} writes/s, {expected} expected");
+        assert!(
+            per_s >= 0.9 * expected,
+            "{per_s} writes/s, {expected} expected"
+        );
         drop(w);
         let f = b.src.step(0.0);
         assert_eq!(f.params_received, f.params_total);
@@ -1164,12 +1171,19 @@ mod end_to_end {
         }));
         // The fly view reads the climb from LOCAL_POSITION_NED.
         assert!(b.until(3.0, |b| {
-            b.src.fly_status().unwrap().height_m.is_some_and(|m| m > 1.0)
+            b.src
+                .fly_status()
+                .unwrap()
+                .height_m
+                .is_some_and(|m| m > 1.0)
         }));
         b.src.command(Command::Land).unwrap();
         assert!(b.until(15.0, |b| !b.armed()), "events {:?}", b.events);
         let w = b.world.lock().unwrap();
-        assert_eq!((w.vehicle.arms, w.vehicle.takeoffs, w.vehicle.lands), (1, 1, 1));
+        assert_eq!(
+            (w.vehicle.arms, w.vehicle.takeoffs, w.vehicle.lands),
+            (1, 1, 1)
+        );
         assert!(!w.vehicle.gcs_lost);
         drop(w);
         let (_, worst) = heartbeat_gaps(&b);
@@ -1192,7 +1206,11 @@ mod end_to_end {
         b.src.stop_motors().unwrap();
         assert!(b.src.fly_status().unwrap().stopping_motors);
         assert!(b.until(2.0, |b| !b.armed()), "events {:?}", b.events);
-        assert_eq!(b.world.lock().unwrap().vehicle.lose_kills, 0, "repeated past the lost ones");
+        assert_eq!(
+            b.world.lock().unwrap().vehicle.lose_kills,
+            0,
+            "repeated past the lost ones"
+        );
         // The vehicle's answer (or its heartbeat) ends the repeats; the few
         // sent while that answer was on its way are taken as well.
         assert!(b.until(1.0, |b| !b.src.fly_status().unwrap().stopping_motors));

@@ -70,6 +70,7 @@
 //! Only the fields the message's flags mark valid are used ([`adsb_report`]).
 
 use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
+use crate::port_opener::PortOpener;
 use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::telemetry::FlyStatus;
 use crate::telemetry::{
@@ -86,6 +87,7 @@ use mavlink::dialects::common::{
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Default listen address (MAVLink GCS convention).
@@ -1473,6 +1475,9 @@ enum Transport {
         tried_us: u64,
         /// Bytes of a frame not complete yet (reads end anywhere).
         rx: FrameBuffer,
+        /// Reopens the port off the hub lock (an open can block for
+        /// seconds); the step only polls it.
+        opener: PortOpener<serial2::SerialPort>,
     },
     /// MAVLink in a CRTP tunnel (port 10, channel 0) over a BLE carrier:
     /// the Bluetooth link (`crtp_tunnel`, `ble_link`). Serviced on every
@@ -1598,19 +1603,42 @@ impl MavlinkSource {
 
     /// Opens a serial port (`COM6`, `/dev/ttyACM0`). The baud rate does not
     /// matter for USB CDC; 115200 suits serial radios.
+    ///
+    /// This open blocks (it can take seconds): call it without holding the
+    /// hub lock. Later reopens run on their own thread.
     pub fn open_serial(port: &str) -> std::io::Result<Self> {
         let p = open_port(port)?;
+        Ok(Self::serial(Some(p), port, Arc::new(open_port)))
+    }
+
+    /// A serial source on `port` whose reopens call `open` (tests give a
+    /// fake that blocks); `None`: not open yet, the first step starts an
+    /// attempt.
+    #[doc(hidden)]
+    pub fn serial_with_opener(
+        port: &str,
+        open: crate::port_opener::OpenFn<serial2::SerialPort>,
+    ) -> Self {
+        Self::serial(None, port, open)
+    }
+
+    fn serial(
+        p: Option<serial2::SerialPort>,
+        port: &str,
+        open: crate::port_opener::OpenFn<serial2::SerialPort>,
+    ) -> Self {
         let text = format!("MAVLink serial opened: {port}");
-        Ok(Self::with(
+        Self::with(
             Transport::Serial {
-                port: Some(p),
+                port: p,
                 name: port.to_string(),
                 tried_us: 0,
                 rx: FrameBuffer::default(),
+                opener: PortOpener::new(open),
             },
             "mavlink-serial",
             text,
-        ))
+        )
     }
 
     /// Connects over Bluetooth LE to device `id` (from
@@ -1828,10 +1856,7 @@ impl MavlinkSource {
             Transport::Tunnel { link, .. } => {
                 // Commands and the heartbeat (the vehicle's supervision of
                 // the link) before parameter traffic.
-                let urgent = matches!(
-                    msg,
-                    MavMessage::COMMAND_LONG(_) | MavMessage::HEARTBEAT(_)
-                );
+                let urgent = matches!(msg, MavMessage::COMMAND_LONG(_) | MavMessage::HEARTBEAT(_));
                 link.send(&bytes, urgent)
             }
         }
@@ -1840,17 +1865,50 @@ impl MavlinkSource {
     /// Serial only: while no vehicle data arrives, closes the port and
     /// opens it again by name once a second, so a board that restarted
     /// (and came back as a new USB device) is picked up without the user
-    /// disconnecting and connecting.
+    /// disconnecting and connecting. The close and open run on the
+    /// opener's thread (they can block for seconds, and the step runs
+    /// under the hub lock); this only starts an attempt and takes its
+    /// result, one attempt at a time.
     fn reopen_serial(&mut self, link: LinkState) {
         let Transport::Serial {
             port,
             name,
             tried_us,
             rx,
+            opener,
         } = &mut self.transport
         else {
             return;
         };
+        if let Some(done) = opener.poll() {
+            // The next attempt is a full period after this one ended.
+            *tried_us = self.time_us;
+            match done.result {
+                Ok(p) => {
+                    *port = Some(p);
+                    rx.clear();
+                    if !done.had {
+                        self.state.push(
+                            self.time_us,
+                            EventKind::Link,
+                            format!("{name} is back: port opened again"),
+                        );
+                    }
+                }
+                Err(_) if done.had => {
+                    self.state.push(
+                        self.time_us,
+                        EventKind::Link,
+                        format!("{name} is gone (vehicle restarting or unplugged); waiting for it"),
+                    );
+                }
+                Err(_) => {}
+            }
+            return;
+        }
+        if opener.busy() {
+            return;
+        }
         if link == LinkState::Connected && port.is_some() {
             *tried_us = self.time_us;
             return;
@@ -1859,28 +1917,10 @@ impl MavlinkSource {
             return;
         }
         *tried_us = self.time_us;
-        // Drop the old handle first: Windows refuses a second open.
-        let had = port.take().is_some();
-        match open_port(name) {
-            Ok(p) => {
-                *port = Some(p);
-                rx.clear();
-                if !had {
-                    self.state.push(
-                        self.time_us,
-                        EventKind::Link,
-                        format!("{name} is back: port opened again"),
-                    );
-                }
-            }
-            Err(_) if had => {
-                self.state.push(
-                    self.time_us,
-                    EventKind::Link,
-                    format!("{name} is gone (vehicle restarting or unplugged); waiting for it"),
-                );
-            }
-            Err(_) => {}
+        // The old handle is closed on the opener's thread before the open:
+        // Windows refuses a second open.
+        if let Err(old) = opener.start(name, port.take()) {
+            *port = old;
         }
     }
 
@@ -2012,7 +2052,10 @@ impl MavlinkSource {
     /// The reported height and its age, from LOCAL_POSITION_NED only.
     fn height(&self) -> Option<(f32, u64)> {
         let t = self.state.local_position_us()?;
-        Some((self.state.frame().altitude_m(), self.time_us.saturating_sub(t)))
+        Some((
+            self.state.frame().altitude_m(),
+            self.time_us.saturating_sub(t),
+        ))
     }
 
     /// A parameter of the autopilot, once the whole list is known.
@@ -2038,7 +2081,10 @@ impl MavlinkSource {
         if !armed || now >= until {
             self.stop_until_us = None;
             let (kind, text) = if armed {
-                (EventKind::Failsafe, "Stop motors: the vehicle still reports armed after 2 s")
+                (
+                    EventKind::Failsafe,
+                    "Stop motors: the vehicle still reports armed after 2 s",
+                )
             } else {
                 (EventKind::ModeChange, "Stop motors: disarmed")
             };
