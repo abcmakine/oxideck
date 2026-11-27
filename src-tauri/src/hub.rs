@@ -228,8 +228,27 @@ impl Hub {
     }
 
     /// Switches the source. If it fails, the old source stays.
+    ///
+    /// The open blocks (a serial port can take seconds): with the hub
+    /// behind a lock, call [`open_source`](Hub::open_source) without the
+    /// lock and [`install`](Hub::install) with it, as the app does.
     pub fn select(&mut self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
-        let new: Box<dyn TelemetrySource> = match kind {
+        let new = Self::open_source(kind, addr)?;
+        drop(self.install(kind, addr, new));
+        Ok(())
+    }
+
+    /// Opens a source of `kind` on `addr` (port, socket or Bluetooth link),
+    /// without touching any hub: this is the part of
+    /// [`select`](Hub::select) that may block.
+    ///
+    /// # Errors
+    /// The address is missing or not understood, or the open failed.
+    pub fn open_source(
+        kind: SourceKind,
+        addr: Option<&str>,
+    ) -> Result<Box<dyn TelemetrySource>, String> {
+        Ok(match kind {
             SourceKind::Idle => Box::new(IdleSource),
             SourceKind::MavlinkUdp => {
                 let addr = addr.filter(|a| !a.is_empty()).unwrap_or(DEFAULT_LISTEN);
@@ -257,10 +276,21 @@ impl Hub {
                     .ok_or_else(|| format!("unknown Bluetooth profile {profile}"))?;
                 Box::new(crate::mavlink_link::MavlinkSource::open_ble(profile, id)?)
             }
-        };
-        // The old source is dropped here: its port, socket or Bluetooth
-        // connection closes at once.
-        self.source = new;
+        })
+    }
+
+    /// Makes `new` (opened by [`open_source`](Hub::open_source) for `kind`
+    /// and `addr`) the active source and returns the old one. Dropping it
+    /// closes its port, socket or Bluetooth connection: do that after the
+    /// hub lock is released.
+    #[must_use = "the old source closes when dropped; drop it outside the hub lock"]
+    pub fn install(
+        &mut self,
+        kind: SourceKind,
+        addr: Option<&str>,
+        new: Box<dyn TelemetrySource>,
+    ) -> Box<dyn TelemetrySource> {
+        let old = core::mem::replace(&mut self.source, new);
         self.align.cancel();
         self.traffic_alerts = crate::traffic::AlertMemory::default();
         self.link = LinkChoice {
@@ -274,7 +304,7 @@ impl Hub {
                 _ => addr.unwrap_or_default().to_string(),
             },
         };
-        Ok(())
+        old
     }
 
     /// The board mounting in use, from the vehicle's `BRD_*` (`None` while

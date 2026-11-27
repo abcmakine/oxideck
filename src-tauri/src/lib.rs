@@ -64,6 +64,7 @@ pub mod mavlink_link;
 pub mod mcp;
 pub mod osd;
 pub mod oxl;
+pub mod port_opener;
 pub mod preflight;
 pub mod recorder;
 pub mod telemetry;
@@ -87,15 +88,112 @@ pub const TICK: Duration = Duration::from_micros(33_333);
 /// The `traffic` event goes out every this many ticks (2 Hz: reports
 /// arrive at up to 5 Hz, a map label needs no more).
 pub const TRAFFIC_EVERY: u32 = 15;
+/// A wait for the hub lock, or a hold of it, this long is logged as an
+/// event with the caller's source line (see [`HubGuard`]).
+const SLOW_LOCK: Duration = Duration::from_millis(100);
 
 /// Shared state managed by Tauri.
+///
+/// The hub lock is held by every telemetry tick, every UI command and every
+/// MCP request, so nothing that can block (opening, closing or writing a
+/// port) is done under it.
 #[derive(Clone, Default)]
-pub struct AppState(Arc<Mutex<Hub>>);
+pub struct AppState {
+    hub: Arc<Mutex<Hub>>,
+    /// Numbers source switches: the open runs outside every lock, so when
+    /// two overlap only the newest is installed. No switch waits for
+    /// another.
+    switches: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// The hub, locked; logs a slow wait or a slow hold with the line that
+/// took it, so a block can be found on the bench.
+pub struct HubGuard<'a> {
+    hub: MutexGuard<'a, Hub>,
+    at: &'static std::panic::Location<'static>,
+    since: Instant,
+}
+
+impl std::ops::Deref for HubGuard<'_> {
+    type Target = Hub;
+    fn deref(&self) -> &Hub {
+        &self.hub
+    }
+}
+
+impl std::ops::DerefMut for HubGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Hub {
+        &mut self.hub
+    }
+}
+
+impl Drop for HubGuard<'_> {
+    fn drop(&mut self) {
+        let held = self.since.elapsed();
+        if held >= SLOW_LOCK {
+            let text = format!(
+                "slow: hub lock held {} ms by {}:{}",
+                held.as_millis(),
+                self.at.file(),
+                self.at.line()
+            );
+            eprintln!("{text}");
+            self.hub.note(telemetry::EventKind::Link, text);
+        }
+    }
+}
 
 impl AppState {
-    fn hub(&self) -> MutexGuard<'_, Hub> {
+    #[track_caller]
+    fn hub(&self) -> HubGuard<'_> {
+        let at = std::panic::Location::caller();
+        let asked = Instant::now();
         // Poisoned lock: the data is for display only, carry on.
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let since = Instant::now();
+        let waited = since.duration_since(asked);
+        if waited >= SLOW_LOCK {
+            let text = format!(
+                "slow: {}:{} waited {} ms for the hub lock",
+                at.file(),
+                at.line(),
+                waited.as_millis()
+            );
+            eprintln!("{text}");
+            hub.note(telemetry::EventKind::Link, text);
+        }
+        HubGuard { hub, at, since }
+    }
+
+    /// Logs `text` as a GCS event (and on stderr).
+    fn note_slow(&self, text: String) {
+        eprintln!("{text}");
+        self.hub().note(telemetry::EventKind::Link, text);
+    }
+
+    /// Switches the source: opens the new one without any lock (the
+    /// telemetry, the UI and MCP go on meanwhile), then installs it unless
+    /// a newer switch started meanwhile. If the open fails, the old source
+    /// stays. The old source is dropped after the hub lock is released.
+    fn select(&self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
+        use std::sync::atomic::Ordering;
+        let mine = self.switches.fetch_add(1, Ordering::SeqCst) + 1;
+        let new = Hub::open_source(kind, addr)?;
+        let old = {
+            let mut hub = self.hub();
+            if self.switches.load(Ordering::SeqCst) != mine {
+                None
+            } else {
+                Some(hub.install(kind, addr, new))
+            }
+        };
+        match old {
+            Some(old) => {
+                drop(old);
+                Ok(())
+            }
+            None => Err("a newer source was chosen while this one was opening".into()),
+        }
     }
 }
 
@@ -222,64 +320,72 @@ fn flight_log_close(viewer: tauri::State<'_, LogViewer>) {
     viewer.set(None);
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn arm(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::Arm)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn disarm(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::Disarm)
 }
 
 /// Emergency stop: disarms even in the air (the UI asks first).
-#[tauri::command]
+#[tauri::command(async)]
 fn force_disarm(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::ForceDisarm)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_mode(state: tauri::State<'_, AppState>, mode: String) -> Result<Option<u32>, String> {
     let m = FlightMode::parse(&mode).ok_or_else(|| format!("unknown mode: {mode}"))?;
     state.hub().command_tracked(Command::SetMode(m))
 }
 
 #[tauri::command]
-fn select_source(
+async fn select_source(
     state: tauri::State<'_, AppState>,
     kind: String,
     addr: Option<String>,
 ) -> Result<(), String> {
     let k = SourceKind::parse(&kind).ok_or_else(|| format!("unknown source: {kind}"))?;
-    let mut hub = state.hub();
-    hub.select(k, addr.as_deref()).inspect_err(|e| {
-        hub.note_rejected(format!("Could not switch source: {e}"));
+    // The open blocks (seconds on a Bluetooth serial port): on a blocking
+    // thread, not an async worker.
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        state.select(k, addr.as_deref()).inspect_err(|e| {
+            state
+                .hub()
+                .note_rejected(format!("Could not switch source: {e}"));
+        })
     })
+    .await
+    .map_err(|e| format!("switching source: {e}"))?
 }
 
 /// The link in use (kind and target), however it was opened: by hand or by
 /// `OXIDECK_SOURCE`. The connection bar shows it.
-#[tauri::command]
+#[tauri::command(async)]
 fn link_info(state: tauri::State<'_, AppState>) -> hub::LinkChoice {
     state.hub().link_choice()
 }
 
 /// Restart into OxiBoot and stay on USB DFU (firmware update).
-#[tauri::command]
+#[tauri::command(async)]
 fn reboot_oxiboot(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::RebootToOxiBoot)
 }
 
 /// Restart into the chip's ROM loader (OxiBoot's install and recovery;
 /// the UI asks first).
-#[tauri::command]
+#[tauri::command(async)]
 fn reboot_rom_loader(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::RebootToRomLoader)
 }
 
 /// Plain restart (`PREFLIGHT_REBOOT_SHUTDOWN` param1 1): what is read at
 /// boot (the board mounting) takes effect.
-#[tauri::command]
+#[tauri::command(async)]
 fn reboot(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::Reboot)
 }
@@ -297,37 +403,47 @@ fn board_mounting_check(
 }
 
 /// Board alignment, pose 1 (the vehicle standing level).
-#[tauri::command]
+#[tauri::command(async)]
 fn align_start(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().align_start()
 }
 
 /// Board alignment, pose 2 (nose raised and held).
-#[tauri::command]
+#[tauri::command(async)]
 fn align_pose2(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().align_pose2()
 }
 
 /// Board alignment from pose 1 alone (roll and pitch).
-#[tauri::command]
+#[tauri::command(async)]
 fn align_level_only(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().align_level_only()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn align_cancel(state: tauri::State<'_, AppState>) {
     state.hub().align_cancel();
 }
 
 /// Board alignment state (polled by the page while it is open).
-#[tauri::command]
+#[tauri::command(async)]
 fn align_status(state: tauri::State<'_, AppState>) -> align_session::AlignStatus {
     state.hub().align_status()
 }
 
-#[tauri::command]
-fn serial_ports() -> Vec<String> {
-    mavlink_link::serial_ports()
+/// The serial ports present. Run off the UI thread: listing them can be
+/// slow on Windows (Bluetooth serial ports).
+#[tauri::command(async)]
+fn serial_ports(state: tauri::State<'_, AppState>) -> Vec<String> {
+    let t = Instant::now();
+    let ports = mavlink_link::serial_ports();
+    if t.elapsed() >= SLOW_LOCK {
+        state.note_slow(format!(
+            "slow: listing serial ports took {} ms",
+            t.elapsed().as_millis()
+        ));
+    }
+    ports
 }
 
 /// Devices advertising nearby that match a profile (listens about 2.5 s). Runs off the UI
@@ -341,38 +457,38 @@ async fn ble_scan() -> Result<Vec<ble_link::BleDevice>, String> {
 
 /// Take off: one `NAV_TAKEOFF` to `height_m` (the page sends the
 /// vehicle's `TKO_ALT_MAX`); the vehicle must be armed and on the ground.
-#[tauri::command]
+#[tauri::command(async)]
 fn takeoff(state: tauri::State<'_, AppState>, height_m: f32) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::Takeoff { height_m })
 }
 
 /// Land where it is: one `NAV_LAND`.
-#[tauri::command]
+#[tauri::command(async)]
 fn land(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::Land)
 }
 
 /// Stop motors: forced disarm repeated until disarmed (no confirmation).
-#[tauri::command]
+#[tauri::command(async)]
 fn stop_motors(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().stop_motors()
 }
 
 /// What the fly view shows besides the frame: link quality, take-off
 /// height, Stop motors (`None` without a MAVLink source).
-#[tauri::command]
+#[tauri::command(async)]
 fn fly_status(state: tauri::State<'_, AppState>) -> Option<telemetry::FlyStatus> {
     state.hub().fly_status()
 }
 
 /// Air traffic alert thresholds now.
-#[tauri::command]
+#[tauri::command(async)]
 fn traffic_settings(state: tauri::State<'_, AppState>) -> traffic::AlertSettings {
     state.hub().traffic_settings()
 }
 
 /// Sets the air traffic alert thresholds (SETTINGS -> TRAFFIC).
-#[tauri::command]
+#[tauri::command(async)]
 fn traffic_set_settings(
     state: tauri::State<'_, AppState>,
     settings: traffic::AlertSettings,
@@ -650,22 +766,22 @@ fn tile_response(app: &tauri::AppHandle, path: &str) -> tauri::http::Response<Ve
     .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn save_params(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::SaveParams)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn calibrate_gyro(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::CalibrateGyro)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn calibrate_accel(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::CalibrateAccel)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn motor_test(
     state: tauri::State<'_, AppState>,
     output: u8,
@@ -682,12 +798,12 @@ fn motor_test(
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn request_params(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().command(Command::RequestParams)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn set_param(state: tauri::State<'_, AppState>, name: String, value: f32) -> Result<(), String> {
     if !value.is_finite() {
         return Err(format!("{name}: value must be a number"));
@@ -695,19 +811,19 @@ fn set_param(state: tauri::State<'_, AppState>, name: String, value: f32) -> Res
     state.hub().command(Command::SetParam { name, value })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn params(state: tauri::State<'_, AppState>) -> Vec<telemetry::ParamEntry> {
     state.hub().params()
 }
 
 /// The OSD settings (component 157), decoded for the Video / OSD page.
-#[tauri::command]
+#[tauri::command(async)]
 fn osd_layout(state: tauri::State<'_, AppState>) -> osd::Layout {
     state.hub().osd_layout()
 }
 
 /// Asks component 157 for its list (again).
-#[tauri::command]
+#[tauri::command(async)]
 fn osd_request(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state
         .hub()
@@ -716,7 +832,7 @@ fn osd_request(state: tauri::State<'_, AppState>) -> Result<(), String> {
 
 /// Moves (and shows or hides) one OSD element: clamped onto the screen,
 /// packed and written at once. Returns the value sent.
-#[tauri::command]
+#[tauri::command(async)]
 fn osd_place(
     state: tauri::State<'_, AppState>,
     name: String,
@@ -728,7 +844,7 @@ fn osd_place(
 }
 
 /// Writes one OSD setting as is (video standard, font).
-#[tauri::command]
+#[tauri::command(async)]
 fn osd_set(state: tauri::State<'_, AppState>, name: String, value: f32) -> Result<(), String> {
     state.hub().command(Command::SetComponentParam {
         component: osd::COMPONENT,
@@ -737,19 +853,19 @@ fn osd_set(state: tauri::State<'_, AppState>, name: String, value: f32) -> Resul
     })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn event_backlog(state: tauri::State<'_, AppState>) -> Vec<Event> {
     state.hub().backlog()
 }
 
 /// The pre-flight checklist now (polled by the VEHICLE Summary card).
-#[tauri::command]
+#[tauri::command(async)]
 fn preflight(state: tauri::State<'_, AppState>) -> preflight::Checklist {
     state.hub().preflight()
 }
 
 /// Lists the logs on the vehicle; the answer comes through `log_status`.
-#[tauri::command]
+#[tauri::command(async)]
 fn log_list(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().log_command(vehicle_logs::LogCommand::List)
 }
@@ -775,20 +891,20 @@ async fn log_download(
 }
 
 /// Stops a log list or download (the vehicle's session is ended).
-#[tauri::command]
+#[tauri::command(async)]
 fn log_cancel(state: tauri::State<'_, AppState>) -> Result<(), String> {
     state.hub().log_command(vehicle_logs::LogCommand::Cancel)
 }
 
 /// The vehicle log client's state (`null` without a MAVLink source).
-#[tauri::command]
+#[tauri::command(async)]
 fn log_status(state: tauri::State<'_, AppState>) -> Option<vehicle_logs::LogStatus> {
     state.hub().log_status()
 }
 
 /// Shows the last saved vehicle log in the file manager. Only that file:
 /// the path comes from the back end, never from the page.
-#[tauri::command]
+#[tauri::command(async)]
 fn log_reveal(state: tauri::State<'_, AppState>) -> Result<(), String> {
     let path = state
         .hub()
@@ -956,6 +1072,10 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
 }
 
 impl mcp::Context for AppState {
+    fn slow(&self, text: String) {
+        self.note_slow(text);
+    }
+
     fn status(&self) -> serde_json::Value {
         serde_json::to_value(self.hub().last_frame()).unwrap_or_default()
     }
@@ -1243,19 +1363,22 @@ pub fn run() {
             // script, an AI assistant reading through the MCP interface):
             // `OXIDECK_SOURCE=<kind>[:<address>]`, e.g. `serial:COM7`
             // or `mavlink:0.0.0.0:14550`. The operator can still switch
-            // in the UI.
+            // in the UI. Opened on its own thread: an open can block for
+            // seconds, and `setup` runs before the window shows.
             if let Ok(spec) = std::env::var("OXIDECK_SOURCE") {
-                let (kind, addr) = match spec.split_once(':') {
-                    Some((k, a)) => (k, Some(a)),
-                    None => (spec.as_str(), None),
-                };
-                let mut hub = state.hub();
-                let result = SourceKind::parse(kind)
-                    .ok_or_else(|| format!("unknown source: {kind}"))
-                    .and_then(|k| hub.select(k, addr));
-                if let Err(e) = result {
-                    hub.note_rejected(format!("OXIDECK_SOURCE: {e}"));
-                }
+                let state = state.clone();
+                std::thread::spawn(move || {
+                    let (kind, addr) = match spec.split_once(':') {
+                        Some((k, a)) => (k, Some(a)),
+                        None => (spec.as_str(), None),
+                    };
+                    let result = SourceKind::parse(kind)
+                        .ok_or_else(|| format!("unknown source: {kind}"))
+                        .and_then(|k| state.select(k, addr));
+                    if let Err(e) = result {
+                        state.hub().note_rejected(format!("OXIDECK_SOURCE: {e}"));
+                    }
+                });
             }
             // A flight log opened at start-up in the LOG tab (previews,
             // screenshots, a script): `OXIDECK_OPEN_LOG=<path to .oxl>`.

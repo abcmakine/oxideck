@@ -27,6 +27,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -65,6 +66,8 @@ pub trait Context: Send + Sync {
     fn commands_enabled(&self) -> bool {
         false
     }
+    /// Logs a request that took long (the app writes a GCS event).
+    fn slow(&self, _text: String) {}
     /// Sends one bench command (`send_command`); only called when
     /// [`Context::commands_enabled`] is true.
     ///
@@ -239,6 +242,9 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) {
     );
 }
 
+/// A request that takes this long is logged ([`Context::slow`]).
+const SLOW_REQUEST: Duration = Duration::from_millis(100);
+
 fn serve_one(ctx: &dyn Context, mut stream: TcpStream) {
     let Ok(clone) = stream.try_clone() else {
         return;
@@ -295,7 +301,20 @@ fn serve_one(ctx: &dyn Context, mut stream: TcpStream) {
             let out: Vec<Value> = batch.iter().filter_map(|r| handle(ctx, r)).collect();
             (!out.is_empty()).then_some(Value::Array(out))
         }
-        Ok(req) => handle(ctx, &req),
+        Ok(req) => {
+            let t = Instant::now();
+            let out = handle(ctx, &req);
+            let took = t.elapsed();
+            if took >= SLOW_REQUEST {
+                let what = req
+                    .pointer("/params/name")
+                    .or_else(|| req.get("method"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("?");
+                ctx.slow(format!("slow: MCP {what} took {} ms", took.as_millis()));
+            }
+            out
+        }
         Err(_) => Some(
             json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": "parse error"}}),
         ),
@@ -324,7 +343,25 @@ pub fn spawn(ctx: Arc<dyn Context>, port: u16) -> std::io::Result<u16> {
         .name("mcp".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
-                serve_one(ctx.as_ref(), stream);
+                // Each connection on its own thread: a slow or stalled one
+                // never holds the next.
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+                let ctx = Arc::clone(&ctx);
+                // No thread: the connection closes unanswered.
+                let _ = std::thread::Builder::new()
+                    .name("mcp-request".into())
+                    .spawn(move || {
+                        let t = Instant::now();
+                        serve_one(ctx.as_ref(), stream);
+                        let took = t.elapsed();
+                        if took >= SLOW_REQUEST {
+                            ctx.slow(format!(
+                                "slow: MCP connection took {} ms from accept to answer",
+                                took.as_millis()
+                            ));
+                        }
+                    });
             }
         })?;
     Ok(bound)
