@@ -537,12 +537,35 @@ window.OxiMission = (function () {
     $("mi-add-takeoff").addEventListener("click", () => insert({ type: "takeoff", alt: 8 }));
     $("mi-add-land").addEventListener("click", () => insert({ type: "land" }));
     $("mi-add-rtl").addEventListener("click", () => insert({ type: "rtl" }));
+    // Undo for the plan changes that remove items (Delete, Clear, Example):
+    // MIL-STD-1472H 5.1.3.11.1.10 asks for undo or an "are you sure?"
+    // before a deletion. Clear and Example keep their question as well.
+    // Up to UNDO_MAX steps, in this session only; field edits are not
+    // undone here.
+    const UNDO_MAX = 20;
+    const undo = [];
+    function remember(what) {
+      undo.push({ what, items: JSON.stringify(items), sel });
+      if (undo.length > UNDO_MAX) undo.shift();
+      showUndo();
+    }
+    function showUndo() {
+      const b = $("mi-undo"), last = undo[undo.length - 1];
+      b.disabled = !last;
+      b.title = last ? "Undo " + last.what : "Nothing to undo";
+    }
+    $("mi-undo").addEventListener("click", () => {
+      const u = undo.pop();
+      if (!u) return;
+      items = JSON.parse(u.items); sel = Math.min(u.sel, items.length - 1); save(); render(); showUndo();
+    });
     $("mi-delete").addEventListener("click", () => {
       if (sel < 0) return;
+      remember("delete of item #" + (sel + 1));
       items.splice(sel, 1); sel = Math.min(sel, items.length - 1); save(); render();
     });
     $("mi-clear").addEventListener("click", () => {
-      if (items.length && confirm("Clear the local plan (" + items.length + " items)? The vehicle is not affected.")) { items = []; sel = -1; save(); render(); }
+      if (items.length && confirm("Clear the local plan (" + items.length + " items)? The vehicle is not affected.")) { remember("clear"); items = []; sel = -1; save(); render(); }
     });
     function example() {
       // The shape of Oxipilot's F14b SITL test: take-off to 8 m, two
@@ -556,9 +579,9 @@ window.OxiMission = (function () {
       sel = 1; save(); render(); fit();
     }
     $("mi-example").addEventListener("click", () => {
-      if (!items.length || confirm("Replace the local plan with the example?")) example();
+      if (!items.length || confirm("Replace the local plan with the example?")) { if (items.length) remember("example"); example(); }
     });
-    $("mi-example-link").addEventListener("click", (e) => { e.preventDefault(); example(); });
+    $("mi-example-link").addEventListener("click", (e) => { e.preventDefault(); if (items.length) remember("example"); example(); });
 
     new ResizeObserver(resize).observe(plan);
     new ResizeObserver(resize).observe(prof);

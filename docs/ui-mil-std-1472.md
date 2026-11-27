@@ -11,7 +11,7 @@ own words, not the standard's), its status, and where it is met in the code.
 Status values:
 
 - **meets**: the UI already did this.
-- **fixed**: changed by the PR that added this page.
+- **fixed**: changed by one of the review PRs (#36, and the one that added the section).
 - **open**: not met yet, or not reviewed yet.
 - **n/a**: does not apply to a ground station.
 
@@ -45,21 +45,86 @@ comment and updates its row here.
 | 5.7.3 (two senses) | Warnings are both seen and heard | meets | the alert area with MASTER WARNING/CAUTION, plus the tone and speech (since the themes PR) |
 | 5.1.1 (critical controls guarded) | A critical control cannot be used by accident | meets | arming and stop motors go through a confirmation dialog (since the themes PR) |
 
+### 5.12 Remote and automated systems
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.12.4.1 | One central place shows vehicle status and alerts | meets | the header alert area plus the primary flight data block and the status bar |
+| 5.12.4.2 (table XXXV) loss of link | Losing the link raises an alert | meets | "LINK LOST mm:ss": a warning when the vehicle was last seen armed, a caution otherwise (`ui/js/app.js` `alerts`) |
+| 5.12.4.2 (table XXXV) power | The power source nearing a critical level raises an alert | meets | per-cell caution and warning against BAT_WARN_V / BAT_CRIT_V |
+| 5.12.4.2 (table XXXV) waypoints | The vehicle having flown all waypoints, or not knowing where to go, raises an alert | open | the frame carries no mission progress (MISSION_CURRENT / MISSION_ITEM_REACHED are not read yet) |
+| 5.12.4.2 (table XXXV) range, altitude | Approaching maximum range or altitude limits raises an alert | meets | SETTINGS → Limits (row above) |
+| 5.12.4.3 (table XXXVI) | Latency is kept below what the operator notices, or is made known | fixed | the status bar shows the last command's answer time ("Answer: 180 ms", amber over 1 s, "none (timeout)"), beside the frame rate in Hz (`#sb-answer`). The display latency itself is not measured |
+| 5.12.4.7 (table XXXVII) | Altitude, distance, heading, attitude, position and speed are shown | meets | the properties panel (attitude, position from home, velocity), the PFD block and the compass |
+| 5.12.3.4.15.1 | Missing, old or unreliable data is marked as such | meets | "not reported" values, greyed instruments and the "No live link" note when the link is down |
+| 5.12.3.4.12.1 | The current mode is always shown | meets | mode in the PFD block, status bar and the lit mode button |
+| 5.12.3.4.12.7 | A potentially unsafe mode cannot be selected by accident | fixed | Stabilize chosen while the vehicle is (or was last seen) armed asks first, with the vehicle state (`ui/js/app.js`, mode buttons) |
+| 5.12.3.2.10.3, 5.12.3.4.14.6 | The operator can override or stop the automation | meets | Land, Return and the held Stop motors button, available whenever the vehicle was last seen armed |
+| 5.12.3.4.13.4 | Quiet automation still shows it is working | meets | the frame rate (Hz) and the link dot in the status bar |
+| 5.12.3.4.15.7 | Changes to critical information can be reviewed | meets | the event log and the alert list with times; replay of the GCS log |
+| 5.12.4.6 | Map symbols follow MIL-STD-2525; flight symbols MIL-STD-1787 | open | not reviewed against those standards (they are separate documents) |
+| 5.12.1, 5.12.2.4 to 5.12.2.6, 5.12.5, 5.12.6 | Virtual environments, manipulators, viewing and lighting of remote work areas, telepresence, telemedicine | n/a | not part of a ground station for a flying vehicle |
+
+### 5.7.19 Software safety
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.7.19.2.1 | One action cancels and brings the system to a safe state | meets | Land and Return are one press each; Stop motors is one held press (0.6 s) |
+| 5.7.19.3.1, 5.7.19.3.2 | A hazardous function needs two or more distinct actions | meets | Arm, Take off and Force disarm open a confirmation dialog (Enter never confirms); Stop motors is held; the two restarts into a loader ask first |
+| 5.7.19.5.1, 5.7.19.5.3 | An action is confirmed as accepted; anything taking 2 s or more shows progress | meets | "sent, waiting" on the button and in a message until the vehicle answers (row 5.12.4.4 above); parameter loading shows a count |
+| 5.7.19.5.2 | The system shows in real time that it is working | meets | the frame rate and link dot in the status bar |
+| 5.7.19.5.4.1, 5.7.19.5.4.2 | A wrong entry or sequence is caught before a safety-critical function runs, with the reason and the fix | fixed | a restart into OxiBoot or the ROM loader is refused while the vehicle is (or was last seen) armed: "not sent, the vehicle is armed. Land and disarm first", also in the event log. Take off already said why it is unavailable (`#fly-why`) |
+| 5.7.19.6.1 | Safety-critical alerts are coded differently from routine ones | meets | warning, caution and advisory differ in word, shape, colour and sound |
+| 5.7.19.6.2 | A safety-critical alert cannot be cleared without dealing with it | meets | acknowledging silences a warning but never removes a condition that is still present (`ui/js/alerts.js`) |
+| 5.7.19.7 | Safety-critical timing is the computer's and cannot be changed from the console | meets | the Stop motors hold time and the alert rearm time are fixed in the code; failsafe timing is the vehicle's |
+| 5.7.19.4 | Safety-critical displays are unambiguous and, where possible, duplicated | meets | arm state and mode are shown in the PFD block and the status bar |
+
+### 5.4 Labeling
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.4.1.2, 5.4.1.5 | Every control is labeled with what it does | meets | ribbon buttons carry a verb or the mode name, with a tooltip for the details |
+| 5.4.1.7.1.1, 5.4.1.7.2 | Group labels are about 25 % larger than the labels of the controls in them | fixed | ribbon group labels (CONNECTION, MOTORS, MODE ...) at 20 px over the 16 px button labels (`.rlabel` in `ui/style.css`); they were the same size |
+| 5.4.2.1, 5.4.2.4 | Labels sit in the same place relative to their item, close to it | meets | ribbon group label under each group; field labels above their field; panel heads above their panel |
+| 5.4.3.8, 5.4.3.9 | Adjacent labels are kept apart; grouped controls are labeled as a group | meets | ribbon groups are separated by rules; the critical groups are boxed |
+| 5.4.4.1 | Labels read horizontally | meets | no vertical text |
+| 5.4.6.1, 5.4.6.2 | Wording is short, direct and active | meets | e.g. "Land and disarm first", "Enter does not confirm" |
+| 5.4.6.6, 5.4.6.6.5 | Abbreviations are familiar and all are defined in an easy-to-reach list | fixed | the Abbreviations dialog now also lists BARO, Bluetooth LE, EXPO, ICAO, MAG, MAVLink, QNH, ROM loader, SITL and USB, which were on screen but not in the list. Parameter names (BAT_CRIT_V, TKO_ALT_MAX ...) are the vehicle's own names, explained in the parameter table, and are not abbreviations of the UI |
+| 5.4.6.6.2 | No periods in abbreviations | meets | none used |
+| 5.4.6.9, 5.4.6.11 | The same word never names two different controls; similar labels side by side are told apart | meets | Land (action) and Return (mode) are distinct words; Disarm and Force disarm are separate steps |
+| 5.4.6.13 | No trade names on labels | meets | only protocol names (MAVLink, CRSF, SBUS) where they are the function |
+| 5.4.7.1, 5.4.7.2 | Label characters subtend at least 4.4 mrad (5.8 mrad preferred) at the reading distance | meets (minimum) | text read in flight is 16 px (capital about 11.5 px, 3.0 mm at 96 dpi, 5.0 mrad at 600 mm); notes at 14 px are at the minimum. The preferred 5.8 mrad is met by the alert text and PFD values (24 to 28 px), not by every label: open |
+
+### 5.1.3 Information system controls (data entry, dialog, menus)
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.1.3.11.1.1, 5.1.3.11.1.4 | The user paces entry; an entry takes effect on an explicit action | meets | parameter edits are written with Write (Enter or the button); settings fields apply on change (leaving the field or Enter) |
+| 5.1.3.11.1.2 | Every entry is visibly accepted or refused | fixed | SETTINGS → Limits and → Battery now say "saved" or "not changed ... kept ..." and a refused entry puts the value in effect back in the field (it used to stay showing a value that was not used). Parameters already showed the vehicle's answer |
+| 5.1.3.11.1.5 | Entries are checked for format and range | fixed | parameters against their range (`ui/js/vehicle.js`, "not sent"); settings fields against their range, and an empty Limits field is now refused instead of being read as 0, which turned that caution off |
+| 5.1.3.11.1.10 | Deleting more than a character needs undo or an "are you sure?" | fixed | PLAN: an Undo button for Delete, Clear and Example (up to 20 steps, this session; `ui/js/mission.js`); Clear and Example still ask first. Map provider and tile deletion ask first |
+| 5.1.3.11.1.11 | Changing a value not on screen shows the old value first | meets | an edited parameter row shows the vehicle's value in its tooltip and is marked changed until written |
+| 5.1.3.11.5.2, 5.1.3.11.5.3 | One key press never makes a critical action; critical actions are confirmed | meets | row 5.7.19.3.1 above; keyboard shortcuts only switch views |
+| 5.1.3.12.1.16 to 5.1.3.12.1.18 | Feedback for correct input; an error message for a wrong one | meets | command results as messages and on the button ("accepted", "refused: reason", "no answer (timeout)"); refusals made before sending go to the event log |
+| 5.1.3.12.2.3 | Only the menu choices available now are offered | open (kept on purpose) | unavailable actions stay visible but greyed, with the reason written beside them (`#fly-why`), so the operator learns why rather than wondering where a button went |
+| 5.1.3.12.2.4 to 5.1.3.12.2.6 | Menus look the same, are always at hand and are in a logical order | meets | one ribbon per tab, same layout; tabs always visible; FLY ordered connection, motors, actions, mode, view |
+| 5.1.3.12.2.14 | Hierarchical menus allow a step back to the level above | meets | SETUP and SETTINGS pages are one level, reached from a side list that stays visible |
+| Undo of field edits | (5.1.3.11.1.10, general) | open | plan field edits and settings have no undo; parameters have "Discard" before Write |
+
 ## Not reviewed yet (open)
 
 The review stopped before reaching these sections. They are open until a
 later PR fills in their rows:
 
 - 5.1.2 control/display integration (beyond the command feedback above).
-- 5.1.3 information system controls, beyond the two rows above: menus,
-  data entry, error messages, undo.
+- 5.1.3: undo of field edits, and the greyed-not-hidden choice (rows above);
+  the device paragraphs (keyboards, mice, joysticks, 5.1.3.2 to 5.1.3.10)
+  are the computer's, not OxiDeck's.
 - 5.2.1 and the rest of 5.2.2: display layout, colour coding rules in full,
   flicker, scales (5.2.4).
-- 5.4 labeling: wording, abbreviations used on screen against the reference,
-  label character sizes.
-- 5.7.19 software safety.
-- 5.12 remote and automated systems, beyond the three rows above: latency
-  display, loss of link, automation levels, video.
+- 5.4.7.1: every label at the preferred 5.8 mrad (row above).
+- 5.12: mission-end alert (table XXXV) and the MIL-STD-2525 / 1787
+  symbology (5.12.4.6), see the rows above; video is not part of OxiDeck yet.
 
 ## Not applicable
 

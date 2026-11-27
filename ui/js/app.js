@@ -517,8 +517,14 @@
       showAnswers();
     }
     for (let n = 1; ; n++) {
+      const t0 = performance.now();
       err = await window.OxiBridge.command(cmd);
       lastCmdAt = performance.now();
+      // Command round trip (MIL-STD-1472H 5.12.4.3): the time from sending
+      // to the vehicle's answer, in the status bar, so a slow link shows
+      // as a number before it shows as a missed command.
+      if (!err || window.OxiBridge.isVehicleAnswer(err)) showAnswerTime(lastCmdAt - t0);
+      else if (err === window.OxiBridge.noAnswer) showAnswerTime(null);
       if (!(retry && err === window.OxiBridge.noAnswer && armedLatch && lastFrame && lastFrame.source !== "none" && n < RETRY_MAX)) break;
       toast(label + ": sending (" + (n + 1) + "), no acknowledgement yet", "warn");
     }
@@ -532,6 +538,13 @@
       addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: " + err }]);
     }
     return err;
+  }
+  // The last command's answer time (null: no answer); amber over 1 s.
+  function showAnswerTime(ms) {
+    $("sb-answer-item").hidden = false;
+    const b = $("sb-answer");
+    b.textContent = ms == null ? "none (timeout)" : Math.round(ms) + " ms";
+    b.className = ms == null ? "bad" : ms > 1000 ? "warn" : "";
   }
   // A short message under the title bar for each command result.
   function toast(text, level) {
@@ -579,7 +592,17 @@
   // Two restarts into a loader (Oxipilot ADR-0042): OxiBoot for a firmware
   // update (param1 3), the chip's ROM loader only for OxiBoot itself
   // (param1 97), each behind its own confirmation.
+  // A restart stops the flight software: refused here while the vehicle is
+  // or was last seen armed, with the reason and what to do instead
+  // (MIL-STD-1472H 5.7.19.5.4.1, 5.7.19.5.4.2).
+  const restartRefused = (label) => {
+    if (!armedLatch) return false;
+    toast(label + ": not sent, the vehicle is armed. Land and disarm first.", "warn");
+    addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: vehicle armed (land and disarm first)" }]);
+    return true;
+  };
   $("btn-oxiboot").addEventListener("click", () => {
+    if (restartRefused("Restart into OxiBoot")) return;
     if (confirm("Restart into OxiBoot (firmware update)?\n\n" +
       "The flight software stops; the board stays in OxiBoot on USB DFU (regions firmware, board, oxiboot) " +
       "until written with dfu-util or power-cycled. A board still on its shipped bootloader stays in that one instead.")) {
@@ -587,6 +610,7 @@
     }
   });
   $("btn-romloader").addEventListener("click", () => {
+    if (restartRefused("Restart into the ROM loader")) return;
     if (confirm("Restart into the chip's ROM loader?\n\n" +
       "Only to install or recover OxiBoot itself. For a firmware update use OxiBoot instead. " +
       "The ROM loader can overwrite OxiBoot: after a wrong write the firmware does not start until OxiBoot is written again " +
@@ -594,8 +618,21 @@
       send({ kind: "reboot_rom_loader" }, $("btn-romloader"), "Restart into the ROM loader");
     }
   });
+  // Stabilize leaves height and position to the pilot's sticks: chosen
+  // while the vehicle is (or was last seen) armed, it asks first
+  // (MIL-STD-1472H 5.12.3.4.12.7, 5.7.19.3.1). The other modes hold the
+  // vehicle on their own and are sent at once, as before.
   for (const b of document.querySelectorAll("#mode-buttons .rbtn")) {
-    b.addEventListener("click", () => send({ kind: "mode", mode: b.dataset.mode }, b, MODE_LABEL[b.dataset.mode] || b.dataset.mode));
+    b.addEventListener("click", async () => {
+      const mode = b.dataset.mode, label = MODE_LABEL[mode] || mode;
+      if (mode === "Stabilize" && armedLatch) {
+        const ok = await window.OxiDialog.confirm({ title: "SWITCH TO STABILIZE", danger: true, confirm: "STABILIZE",
+          text: "Stabilize holds attitude only: height and position come from the RC sticks. Without a pilot on the sticks the vehicle drifts and can fall.",
+          rows: stateRows() });
+        if (!ok) return;
+      }
+      send({ kind: "mode", mode }, b, label);
+    });
   }
   $("btn-connect").addEventListener("click", async () => {
     // Connected or waiting: the button closes the link (releases the port).
@@ -873,11 +910,21 @@
     sndBadge(c);
     window.OxiSound.onChange(sndBadge);
     $("lim-alt").value = String(limits.alt_m); $("lim-dist").value = String(limits.dist_m);
+    // Entries are accepted or refused out loud, and a refused one puts the
+    // value in effect back in the field, so the field never shows a limit
+    // that is not used. An empty field is refused, not read as 0 (off)
+    // (MIL-STD-1472H 5.1.3.11.1.2, 5.1.3.11.1.5).
+    const numIn = (id) => { const s = $(id).value.trim(); return s === "" ? NaN : Number(s); };
     const applyLim = () => {
-      const h = Number($("lim-alt").value), d = Number($("lim-dist").value);
-      if (!(h >= 0 && h <= 10000 && d >= 0 && d <= 100000)) { toast("Limits: height 0 .. 10000 m, distance 0 .. 100000 m (0: off)", "warn"); return; }
+      const h = numIn("lim-alt"), d = numIn("lim-dist");
+      if (!(h >= 0 && h <= 10000 && d >= 0 && d <= 100000)) {
+        $("lim-alt").value = String(limits.alt_m); $("lim-dist").value = String(limits.dist_m);
+        toast("Limits not changed: height 0 .. 10000 m, distance 0 .. 100000 m (0: off). Kept " + limits.alt_m + " m / " + limits.dist_m + " m", "warn");
+        return;
+      }
       limits.alt_m = h; limits.dist_m = d;
       store(LIM_KEY, JSON.stringify(limits));
+      toast("Limits saved: height " + h + " m, distance " + d + " m" + (h === 0 || d === 0 ? " (0: that caution is off)" : ""), "ok");
     };
     $("lim-alt").addEventListener("change", applyLim); $("lim-dist").addEventListener("change", applyLim);
     // SETTINGS -> REFERENCE -> Abbreviations.
@@ -888,10 +935,15 @@
     window.addEventListener("keydown", (e) => { if (e.key === "Escape") abbrev(false); });
     $("bat-warn").value = String(batSettings.warn_v); $("bat-crit").value = String(batSettings.crit_v);
     const applyBat = () => {
-      const w = Number($("bat-warn").value), cv = Number($("bat-crit").value);
-      if (!(w >= 2.8 && w <= 4.2 && cv >= 2.5 && cv <= w)) { toast("Battery limits: caution 2.8 .. 4.2 V, warning 2.5 V .. the caution value", "warn"); return; }
+      const w = numIn("bat-warn"), cv = numIn("bat-crit");
+      if (!(w >= 2.8 && w <= 4.2 && cv >= 2.5 && cv <= w)) {
+        $("bat-warn").value = String(batSettings.warn_v); $("bat-crit").value = String(batSettings.crit_v);
+        toast("Battery limits not changed: caution 2.8 .. 4.2 V, warning 2.5 V .. the caution value. Kept " + batSettings.warn_v + " / " + batSettings.crit_v + " V", "warn");
+        return;
+      }
       batSettings.warn_v = w; batSettings.crit_v = cv;
       store(BAT_KEY, JSON.stringify(batSettings));
+      toast("Battery limits saved: caution " + w + " V, warning " + cv + " V per cell", "ok");
     };
     $("bat-warn").addEventListener("change", applyBat); $("bat-crit").addEventListener("change", applyBat);
   }

@@ -114,6 +114,7 @@
       <div class="rgroup">
         <div class="rbtns">
           <button class="rbtn" id="mi-delete"><i class="ic ic-erase"></i><span>Delete</span></button>
+          <button class="rbtn" id="mi-undo" title="Nothing to undo" disabled><i class="ic ic-undo"></i><span>Undo</span></button>
           <button class="rbtn" id="mi-clear"><i class="ic ic-stop"></i><span>Clear</span></button>
           <button class="rbtn" id="mi-example" title="Replace the plan with the SITL test shape (take-off 8 m, two waypoints, Return)"><i class="ic ic-folder"></i><span>Example</span></button>
         </div>
@@ -675,6 +676,7 @@
     <span class="sb-item">Mode: <b id="sb-mode">-</b></span>
     <span class="sb-item"><b id="sb-arm" class="stale">ARM ?</b></span>
     <span class="sb-item">Battery: <span id="sb-batt">-</span></span>
+    <span class="sb-item" id="sb-answer-item" title="Answer time of the last command: from sending it to the vehicle's acknowledgement (MIL-STD-1472H 5.12.4.3)" hidden>Answer: <b id="sb-answer">-</b></span>
     <span class="sb-item" id="sb-params-item" title="Vehicle parameters, read on connect; commands wait until all have arrived">Params: <b id="sb-params">-</b></span>
     <span class="sb-spacer"></span>
     <span class="sb-item muted" id="sb-runtime">-</span>
@@ -705,26 +707,35 @@
           <dt>ALT (HOME)</dt><dd>Altitude above the home point</dd>
           <dt>AltHold</dt><dd>Altitude hold mode</dd>
           <dt>ARM</dt><dd>Armed state: the motors can spin</dd>
+          <dt>BARO</dt><dd>Barometer: height from air pressure</dd>
           <dt>BATT</dt><dd>Battery</dd>
-          <dt>BLE</dt><dd>Bluetooth Low Energy</dd>
+          <dt>BLE, Bluetooth LE</dt><dd>Bluetooth Low Energy</dd>
           <dt>CPA</dt><dd>Closest point of approach (traffic)</dd>
           <dt>CRSF</dt><dd>Crossfire, a radio-control receiver protocol</dd>
           <dt>DFU</dt><dd>Device firmware update (USB)</dd>
           <dt>ESC</dt><dd>Electronic speed controller (one per motor)</dd>
+          <dt>EXPO</dt><dd>Exponential: how much softer the sticks are near centre</dd>
           <dt>GCS</dt><dd>Ground control station: this program</dd>
           <dt>GNSS</dt><dd>Global navigation satellite system (GPS and others)</dd>
           <dt>G/S</dt><dd>Ground speed</dd>
           <dt>HDG</dt><dd>Heading, degrees clockwise from north</dd>
+          <dt>ICAO</dt><dd>An aircraft's 24-bit address, as its transponder sends it (traffic)</dd>
           <dt>IMU</dt><dd>Inertial measurement unit (gyroscope and accelerometer)</dd>
+          <dt>MAG</dt><dd>Magnetometer (compass)</dd>
+          <dt>MAVLink</dt><dd>The message protocol between OxiDeck and the vehicle</dd>
           <dt>MSL</dt><dd>Mean sea level</dd>
           <dt>NED</dt><dd>North, east, down: the vehicle's local frame</dd>
           <dt>OSD</dt><dd>On-screen display in the video</dd>
           <dt>PFD</dt><dd>Primary flight data: the block at the top left of FLY</dd>
           <dt>PosHold</dt><dd>Position hold mode</dd>
+          <dt>QNH</dt><dd>Altitude from air pressure, set to the local sea-level pressure (traffic)</dd>
           <dt>RC</dt><dd>Radio control: the pilot's transmitter and its receiver</dd>
+          <dt>ROM loader</dt><dd>The loader built into the chip, used only to install OxiBoot</dd>
           <dt>SBUS</dt><dd>A radio-control receiver protocol</dd>
+          <dt>SITL</dt><dd>Software in the loop: the flight software run in a simulator</dd>
           <dt>UART</dt><dd>A serial port on the flight controller</dd>
           <dt>UDP</dt><dd>A network link (MAVLink over the network)</dd>
+          <dt>USB</dt><dd>The cable link to the flight controller</dd>
           <dt>V/S</dt><dd>Vertical speed, climb positive</dd>
           <dt>VTX</dt><dd>Video transmitter</dd>
         </dl>

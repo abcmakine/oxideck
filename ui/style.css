@@ -179,6 +179,7 @@ b, strong { font-weight: var(--w-value); }
 .ic-compass { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Ccircle cx='12' cy='12' r='8'/%3E%3Cpath d='M12 6l2.5 6h-5zM12 18l-2.5-6h5z'/%3E%3C/svg%3E"); }
 .ic-sliders { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Cpath d='M6 4v16M12 4v16M18 4v16'/%3E%3Crect x='4' y='13' width='4' height='3'/%3E%3Crect x='10' y='7' width='4' height='3'/%3E%3Crect x='16' y='15' width='4' height='3'/%3E%3C/svg%3E"); }
 .ic-home { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Cpath d='M4 11l8-7 8 7v9H4z'/%3E%3C/svg%3E"); }
+.ic-undo { --m: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6'%3E%3Cpath d='M9 5L4 10l5 5M4 10h10a6 6 0 010 12h-3'/%3E%3C/svg%3E"); }
 
 /* ---------- workspace ---------- */
 #workspace { display: grid; grid-template-columns: 240px minmax(0, 1fr) 290px; min-height: 0; }
@@ -324,6 +325,7 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 #hud.stale, #compass.stale, #horizon.stale { opacity: 0.35; filter: grayscale(1); }
 #sb-params.ok { color: var(--text); }
 #sb-params.warn { color: var(--warn-fg); }
+#sb-answer.warn { color: var(--warn-fg); } #sb-answer.bad { color: var(--bad-fg); }
 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--bg-3); border: 2px solid var(--bg-1); border-radius: var(--radius); }
@@ -1051,6 +1053,10 @@ span.rfield { text-transform: none; letter-spacing: 0; }
   font-size: var(--fs-2);
 }
 #props-body .pnote { font-size: var(--fs-2); }
+/* A ribbon group label (CONNECTION, MOTORS, MODE) is larger than the
+   labels of the buttons in it: 20 px over 16 px, 25 % (MIL-STD-1472H
+   5.4.1.7.1.1, 5.4.1.7.2). */
+.rlabel { font-size: 20px; }
 /* Arm and mode on the HUD at the HUD value size. */
 .pfd-state { grid-template-columns: 76px auto; }
 .pfd-state b, .hud-row b { font-size: var(--fs-4); }
