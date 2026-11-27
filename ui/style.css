@@ -1069,7 +1069,7 @@ span.rfield { text-transform: none; letter-spacing: 0; }
   background: var(--warn); color: var(--on-warn); outline: 2px solid var(--warn-fg); padding: 0 var(--sp-2);
   font-weight: var(--w-strong); letter-spacing: var(--track-caps);
 }
-.pfd-state b.stale-armed { outline-style: dashed; }
+.pfd-state b.stale-armed, #sb-arm.stale-armed { outline-style: dashed; }
 #btn-arm.active, .rgroup.critical #btn-arm.active { background: var(--warn); border-color: var(--warn-fg); color: var(--on-warn); }
 .pfd-state b.bad { color: var(--bad-fg); background: var(--bad-bg); padding: 0 var(--sp-1); outline: 2px solid var(--bad); }
 /* Dark cockpit: LIVE, Follow and Connected are calm in their normal state. */
@@ -1170,3 +1170,5 @@ span.rfield { text-transform: none; letter-spacing: 0; }
    LINK LOST, missing failsafes) keeps full strength. */
 #hud.stale { opacity: 1; }
 #hud.stale .hud-row { opacity: .45; }
+/* The grid scale sits above STOP MOTORS, clear of it and of the control bar. */
+#gridscale { right: var(--sp-3); bottom: calc(76px + 2 * var(--sp-3)); }

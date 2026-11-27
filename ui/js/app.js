@@ -319,8 +319,10 @@
     $("sb-mode").textContent = lon && rep(lf, "mode") ? MODE_LABEL[lf.mode] || lf.mode : "-";
     const arm = $("sb-arm");
     // Without a live link the arm state is unknown, not "disarmed".
-    arm.textContent = !lon ? "ARM ?" : lf.armed ? "ARMED" : "DISARMED";
-    arm.className = !lon ? "stale" : lf.armed ? "armed" : "disarmed";
+    // Lost while last seen armed: the last state, marked as not current.
+    const lastArmed = !lon && lf.source !== "none" && armedLatch;
+    arm.textContent = lastArmed ? "ARMED?" : !lon ? "ARM ?" : lf.armed ? "ARMED" : "DISARMED";
+    arm.className = lastArmed ? "armed stale-armed" : !lon ? "stale" : lf.armed ? "armed" : "disarmed";
     arm.title = lon ? "" : "No vehicle data: the last known state is not shown";
     // Primary flight data block (top left of the view): mode, arm, battery, link.
     $("pfd-mode").textContent = $("sb-mode").textContent;
