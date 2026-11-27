@@ -213,7 +213,6 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 #viewport { position: relative; background: var(--bg-0); min-width: 0; min-height: 0; overflow: hidden; }
 #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
 #scene.dragging { cursor: grabbing; }
-#viewcube { position: absolute; top: 10px; right: 10px; width: 120px; height: 120px; cursor: pointer; }
 #view-home { position: absolute; top: 12px; right: 136px; width: 22px; height: 22px; display: grid;
   place-items: center; color: var(--text-dim); border: var(--rule) solid var(--line); border-radius: var(--radius);
   background: var(--overlay); cursor: pointer; font-size: var(--fs-2); }
@@ -1031,8 +1030,8 @@ select:focus, input:focus { outline: 2px solid var(--accent); outline-offset: 0;
 :root[data-theme="light"] .rgroup.critical .rbtn { border-color: var(--line); }
 :root[data-theme="light"] .prow span, :root[data-theme="light"] .pf-item span { color: var(--text-dim); }
 
-/* The ribbon scrolls sideways when its groups are wider than the window
-   (tablets, the SETTINGS groups with 44 px fields); the page never does. */
+/* The page never scrolls sideways. (The ribbon's sideways scroll set here
+   is replaced by wrapping in the wide-view layout at the end.) */
 #app { grid-template-columns: minmax(0, 1fr); }
 #ribbon { min-width: 0; overflow-x: auto; overflow-y: hidden; }
 .ribbon-page { width: max-content; min-width: 100%; }
@@ -1250,3 +1249,164 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .abbrev dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-4); margin: 0; padding: var(--sp-3) var(--sp-4); }
 .abbrev dt { font-family: var(--mono); font-weight: var(--w-strong); color: var(--text); }
 .abbrev dd { margin: 0; color: var(--text-dim); }
+
+/* ======================================================================
+   Layout for a wide view (2026-11-27, owner's request): the header and
+   the ribbon fit the window without sideways scrolling, FLY gives the 3D
+   view and the map the screen, secondary panels open on demand, the
+   emergency controls are on every tab while armed (docs/ui.md "Layout").
+   ====================================================================== */
+
+/* Rows: header, ribbon (its own height, it may wrap), the view, the
+   timeline (FLY, only while open), the status bar. */
+#app, #app:not([data-view="flight"]) { grid-template-rows: 52px auto minmax(0, 1fr) 36px; }
+#app[data-view="flight"].tl-open { grid-template-rows: 52px auto minmax(0, 1fr) 240px 36px; }
+#timeline { display: none; }
+#app[data-view="flight"].tl-open #timeline { display: grid; }
+
+/* The ribbon wraps a group to a second line rather than scrolling; with
+   the pop-up source fields every page fits one line at 1280 px. */
+#ribbon { overflow: visible; position: relative; z-index: 30; }
+.ribbon-page { width: auto; min-width: 0; flex-wrap: wrap; row-gap: var(--sp-1); padding-bottom: var(--sp-1); }
+.ribbon-page .rgroup { flex: none; }
+.ribbon-page .rnote { flex: 1 1 260px; max-width: 520px; }
+.fly-why { width: 200px; font-size: var(--fs-1); }
+
+/* The source fields open from the Source button. */
+.rpop-wrap { position: relative; display: flex; align-self: stretch; align-items: center; }
+#btn-source span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#btn-source[aria-expanded="true"] { border-color: var(--accent); }
+.rpop { position: absolute; top: 100%; left: 0; z-index: 40; display: flex; flex-direction: column; gap: var(--sp-2);
+  min-width: 260px; padding: var(--sp-3); background: var(--bg-1); border: var(--rule) solid var(--line); border-radius: var(--radius);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .35); }
+.rpop .rfield { margin: 0; }
+.rpop .rfield select, .rpop .rfield input { min-width: 220px; }
+
+/* The header: the less used parts give way first; when the lit alerts
+   (MASTER WARNING, MASTER CAUTION, at their full alert size) still do
+   not fit beside the tabs, the alert area takes a second line of its own
+   instead of covering the tabs. */
+#app, #app:not([data-view="flight"]) { grid-template-rows: auto auto minmax(0, 1fr) 36px; }
+#app[data-view="flight"].tl-open { grid-template-rows: auto auto minmax(0, 1fr) 240px 36px; }
+#titlebar { height: auto; min-height: 52px; flex-wrap: wrap; }
+#tabs { min-height: 52px; }
+.title-right { flex: 1 1 auto; max-width: 100%; min-height: 52px; flex-wrap: wrap; row-gap: var(--sp-1); }
+.alert-sum { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tab { flex: none; }
+@media (max-width: 1500px) { .brand .proto { display: none; } }
+@media (max-width: 1365px) {
+  .brand { margin-right: var(--sp-2); }
+  .brand-name { display: none; }
+  .tab { padding: 0 var(--sp-2); }
+  .theme-toggle { display: none; } /* SETTINGS -> THEME has it */
+}
+@media (max-width: 1365px) {
+  .rgroup.critical .rbtn { min-width: 56px; padding: 0 var(--sp-1); letter-spacing: 0; }
+  .rgroup.critical { margin: 0 var(--sp-1); }
+  .fly-why { width: 150px; padding: 0 var(--sp-1); }
+  #btn-source span { max-width: 96px; }
+}
+@media (max-width: 1100px) {
+  .ribbon-page { padding-left: 0; padding-right: 0; }
+  .rgroup { padding: 0 var(--sp-1); }
+  .rbtn { min-width: 56px; }
+  .fly-why { width: 128px; }
+}
+
+/* FLY: the view takes the whole width; DETAILS (tree and properties) is a
+   side panel that opens beside it, closed by default. */
+#workspace { grid-template-columns: minmax(0, 1fr) auto; }
+#details { width: 300px; display: grid; grid-template-rows: auto minmax(0, 1fr); min-height: 0;
+  border-left: var(--rule) solid var(--line); background: var(--bg-1); }
+#details #browser { border-right: 0; border-bottom: var(--rule) solid var(--line); max-height: 40vh; }
+#details #props { border-left: 0; }
+#details .panel-head .mo-x { margin-left: auto; min-width: var(--touch); min-height: var(--touch); font-size: var(--fs-3); }
+#navbar button[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
+
+/* Primary flight data: compact, always on (top left). State first, the
+   numbers in two columns, then the attitude and the vertical speed. */
+#pfd { flex-direction: row; align-items: flex-start; gap: var(--sp-1); }
+#hud { padding: var(--sp-1) var(--sp-2); }
+.pfd-state { grid-template-columns: 64px auto; row-gap: 0; }
+.hud-grid { display: grid; grid-template-columns: repeat(3, 116px); column-gap: var(--sp-3); margin-top: var(--sp-1); }
+.hud-grid .hud-row { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--sp-1); }
+.hud-grid .hud-row span { flex: 0 0 100%; line-height: 1.1; white-space: nowrap; }
+.hud-grid .hud-row b { text-align: left; }
+.hud-grid .hud-row small { padding-left: 0; }
+.pfd-inst { display: flex; align-items: stretch; gap: var(--sp-1); }
+:root { --adi: clamp(100px, calc(100vh - 900px), 150px); }
+#vs-scale { width: calc(var(--adi) * 0.37); height: var(--adi); background: var(--overlay); border-radius: var(--radius); }
+#vs-scale .vs-axis, #vs-scale .vs-ticks { stroke: var(--text); stroke-width: 1.2; fill: none; }
+#vs-scale text { fill: var(--text); font: 600 10px var(--font); text-anchor: middle; dominant-baseline: middle; }
+#vs-scale .vs-bar { fill: var(--text-dim); }
+#vs-scale .vs-ptr { fill: var(--text); stroke: var(--own-edge); stroke-width: 0.6; }
+#vs-scale.stale { opacity: 0.45; }
+
+/* A narrow view (a small window, or DETAILS open): the heading tape moves
+   from the top centre, where the flight data block would cover it, to
+   above the control bar, and the warning strip above it. */
+#viewport { container-type: inline-size; }
+@container (max-width: 1400px) {
+  #compass { top: auto; bottom: calc(var(--touch) + 4 * var(--sp-3)); }
+  #warn-strip { bottom: calc(var(--touch) + 40px + 6 * var(--sp-3)); }
+}
+
+/* ... and the control bar moves to the left, clear of the emergency
+   group (LAND, RETURN, STOP MOTORS) at the bottom right. */
+@container (max-width: 1450px) {
+  #navbar { left: var(--sp-3); transform: none; }
+}
+
+/* The view cube is gone; Home view takes its corner, the view tools
+   (Layers, Details, Timeline) sit beside it, and the Layers list opens
+   under them. */
+#view-home { right: var(--sp-3); top: var(--sp-3); }
+#viewtools { position: absolute; top: var(--sp-3); right: calc(var(--touch) + 2 * var(--sp-3)); display: flex; gap: var(--sp-1);
+  padding: var(--sp-1); background: var(--overlay); border: var(--rule) solid var(--line); border-radius: var(--radius); z-index: 5; }
+#viewtools button { min-width: var(--touch); height: var(--touch); padding: 0 var(--sp-3); background: none; color: var(--text-dim);
+  border: 1px solid transparent; border-radius: var(--radius); cursor: pointer; font-size: var(--fs-1); font-weight: var(--w-label);
+  text-transform: uppercase; letter-spacing: var(--track-caps); }
+#viewtools button:hover { color: var(--text); background: var(--bg-3); }
+#viewtools button[aria-expanded="true"] { color: var(--text); border-color: var(--accent); }
+#map:not([hidden]) ~ #viewtools { right: var(--sp-3); }
+#layers { top: calc(var(--touch) + 4 * var(--sp-3)); bottom: auto; left: auto; right: var(--sp-3); transform: none; z-index: 6;
+  max-height: calc(100% - 140px); }
+#map-offline { top: calc(var(--touch) + 4 * var(--sp-3)); }
+#traffic-list { top: calc(var(--touch) + 6 * var(--sp-3) + 24px); }
+
+/* The map's scale and north mark (5.2.4.2, 5.2.1.1.4 a). */
+#map .leaflet-control-scale-line { background: var(--overlay); color: var(--text); border-color: var(--text); font-size: var(--fs-1); }
+#map .leaflet-bottom.leaflet-left { bottom: 72px; }
+.map-north { right: var(--sp-3); top: calc(var(--touch) + 2 * var(--sp-3)); z-index: 500; color: var(--text); font-weight: var(--w-strong);
+  padding: var(--sp-1) var(--sp-2); pointer-events: none; }
+
+/* Emergency controls: one fixed place above the status bar on every tab
+   (5.1.2.2.3.11, 5.1.2.2.3.12); above the timeline when it is open. */
+#emerg { position: fixed; right: var(--sp-3); bottom: calc(36px + var(--sp-3)); z-index: 26; display: flex; align-items: stretch; gap: var(--sp-2); }
+#app[data-view="flight"].tl-open #emerg { bottom: calc(36px + 240px + var(--sp-3)); }
+#emerg[hidden] { display: none; }
+#emerg .stopbtn { position: relative; right: auto; bottom: auto; }
+.emerg-btn { min-width: 96px; min-height: 76px; padding: 0 var(--sp-3); background: var(--bg-1); color: var(--text);
+  border: 2px solid var(--text); border-radius: var(--radius); font: var(--w-strong) var(--fs-2) var(--font);
+  letter-spacing: var(--track-caps); cursor: pointer; }
+.emerg-btn:hover:not(:disabled) { background: var(--bg-3); }
+.emerg-btn:disabled { border-style: dashed; color: var(--text-dim); cursor: default; }
+.emerg-btn.answer-bad { border-color: var(--bad); background: var(--bad-bg); }
+.emerg-btn.answer-wait { border-color: var(--accent); border-style: dashed; }
+#gridscale { bottom: calc(76px + 2 * var(--sp-3)); }
+
+/* A refused command's message stays until dismissed (5.1.2.1.7.13). */
+.toast.sticky { pointer-events: auto; display: flex; align-items: flex-start; gap: var(--sp-2); }
+.toast.sticky span { flex: 1; }
+.toast .toast-x { background: none; border: var(--rule) solid currentColor; color: inherit; border-radius: var(--radius);
+  min-width: var(--touch); min-height: 32px; cursor: pointer; font-size: var(--fs-1); }
+
+/* SETTINGS: its own page, one card per group. */
+#settings-view { background: var(--bg-0); min-height: 0; overflow: auto; }
+.cards.setcards { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.setfields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-2) var(--sp-3); padding: var(--sp-3); }
+.setfields .rfield { margin: 0; }
+.setfields .rbtn { height: auto; min-height: var(--touch); flex-direction: row; padding: 0 var(--sp-3); border: var(--rule) solid var(--line); }
+/* The map's notes clear the flight data block (top left): under the view
+   tools and the north mark, on the right. */
+.map-nofix { left: auto; right: var(--sp-3); top: 104px; transform: none; max-width: 40%; }
