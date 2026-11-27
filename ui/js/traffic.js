@@ -26,6 +26,11 @@ window.OxiTraffic = (function () {
   }
   const abs = (e) => (e.alt_m == null ? "alt ?" : Math.round(e.alt_m) + " m " + DATUM[e.datum]);
   const speed = (e) => (e.speed_mps == null ? "" : Math.round(e.speed_mps) + " m/s");
+  const brg = (e) => (e.bearing_deg != null ? String(Math.round(e.bearing_deg) % 360).padStart(3, "0") + "°" : "bearing ?");
+  // One line for the alert area: who, distance, bearing, relative height.
+  const describe = (e) => name(e) + " · " + dist(e.distance_m) + " · " + brg(e) + " · " + rel(e) + " rel";
+  // The level as words (the back end's "advisory" / "warning").
+  const LEVEL_WORD = { advisory: "CAUTION", warning: "WARNING" };
 
   // mapView: map.js (its leaflet map once created); list: the FLY list box.
   function create(mapView, list) {
@@ -60,7 +65,8 @@ window.OxiTraffic = (function () {
         if (!el) continue;
         el.className = el.className.replace(/\s*(lvl-\S+|stale|nohdg)/g, "") + " lvl-" + e.level + (e.stale ? " stale" : "") + (e.heading_deg == null ? " nohdg" : "");
         el.firstChild.style.transform = "rotate(" + (e.heading_deg || 0).toFixed(0) + "deg)";
-        el.lastChild.innerHTML = "<b>" + esc(name(e)) + (e.simulated ? " (sim)" : "") + "</b><br>" +
+        el.lastChild.innerHTML = (LEVEL_WORD[e.level] ? '<em class="lvlw">TRAFFIC ' + LEVEL_WORD[e.level] + "</em><br>" : "") +
+          "<b>" + esc(name(e)) + (e.simulated ? " (sim)" : "") + "</b><br>" +
           esc(rel(e)) + " · " + esc(abs(e)) + (speed(e) ? "<br>" + esc(speed(e)) : "");
         el.title = tip(e);
       }
@@ -80,12 +86,12 @@ window.OxiTraffic = (function () {
       const rows = show && snap ? snap.entries : [];
       list.hidden = !rows.length;
       if (!rows.length) { list.innerHTML = ""; return; }
-      let h = '<div class="tr-head">TRAFFIC <span>' + rows.length + "</span></div>";
+      let h = '<div class="tr-head">TRAFFIC (ADS-B) <span>' + rows.length + '</span></div><div class="tr-note">Alerts computed by the ground station</div>';
       if (!snap.own_position) h += '<div class="tr-note">No vehicle position: no distances or alerts</div>';
       else if (!snap.own_altitude) h += '<div class="tr-note">No vehicle altitude: heights unknown</div>';
       h += rows.slice(0, 12).map((e) =>
         '<div class="tr-row lvl-' + e.level + (e.stale ? " stale" : "") + '" data-icao="' + esc(e.icao) + '" title="' + esc(tip(e)) + '">' +
-        "<i></i><b>" + esc(name(e)) + "</b><span>" + dist(e.distance_m) +
+        "<i></i><b>" + (LEVEL_WORD[e.level] ? '<em class="lvlw">' + LEVEL_WORD[e.level] + "</em> " : "") + esc(name(e)) + "</b><span>" + dist(e.distance_m) +
         (e.bearing_deg != null ? " " + String(Math.round(e.bearing_deg) % 360).padStart(3, "0") + "°" : "") +
         "</span><span>" + esc(rel(e)) + "</span></div>").join("");
       if (rows.length > 12) h += '<div class="tr-note">and ' + (rows.length - 12) + " more on the map</div>";
@@ -138,5 +144,5 @@ window.OxiTraffic = (function () {
     };
   }
 
-  return { create };
+  return { create, describe };
 })();

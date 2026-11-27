@@ -42,7 +42,7 @@ window.OxiCharts = (function () {
       let lo = 0, hi = frames.length - 1;
       while (lo < hi) { const m = (lo + hi) >> 1; if (frames[m].time_us < startUs) lo = m + 1; else hi = m; }
 
-      g.font = "10px Segoe UI, sans-serif";
+      g.font = "12px Segoe UI, sans-serif";
       lanes.forEach((lane, li) => {
         const top = li * laneH, bot = top + laneH;
         // scale: grows with the largest value in the window, never below the default range

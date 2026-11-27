@@ -102,10 +102,16 @@ const GCS_COMPONENT_ID: u8 = 190; // MAV_COMP_ID_MISSIONPLANNER range: generic G
 /// on, see the module notes).
 pub const HEARTBEAT_PERIOD_US: u64 = 500_000;
 /// Stop motors sends a forced disarm this often while the vehicle still
-/// reports armed, us.
+/// reports armed, us (the first [`STOP_WINDOW_US`]).
 pub const STOP_REPEAT_US: u64 = 100_000;
-/// Stop motors gives up repeating after this long, us.
+/// Stop motors repeats at [`STOP_REPEAT_US`] for this long, us; then, while
+/// no answer comes (a degraded link) and the vehicle is still seen armed,
+/// at [`STOP_SLOW_REPEAT_US`] until [`STOP_GIVE_UP_US`].
 pub const STOP_WINDOW_US: u64 = 2_000_000;
+/// The slower repeat after [`STOP_WINDOW_US`], us.
+pub const STOP_SLOW_REPEAT_US: u64 = 500_000;
+/// Stop motors gives up repeating after this long, us.
+pub const STOP_GIVE_UP_US: u64 = 30_000_000;
 /// No new parameter for this long: ask again (list, or the missing ones).
 const PARAM_RETRY_US: u64 = 1_500_000;
 /// Missing parameters asked for at once.
@@ -1536,6 +1542,8 @@ pub struct MavlinkSource {
     /// Stop motors: forced disarms repeat until this source time, or
     /// until the vehicle reports disarmed (`None`: not running).
     stop_until_us: Option<u64>,
+    /// Stop motors has logged that it went over to the slow repeat.
+    stop_slow: bool,
     /// When Stop motors was pressed.
     stop_from_us: u64,
     /// When Stop motors last sent a forced disarm.
@@ -1721,6 +1729,7 @@ impl MavlinkSource {
             ticket: None,
             next_ticket: 1,
             stop_until_us: None,
+            stop_slow: false,
             stop_from_us: 0,
             stop_sent_us: 0,
             followed: BTreeMap::new(),
@@ -2082,8 +2091,10 @@ impl MavlinkSource {
     }
 
     /// Stop motors for this step: a forced disarm every [`STOP_REPEAT_US`]
-    /// until the vehicle accepts one or reports disarmed, for at most
-    /// [`STOP_WINDOW_US`].
+    /// for [`STOP_WINDOW_US`], then every [`STOP_SLOW_REPEAT_US`], until the
+    /// vehicle accepts one or reports disarmed, for at most
+    /// [`STOP_GIVE_UP_US`]. It goes on over a degraded link: the frame keeps
+    /// the arm state last reported, and sending needs only the transport.
     fn run_stop(&mut self) {
         let Some(until) = self.stop_until_us else {
             return;
@@ -2099,7 +2110,7 @@ impl MavlinkSource {
             let (kind, text) = if armed {
                 (
                     EventKind::Failsafe,
-                    "Stop motors: the vehicle still reports armed after 2 s",
+                    "Stop motors: the vehicle still reports armed after 30 s; stopped repeating",
                 )
             } else {
                 (EventKind::ModeChange, "Stop motors: disarmed")
@@ -2107,7 +2118,21 @@ impl MavlinkSource {
             self.state.push(now, kind, text.into());
             return;
         }
-        if now.saturating_sub(self.stop_sent_us) >= STOP_REPEAT_US
+        let slow = now.saturating_sub(self.stop_from_us) >= STOP_WINDOW_US;
+        if slow && !self.stop_slow {
+            self.stop_slow = true;
+            self.state.push(
+                now,
+                EventKind::Failsafe,
+                "Stop motors: the vehicle still reports armed after 2 s; repeating every 0.5 s, no acknowledgement yet".into(),
+            );
+        }
+        let every = if slow {
+            STOP_SLOW_REPEAT_US
+        } else {
+            STOP_REPEAT_US
+        };
+        if now.saturating_sub(self.stop_sent_us) >= every
             && let Some(t) = self.state.target()
             && self.send(&force_disarm_command(t)).is_ok()
         {
@@ -2313,7 +2338,8 @@ impl TelemetrySource for MavlinkSource {
         // The first forced disarm goes through the command path (logged,
         // answered); the repeats go out quietly from `run_stop`.
         self.command(Command::ForceDisarm)?;
-        self.stop_until_us = Some(now + STOP_WINDOW_US);
+        self.stop_until_us = Some(now + STOP_GIVE_UP_US);
+        self.stop_slow = false;
         self.stop_from_us = now;
         self.stop_sent_us = now;
         self.state.push(

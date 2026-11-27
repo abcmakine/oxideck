@@ -1231,6 +1231,27 @@ mod end_to_end {
     }
 
     #[test]
+    fn stop_motors_keeps_repeating_past_two_seconds_while_no_answer_comes() {
+        let mut b = Bench::new(0);
+        b.arm();
+        b.src.command(Command::Takeoff { height_m: 2.0 }).unwrap();
+        b.run(2.0);
+        // More forced disarms lost than the fast repeat sends in its 2 s:
+        // the slow repeat (every 0.5 s) must carry on until one gets through.
+        b.world.lock().unwrap().vehicle.lose_kills = 30;
+        b.src.stop_motors().unwrap();
+        assert!(b.until(12.0, |b| !b.armed()), "events {:?}", b.events);
+        assert!(
+            b.events
+                .iter()
+                .any(|e| e.starts_with("Stop motors: the vehicle still reports armed after 2 s")),
+            "{:?}",
+            b.events
+        );
+        assert!(b.until(2.0, |b| !b.src.fly_status().unwrap().stopping_motors));
+    }
+
+    #[test]
     fn stop_motors_before_the_vehicle_is_known_is_refused() {
         let mut b = Bench::new(0);
         b.world.lock().unwrap().connected = false;

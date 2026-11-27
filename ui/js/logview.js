@@ -21,12 +21,14 @@ window.OxiLogView = (function () {
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
   const PALETTE = ["--c-alt", "--c-roll", "--c-vs", "--c-pitch", "--c-5", "--c-6", "--c-7", "--c-8"];
-  const MODE_COLOR = {
-    Disarmed: "#3a3d43", Manual: "#9ccc65", Stabilize: "#5aa9ff", AltHold: "#4dd0c8", PositionHold: "#c58af9",
-    Mission: "#d4c35a", ReturnToLaunch: "#f06292", Land: "#f08a24", SafetyOverride: "#e05050",
+  // Modes are categories: the --c-* set (no warning, caution or normal
+  // colours), except the safety override, which is a warning state.
+  const MODE_VAR = {
+    Disarmed: "--line", Manual: "--c-5", Stabilize: "--c-2", AltHold: "--c-7", PositionHold: "--c-4",
+    Mission: "--c-8", ReturnToLaunch: "--c-3", Land: "--c-6", SafetyOverride: "--bad",
   };
-  const KIND_COLOR = { Arming: "--accent", ModeChange: "--c-alt", Failsafe: "--bad", Rejected: "--bad", Warning: "--warn", Reset: "--bad" };
-  const GAP_FILL = "rgba(141, 145, 153, 0.18)";
+  const modeColor = (m) => css(MODE_VAR[m] || "--text-dim");
+  const KIND_COLOR = { Arming: "--ok", ModeChange: "--c-2", Failsafe: "--bad", Rejected: "--bad", Warning: "--warn", Reset: "--bad" };
   const FILTERS = {
     main: ["Reset", "Arming", "ModeChange", "Failsafe", "Rejected"],
     all: null,
@@ -83,7 +85,7 @@ window.OxiLogView = (function () {
       c.height = Math.max(1, Math.round(h * dpr));
       const g = c.getContext("2d");
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      g.font = "10px Segoe UI, sans-serif";
+      g.font = "12px Segoe UI, sans-serif";
       return { g, w, h };
     }
     const xOf = (t, w) => PAD_L + ((t - v0) / (v1 - v0)) * (w - PAD_L - PAD_R);
@@ -295,7 +297,7 @@ window.OxiLogView = (function () {
     }
     function renderLegend() {
       const used = sum ? [...new Set(sum.modes.map((m) => m.mode))] : [];
-      $("lv-modes-legend").innerHTML = used.map((m) => '<span><i style="background:' + (MODE_COLOR[m] || "#888") + ';height:8px;margin-right:3px"></i>' + esc(m) + "</span>").join(" ");
+      $("lv-modes-legend").innerHTML = used.map((m) => '<span><i style="background:' + modeColor(m) + ';height:8px;margin-right:3px"></i>' + esc(m) + "</span>").join(" ");
     }
     function renderEmpty() {
       const e = $("lv-empty");
@@ -333,7 +335,7 @@ window.OxiLogView = (function () {
       g.fillStyle = GAP_FILL;
       for (const q of sum.gaps) g.fillRect(X(q.t0), 2, Math.max(1, X(q.t1) - X(q.t0)), h - 4);
       for (const m of sum.modes) {
-        g.fillStyle = MODE_COLOR[m.mode] || "#888";
+        g.fillStyle = modeColor(m.mode);
         g.fillRect(X(m.t0), 7, Math.max(1, X(m.t1) - X(m.t0)), 12);
         if (m.armed) { g.fillStyle = css("--accent"); g.fillRect(X(m.t0), 25, Math.max(1, X(m.t1) - X(m.t0)), 6); }
       }
@@ -345,8 +347,8 @@ window.OxiLogView = (function () {
         g.fillRect(Math.round(X(e.t)), 38, 1.5, 18);
       }
       // the visible window
-      g.fillStyle = "rgba(255,255,255,0.07)";
-      g.fillRect(X(v0), 2, Math.max(2, X(v1) - X(v0)), h - 4);
+      g.fillStyle = css("--accent-soft");
+      g.globalAlpha = 0.6; g.fillRect(X(v0), 2, Math.max(2, X(v1) - X(v0)), h - 4); g.globalAlpha = 1;
       g.strokeStyle = css("--accent"); g.lineWidth = 1;
       g.strokeRect(X(v0) + 0.5, 2.5, Math.max(2, X(v1) - X(v0)) - 1, h - 5);
       if (cursorT != null) { g.fillStyle = css("--accent"); g.fillRect(X(cursorT), 0, 1, h); }
@@ -370,7 +372,7 @@ window.OxiLogView = (function () {
         const x = xOf(cursorT, w), label = fmtS(cursorT);
         const tw = g.measureText(label).width + 8;
         g.fillStyle = css("--accent"); g.fillRect(x - tw / 2, 1, tw, 14);
-        g.fillStyle = "#fff"; g.fillText(label, x - tw / 2 + 4, 12);
+        g.fillStyle = css("--on-accent"); g.fillText(label, x - tw / 2 + 4, 12);
       }
     }
     function drawCharts() {
@@ -405,16 +407,17 @@ window.OxiLogView = (function () {
         // armed shading
         for (const m of sum.modes) {
           if (!m.armed || m.t1 < v0 || m.t0 > v1) continue;
-          g.fillStyle = "rgba(240,138,36,0.04)";
+          g.fillStyle = css("--ok-bg");
           const a = Math.max(PAD_L, xOf(m.t0, w)), b = Math.min(w - PAD_R, xOf(m.t1, w));
-          g.fillRect(a, top, b - a, laneH);
+          g.globalAlpha = 0.45; g.fillRect(a, top, b - a, laneH); g.globalAlpha = 1;
         }
         // gaps: no data there (the lines break)
-        g.fillStyle = GAP_FILL;
+        g.fillStyle = css("--text-dim"); g.globalAlpha = 0.18;
         for (const q of gaps) {
           const a = Math.max(PAD_L, xOf(q.t0, w)), b = Math.min(w - PAD_R, xOf(q.t1, w));
           if (b >= a) g.fillRect(a, top, Math.max(1, b - a), laneH);
         }
+        g.globalAlpha = 1;
         // grid
         g.strokeStyle = css("--line-soft"); g.lineWidth = 1;
         g.beginPath(); g.moveTo(0, bot - 0.5); g.lineTo(w, bot - 0.5); g.stroke();
@@ -462,11 +465,11 @@ window.OxiLogView = (function () {
         g.restore();
         // title and legend
         g.fillStyle = css("--text-dim");
-        g.font = "11px Segoe UI, sans-serif";
+        g.font = "12px Segoe UI, sans-serif";
         const title = grp.title + " (" + grp.unit + ")";
         g.fillText(title, PAD_L + 6, top + 13);
         let lx = PAD_L + 14 + g.measureText(title).width;
-        g.font = "10px Segoe UI, sans-serif";
+        g.font = "12px Segoe UI, sans-serif";
         for (const s of series) {
           g.fillStyle = colorOf(s);
           g.fillRect(lx, top + 9, 10, 2);
@@ -585,6 +588,8 @@ window.OxiLogView = (function () {
 
     const api = {
       onWantShow: () => {},
+      // The theme changed (js/theme.js): the canvases and the legends read their colours again.
+      themeChanged() { renderAll(); },
       // The tab became visible: pick up a log opened at start-up
       // (OXIDECK_OPEN_LOG) or before a page reload.
       async shown() {

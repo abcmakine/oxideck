@@ -286,48 +286,48 @@ window.OxiMission = (function () {
       c.lineWidth = 1;
       for (let e = Math.ceil(eLeft / step) * step; e <= eRight; e += step) {
         const [x] = toPx(0, e);
-        c.strokeStyle = Math.round(e / step) % 5 === 0 ? "#34363b" : "#26282c";
+        c.strokeStyle = Math.round(e / step) % 5 === 0 ? css("--grid-major") : css("--grid-fine");
         c.beginPath(); c.moveTo(x + 0.5, 0); c.lineTo(x + 0.5, ph); c.stroke();
       }
       for (let n = Math.ceil(nBot / step) * step; n <= nTop; n += step) {
         const [, y] = toPx(n, 0);
-        c.strokeStyle = Math.round(n / step) % 5 === 0 ? "#34363b" : "#26282c";
+        c.strokeStyle = Math.round(n / step) % 5 === 0 ? css("--grid-major") : css("--grid-fine");
         c.beginPath(); c.moveTo(0, y + 0.5); c.lineTo(pw, y + 0.5); c.stroke();
       }
       // axes through home
       const [hx, hy] = toPx(0, 0);
-      c.strokeStyle = "#4a4d54";
+      c.strokeStyle = css("--text-dim");
       c.beginPath(); c.moveTo(hx, 0); c.lineTo(hx, ph); c.moveTo(0, hy); c.lineTo(pw, hy); c.stroke();
-      // default fence (dashed)
+      // default fence (dashed): the limit red, its margin amber
       c.setLineDash([6, 5]);
-      c.strokeStyle = "rgba(224, 80, 80, .55)";
+      c.strokeStyle = css("--bad");
       c.beginPath(); c.arc(hx, hy, FENCE.radius_m / view.mpp, 0, Math.PI * 2); c.stroke();
-      c.strokeStyle = "rgba(224, 176, 48, .35)";
+      c.strokeStyle = css("--warn");
       c.beginPath(); c.arc(hx, hy, (FENCE.radius_m - FENCE.margin_m) / view.mpp, 0, Math.PI * 2); c.stroke();
       c.setLineDash([]);
-      // track
+      // the route (magenta); the selected item in the accent
       const pts = track();
-      const accent = css("--accent");
-      c.strokeStyle = accent; c.lineWidth = 1.6;
+      const accent = css("--accent"), route = css("--route"), text = css("--text"), dim = css("--text-dim");
+      c.strokeStyle = route; c.lineWidth = 2.5;
       c.beginPath();
       pts.forEach((p, k) => { const [x, y] = toPx(p.n, p.e); if (k) c.lineTo(x, y); else c.moveTo(x, y); });
       c.stroke();
-      // home
-      c.fillStyle = "#1b1c1f"; c.strokeStyle = "#d7d9dd"; c.lineWidth = 1.4;
-      c.beginPath(); c.arc(hx, hy, 9, 0, Math.PI * 2); c.fill(); c.stroke();
-      c.fillStyle = "#d7d9dd"; c.font = "bold 10px Segoe UI, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
+      // home: a square (waypoints are circles)
+      c.fillStyle = css("--bg-1"); c.strokeStyle = text; c.lineWidth = 2;
+      c.beginPath(); c.rect(hx - 9, hy - 9, 18, 18); c.fill(); c.stroke();
+      c.fillStyle = text; c.font = "bold 12px Segoe UI, sans-serif"; c.textAlign = "center"; c.textBaseline = "middle";
       c.fillText("H", hx, hy + 0.5);
       // waypoints
       items.forEach((it, i) => {
         if (it.type !== "wp") return;
         const [x, y] = toPx(it.n, it.e);
         const r = Math.max(it.radius || DEFAULT_RADIUS_M, 0) / view.mpp;
-        if (r > 3) { c.strokeStyle = "rgba(141, 145, 153, .35)"; c.lineWidth = 1; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke(); }
-        c.fillStyle = i === sel ? accent : "#2b2d31"; c.strokeStyle = accent; c.lineWidth = 1.5;
-        c.beginPath(); c.arc(x, y, 8, 0, Math.PI * 2); c.fill(); c.stroke();
-        c.fillStyle = i === sel ? "#1b1c1f" : "#d7d9dd"; c.font = "10px Segoe UI, sans-serif";
+        if (r > 3) { c.strokeStyle = css("--grid-major"); c.lineWidth = 1; c.beginPath(); c.arc(x, y, r, 0, Math.PI * 2); c.stroke(); }
+        c.fillStyle = i === sel ? accent : css("--bg-1"); c.strokeStyle = i === sel ? accent : text; c.lineWidth = 2;
+        c.beginPath(); c.arc(x, y, 10, 0, Math.PI * 2); c.fill(); c.stroke();
+        c.fillStyle = i === sel ? css("--on-accent") : text; c.font = "bold 12px Segoe UI, sans-serif";
         c.fillText(String(i + 1), x, y + 0.5);
-        c.fillStyle = "#8d9199"; c.textAlign = "left";
+        c.fillStyle = dim; c.font = "12px Segoe UI, sans-serif"; c.textAlign = "left";
         c.fillText(it.alt.toFixed(0) + " m", x + 12, y - 9);
         c.textAlign = "center";
       });
@@ -335,17 +335,18 @@ window.OxiMission = (function () {
       if (vehicle) {
         const [x, y] = toPx(vehicle.pos_ned_m[0], vehicle.pos_ned_m[1]);
         c.save(); c.translate(x, y); c.rotate(vehicle.yaw_rad);
-        c.fillStyle = "#5aa9ff"; c.beginPath(); c.moveTo(0, -9); c.lineTo(6, 7); c.lineTo(0, 3); c.lineTo(-6, 7); c.closePath(); c.fill();
+        c.fillStyle = css("--own"); c.strokeStyle = css("--own-edge"); c.lineWidth = 1.5;
+        c.beginPath(); c.moveTo(0, -11); c.lineTo(7, 8); c.lineTo(0, 4); c.lineTo(-7, 8); c.closePath(); c.fill(); c.stroke();
         c.restore();
       }
       // scale bar
       const sb = step / view.mpp;
-      c.strokeStyle = "#8d9199"; c.lineWidth = 1;
+      c.strokeStyle = dim; c.lineWidth = 1;
       c.beginPath(); c.moveTo(pw - 20 - sb, ph - 16); c.lineTo(pw - 20, ph - 16); c.moveTo(pw - 20 - sb, ph - 20); c.lineTo(pw - 20 - sb, ph - 12);
       c.moveTo(pw - 20, ph - 20); c.lineTo(pw - 20, ph - 12); c.stroke();
-      c.fillStyle = "#8d9199"; c.textAlign = "center"; c.fillText(step + " m", pw - 20 - sb / 2, ph - 26);
+      c.fillStyle = dim; c.textAlign = "center"; c.fillText(step + " m", pw - 20 - sb / 2, ph - 26);
       // north arrow
-      c.fillStyle = "#8d9199"; c.fillText("N ↑", 26, ph - 40);
+      c.fillStyle = text; c.fillText("N ↑", 26, ph - 40);
     }
     function drawProfile() {
       const c = rctx;
@@ -363,7 +364,8 @@ window.OxiMission = (function () {
       const lo = gmin < 0 ? gmin * 1.15 : 0;
       const L = 40, R = 14, T = 10, B = 20;
       const X = (m) => L + (m / total) * (rw - L - R), Y = (a) => rh - B - ((a - lo) / (top - lo)) * (rh - T - B);
-      c.font = "10px Segoe UI, sans-serif"; c.fillStyle = "#62666d"; c.strokeStyle = "#2f3136"; c.lineWidth = 1;
+      const red = css("--bad"), amber = css("--warn"), dim = css("--text-dim");
+      c.font = "12px Segoe UI, sans-serif"; c.fillStyle = dim; c.strokeStyle = css("--line-soft"); c.lineWidth = 1;
       c.textAlign = "right"; c.textBaseline = "middle";
       for (let k = 0; k <= 4; k++) {
         const a = lo + ((top - lo) / 4) * k, y = Y(a);
@@ -373,15 +375,15 @@ window.OxiMission = (function () {
       c.textAlign = "center";
       c.fillText("0 m", X(0), rh - 8); c.fillText(total.toFixed(0) + " m along track", X(total) - 40, rh - 8);
       if (FENCE.ceiling_m < top) {
-        c.setLineDash([6, 5]); c.strokeStyle = "rgba(224, 80, 80, .6)";
+        c.setLineDash([6, 5]); c.strokeStyle = red;
         c.beginPath(); c.moveTo(L, Y(FENCE.ceiling_m)); c.lineTo(rw - R, Y(FENCE.ceiling_m)); c.stroke(); c.setLineDash([]);
-        c.fillStyle = "rgba(224, 80, 80, .8)"; c.textAlign = "left"; c.fillText("fence ceiling (default)", L + 6, Y(FENCE.ceiling_m) - 8);
+        c.fillStyle = css("--bad-fg"); c.textAlign = "left"; c.fillText("fence ceiling (default)", L + 6, Y(FENCE.ceiling_m) - 8);
       }
       if (tp) drawGround(c, tp, X, Y, lo);
-      const accent = css("--accent");
+      const accent = css("--accent"), route = css("--route");
       // The straight line between the points: what was planned, not what
       // is flown (faint and dashed when the flown path is known).
-      c.strokeStyle = accent; c.lineWidth = tp ? 1 : 1.6; c.globalAlpha = tp ? 0.45 : 1;
+      c.strokeStyle = route; c.lineWidth = tp ? 1 : 2; c.globalAlpha = tp ? 0.55 : 1;
       if (tp) c.setLineDash([4, 4]);
       c.beginPath();
       pts.forEach((p, k) => { if (k) c.lineTo(X(dist[k]), Y(p.alt)); else c.moveTo(X(0), Y(p.alt)); });
@@ -389,7 +391,7 @@ window.OxiMission = (function () {
       if (tp) {
         // The flown path (the model's lower bound), red where it comes
         // below clearance + margin.
-        c.strokeStyle = accent; c.lineWidth = 1.6; c.beginPath();
+        c.strokeStyle = route; c.lineWidth = 2; c.beginPath();
         tp.samples.forEach((q, k) => (k ? c.lineTo(X(q.d_m), Y(q.flown_m)) : c.moveTo(X(q.d_m), Y(q.flown_m))));
         c.stroke();
         // Red below the clearance (a failure), amber inside clearance +
@@ -400,20 +402,20 @@ window.OxiMission = (function () {
           if (a.agl_m == null || b.agl_m == null || !(Math.abs(b.d_m - a.d_m) > 0)) continue;
           const low = Math.min(a.agl_m, b.agl_m);
           if (low >= tp.caution_m) continue;
-          c.strokeStyle = low < tp.clearance_m ? "rgba(224, 80, 80, .95)" : "rgba(224, 176, 48, .95)";
+          c.strokeStyle = low < tp.clearance_m ? red : amber;
           c.beginPath(); c.moveTo(X(a.d_m), Y(a.flown_m)); c.lineTo(X(b.d_m), Y(b.flown_m)); c.stroke();
         }
-        c.fillStyle = "#8d9199"; c.textAlign = "right"; c.textBaseline = "middle";
+        c.fillStyle = dim; c.textAlign = "right"; c.textBaseline = "middle";
         c.fillText(modelText(tp), rw - R - 6, T + 6);
         c.textAlign = "center";
       }
       pts.forEach((p, k) => {
         if (p.i < 0 || (k + 1 < pts.length && pts[k + 1].i === p.i)) return;
-        c.fillStyle = p.i === sel ? accent : "#2b2d31"; c.strokeStyle = accent;
+        c.fillStyle = p.i === sel ? accent : css("--bg-1"); c.strokeStyle = p.i === sel ? accent : css("--text");
         c.beginPath(); c.arc(X(dist[k]), Y(p.alt), 4, 0, Math.PI * 2); c.fill(); c.stroke();
         const tpt = tp && tp.points[k];
         if (tpt && tpt.agl_m != null && (items[p.i] || {}).type !== "land") {
-          c.fillStyle = tpt.agl_m < tp.clearance_m ? "rgba(224, 80, 80, .95)" : tpt.agl_m < tp.caution_m ? "rgba(224, 176, 48, .95)" : "#8d9199";
+          c.fillStyle = tpt.agl_m < tp.clearance_m ? css("--bad-fg") : tpt.agl_m < tp.caution_m ? css("--warn-fg") : dim;
           c.textAlign = "center";
           c.fillText(tpt.agl_m.toFixed(0) + " AGL", X(dist[k]), Y(p.alt) - 10);
         }
@@ -423,24 +425,26 @@ window.OxiMission = (function () {
     // (dashed; the caution line).
     function drawGround(c, tp, X, Y, lo) {
       const s = tp.samples;
-      c.fillStyle = "rgba(150, 120, 80, .28)"; c.strokeStyle = "rgba(190, 160, 110, .9)"; c.lineWidth = 1.2;
+      // The ground in the earth colour of the horizon; the caution line amber.
+      const earth = css("--earth"), amber = css("--warn");
+      c.fillStyle = earth; c.strokeStyle = earth; c.lineWidth = 1.2;
       let run = [];
       const flush = () => {
         if (run.length > 1) {
           c.beginPath(); c.moveTo(X(run[0].d_m), Y(lo));
           for (const q of run) c.lineTo(X(q.d_m), Y(q.ground_m));
-          c.lineTo(X(run[run.length - 1].d_m), Y(lo)); c.closePath(); c.fill();
+          c.lineTo(X(run[run.length - 1].d_m), Y(lo)); c.closePath(); c.globalAlpha = 0.3; c.fill(); c.globalAlpha = 1;
           c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m)) : c.moveTo(X(q.d_m), Y(q.ground_m)))); c.stroke();
-          c.setLineDash([3, 4]); c.strokeStyle = "rgba(224, 176, 48, .55)";
+          c.setLineDash([3, 4]); c.strokeStyle = amber;
           c.beginPath(); run.forEach((q, i) => (i ? c.lineTo(X(q.d_m), Y(q.ground_m + tp.caution_m)) : c.moveTo(X(q.d_m), Y(q.ground_m + tp.caution_m)))); c.stroke();
-          c.setLineDash([]); c.strokeStyle = "rgba(190, 160, 110, .9)";
+          c.setLineDash([]); c.strokeStyle = earth;
         }
         run = [];
       };
       for (const q of s) { if (q.ground_m == null) flush(); else run.push(q); }
       flush();
       // Unknown stretches: a grey band at the bottom.
-      c.fillStyle = "rgba(141, 145, 153, .35)";
+      c.fillStyle = css("--text-dim");
       for (let k = 1; k < s.length; k++) {
         if (s[k].ground_m == null || s[k - 1].ground_m == null) c.fillRect(X(s[k - 1].d_m), Y(lo) - 4, Math.max(1, X(s[k].d_m) - X(s[k - 1].d_m)), 4);
       }
@@ -581,6 +585,8 @@ window.OxiMission = (function () {
 
     return {
       example,
+      // The theme changed (js/theme.js): the canvases read their colours again.
+      themeChanged() { draw(); },
       // The terrain hub (terrain.js): the home it knows, the ground along the plan.
       setTerrain(t) {
         terrain = t;

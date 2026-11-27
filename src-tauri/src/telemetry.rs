@@ -587,7 +587,8 @@ pub trait TelemetrySource: Send {
         None
     }
     /// Stop motors: a forced disarm now, repeated every 100 ms while the
-    /// vehicle still reports armed, for at most 2 s. No confirmation; a
+    /// vehicle still reports armed, every 500 ms after 2 s, for at most
+    /// 30 s. No confirmation (the UI guards it with a press-and-hold); a
     /// flying vehicle falls.
     ///
     /// # Errors

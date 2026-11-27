@@ -4,8 +4,8 @@
 # OxiDeck: ground control station prototype
 
 OxiDeck is a Tauri v2 desktop application that shows a vehicle's attitude,
-position, mode and events live, in a dark workspace in the style of
-Autodesk Fusion 360, on a 3D scene or a real map with terrain elevation
+position, mode and events live, in a dark "Glass cockpit" or a high-contrast
+"Sunlight" theme that follows glass-cockpit colour rules, on a 3D scene or a real map with terrain elevation
 (offline areas, height above ground, the mission's terrain clearance),
 sets the vehicle up (ports, radio, motors, sensors, VTX, parameters),
 downloads its flight logs and shows them in ANALYZE.
@@ -45,8 +45,8 @@ firmware over USB/serial, or Oxipilot's SITL over UDP.
 
 | Area | Content |
 |---|---|
-| Title bar | Tabs in the order a pilot works: **SETUP**, **PLAN**, **FLY** (the start view), **ANALYZE**, **SETTINGS** (accent colour orange/blue; scene layers are in the 3D view's Layers menu) |
-| Ribbon (FLY) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP, MAVLink Bluetooth LE), port, address or device, Connect · MOTORS: Arm, Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after a confirmation), Stop motors · ACTIONS: Take off (to the vehicle's `TKO_ALT_MAX`, asks first), Land · MODE: Stabilize, AltHold, PosHold, Return · VIEW: Follow, Clear trail |
+| Title bar | Tabs in the order a pilot works: **SETUP**, **PLAN**, **FLY** (the start view), **ANALYZE**, **SETTINGS** (right: master warning / caution, the alert area, the theme toggle; scene layers are in the 3D view's Layers menu) |
+| Ribbon (FLY) | CONNECTION: source (MAVLink USB/serial, MAVLink UDP, MAVLink Bluetooth LE), port, address or device, Connect · MOTORS: Arm (behind a dialog that shows mode, battery, GNSS and failsafes), Disarm (a disarm the vehicle denies in the air is offered again as a forced disarm, after the same dialog) · ACTIONS: Take off (to the vehicle's `TKO_ALT_MAX`, asks first), Land · STOP MOTORS: on the view, bottom right, press and hold 0.6 s · MODE: Stabilize, AltHold, PosHold, Return · VIEW: Follow, Clear trail |
 | Left: BROWSER | Vehicle → Sensors (IMU, Baro, GNSS, Mag), Mission (Home) |
 | Centre: 3D view (`ui/js/viewport.js`) | One bar at the bottom holds the controls. **Camera:** *Chase* (behind the vehicle, turns with it, key 1), *Top* (map view, north up, drag moves, key 2), *Free* (left drag turns, right drag moves, key 3); wheel zooms, double click returns to the vehicle, F fits, H is the home view. **Layers** (remembered): grid, range rings from home (10 m .. 1 km), trail, height line, mission plan (route and numbered items from the PLAN tab), and the instruments: numbers (ALT, V/S, G/S, HDG, distance and bearing to home), compass tape, horizon. The grid follows the view and its cell grows with the distance (1, 10, 100 m, shown bottom right); the model keeps a minimum size; an arrow at the edge points to a vehicle outside the view. View cube top right. **Map** (key 4): the vehicle, home, track and plan on a real map instead of the scene; tile provider and *Offline area…* in Layers ([docs/map.md](docs/map.md)). |
 | Right: PROPERTIES | Values of the selected tree item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
@@ -174,9 +174,10 @@ installed or changed on the system. With real MinGW binutils (`as`,
   close) is what keeps it flying: 3 s without one and it lands by itself.
   With `RC_NEED` 1 it arms only with RC frames; OxiDeck never changes the
   parameter. In FLY: **Arm**, then **Take off** (one `NAV_TAKEOFF` to the
-  vehicle's `TKO_ALT_MAX`, after a confirmation), **Land** (one
-  `NAV_LAND`), and **Stop motors** (no dialog: a forced disarm repeated
-  every 100 ms until the vehicle accepts it or reports disarmed, 2 s at
+  vehicle's `TKO_ALT_MAX`, after a confirmation), **Land** (`NAV_LAND`,
+  sent again while no answer comes), and **STOP MOTORS** (press and hold
+  0.6 s, no dialog: a forced disarm repeated every 100 ms, every 500 ms
+  after 2 s, until the vehicle accepts it or reports disarmed, 30 s at
   most; a flying vehicle falls). OxiDeck no longer scripts hops (thrust
   hop, take-off/hold/land sequence, virtual sticks): removed on 2026-11-24
   ([docs/restructure-2026-11.md](docs/restructure-2026-11.md)).
@@ -272,9 +273,14 @@ end stay as they are.
 | `src-tauri/tests/flight_log.rs` | The log viewer: a real schema-25 SITL log against Oxipilot's `logdec` values, schema 24 and 25 layouts built frame by frame, unknown schemas refused, damage, frames before the header, repeated headers, the reduction and the cursor. |
 | `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
 | `ui/index.html` | The page: title bar and tabs, ribbon, browser tree, 3D view and instruments, properties panel, timeline, SETUP pages, ANALYZE menu, status bar. |
-| `ui/style.css` | The dark workspace theme and every component's style (accent colours, ribbon, cards, motor and RC bars). |
+| `ui/style.css` | The two themes (Glass cockpit, Sunlight) as tokens, and every component's style (ribbon, cards, motor and RC bars, alert area, primary flight data). |
+| `ui/js/theme.js` | The theme choice (System / Dark / Light) and the accent, stored; tells the views that keep colours to repaint. |
+| `ui/js/alerts.js` | The alert area in the title bar: warnings, cautions, advisories; master warning and master caution. |
 | `ui/js/bridge.js` | The only link to the back end: Tauri events and `invoke` commands, waiting for the vehicle's answer to ticketed commands; in a plain browser it has no data source. |
-| `ui/js/app.js` | UI glue: history buffer, HUD and instruments, properties panel, event log, timeline, status bar, ribbon buttons (Arm asks for confirmation), connection picker, parameter polling. |
+| `ui/js/app.js` | UI glue: history buffer, HUD and instruments, properties panel, event log, timeline, status bar, ribbon buttons, STOP MOTORS (press and hold), command results, battery limits, connection picker, parameter polling. |
+| `ui/js/sound.js` | Alert sounds (Web Audio): warning tone until acknowledged, caution chime, optional voice and vibration. |
+| `ui/js/dialog.js` | The critical-command dialog (Arm, Take off, Force disarm). |
+| `ui/js/parammeta.js` | Parameter metadata (unit, range, default, meaning), a snapshot of the Oxipilot definitions. |
 | `ui/js/osd.js` | SETUP → Video / OSD: the vehicle's analog OSD layout (MAVLink component 157) on a 30 x 16 character grid, drag and arrow keys, shown / hidden, video standard and font, Save. |
 | `ui/js/vehicle.js` | SETUP tab (and ANALYZE → Logs on the vehicle): board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and motor test, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
 | `ui/js/mission.js` | PLAN tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |

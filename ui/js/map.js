@@ -26,6 +26,10 @@ window.OxiMap = (function () {
   const store = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage off */ } };
   const load = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const fmtBytes = (b) => b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.round(b / 1e3) + " kB";
+  const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+  // The vehicle: an arrow along its heading, filled in --own with an
+  // --own-edge outline so it reads on light and dark tiles alike.
+  const OWNSHIP = '<i><svg viewBox="0 0 30 30" width="30" height="30"><path d="M15 2 L26 27 L15 20 L4 27 Z"/></svg></i>';
   const fmtTime = (s) => s >= 3600 ? (s / 3600).toFixed(1) + " h" : s >= 60 ? Math.round(s / 60) + " min" : s + " s";
 
   function create(el, panel) {
@@ -63,13 +67,14 @@ window.OxiMap = (function () {
         store("oxideck.map.view", JSON.stringify({ lat: c.lat, lon: c.lng, z: map.getZoom() }));
         if (!panel.hidden) replan();
       });
-      const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#f08a24";
-      trackLine = L.polyline([], { color: accent, weight: 2, opacity: 0.9, interactive: false }).addTo(map);
-      missionLine = L.polyline([], { color: "#5aa9ff", weight: 2, dashArray: "6 4", interactive: false }).addTo(map);
+      // Colours from the theme (style.css): the flown track grey, the plan
+      // (the active route) magenta; repainted when the theme changes.
+      trackLine = L.polyline([], { color: css("--track"), weight: 3, opacity: 0.9, interactive: false }).addTo(map);
+      missionLine = L.polyline([], { color: css("--route"), weight: 3, interactive: false }).addTo(map);
       missionMarks = L.layerGroup().addTo(map);
       areaRects = L.layerGroup().addTo(map);
       homeMarker = L.marker([0, 0], { icon: L.divIcon({ className: "map-home", html: "H", iconSize: [20, 20] }), interactive: false, keyboard: false });
-      vehicleMarker = L.marker([0, 0], { icon: L.divIcon({ className: "map-vehicle", html: "<i></i>", iconSize: [30, 30] }), interactive: false, keyboard: false, zIndexOffset: 1000 });
+      vehicleMarker = L.marker([0, 0], { icon: L.divIcon({ className: "map-vehicle", html: OWNSHIP, iconSize: [30, 30] }), interactive: false, keyboard: false, zIndexOffset: 1000 });
       noFix = document.createElement("div");
       noFix.className = "map-nofix";
       noFix.textContent = "No position from the vehicle (GLOBAL_POSITION_INT with a fix)";
@@ -318,7 +323,7 @@ window.OxiMap = (function () {
       const box = panel.querySelector("#mo-areas");
       areaRects.clearLayers();
       for (const a of areas) {
-        L.rectangle([[a.bbox.south, a.bbox.west], [a.bbox.north, a.bbox.east]], { color: "#9ccc65", weight: 1, dashArray: "4 3", fill: false, interactive: false }).addTo(areaRects);
+        L.rectangle([[a.bbox.south, a.bbox.west], [a.bbox.north, a.bbox.east]], { color: css("--text-dim"), weight: 1, dashArray: "4 3", fill: false, interactive: false }).addTo(areaRects);
       }
       if (!box) return;
       if (!areas.length) { box.innerHTML = '<div class="mo-why">None yet. Tiles in a saved area are kept whatever the cache limit.</div>'; return; }
@@ -409,6 +414,13 @@ window.OxiMap = (function () {
         else map.fitBounds(pts, { padding: [40, 40], maxZoom: 19 });
       },
       home() { if (map && home) { setFollow(false); map.setView(home, Math.max(map.getZoom(), 17)); } },
+      // The theme changed (js/theme.js): repaint the lines drawn in theme colours.
+      themeChanged() {
+        if (!map) return;
+        trackLine.setStyle({ color: css("--track") });
+        missionLine.setStyle({ color: css("--route") });
+        areaRects.eachLayer((r) => r.setStyle({ color: css("--text-dim") }));
+      },
       offlinePanel(on) { if (map) showPanel(on === undefined ? panel.hidden : on); },
     }));
     return api;
