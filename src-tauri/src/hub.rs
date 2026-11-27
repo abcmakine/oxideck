@@ -234,7 +234,7 @@ impl Hub {
     /// lock and [`install`](Hub::install) with it, as the app does.
     pub fn select(&mut self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
         let new = Self::open_source(kind, addr)?;
-        self.install(kind, addr, new);
+        drop(self.install(kind, addr, new));
         Ok(())
     }
 
@@ -280,11 +280,17 @@ impl Hub {
     }
 
     /// Makes `new` (opened by [`open_source`](Hub::open_source) for `kind`
-    /// and `addr`) the active source.
-    pub fn install(&mut self, kind: SourceKind, addr: Option<&str>, new: Box<dyn TelemetrySource>) {
-        // The old source is dropped here: its port, socket or Bluetooth
-        // connection closes at once.
-        self.source = new;
+    /// and `addr`) the active source and returns the old one. Dropping it
+    /// closes its port, socket or Bluetooth connection: do that after the
+    /// hub lock is released.
+    #[must_use = "the old source closes when dropped; drop it outside the hub lock"]
+    pub fn install(
+        &mut self,
+        kind: SourceKind,
+        addr: Option<&str>,
+        new: Box<dyn TelemetrySource>,
+    ) -> Box<dyn TelemetrySource> {
+        let old = core::mem::replace(&mut self.source, new);
         self.align.cancel();
         self.traffic_alerts = crate::traffic::AlertMemory::default();
         self.link = LinkChoice {
@@ -298,6 +304,7 @@ impl Hub {
                 _ => addr.unwrap_or_default().to_string(),
             },
         };
+        old
     }
 
     /// The board mounting in use, from the vehicle's `BRD_*` (`None` while

@@ -88,35 +88,112 @@ pub const TICK: Duration = Duration::from_micros(33_333);
 /// The `traffic` event goes out every this many ticks (2 Hz: reports
 /// arrive at up to 5 Hz, a map label needs no more).
 pub const TRAFFIC_EVERY: u32 = 15;
-/// A tick that holds the hub lock this long is logged.
-const SLOW_TICK: Duration = Duration::from_millis(100);
+/// A wait for the hub lock, or a hold of it, this long is logged as an
+/// event with the caller's source line (see [`HubGuard`]).
+const SLOW_LOCK: Duration = Duration::from_millis(100);
 
 /// Shared state managed by Tauri.
 ///
-/// The hub lock is held by every telemetry tick and every UI command, so
-/// nothing that can block (opening a port) is done under it.
+/// The hub lock is held by every telemetry tick, every UI command and every
+/// MCP request, so nothing that can block (opening, closing or writing a
+/// port) is done under it.
 #[derive(Clone, Default)]
 pub struct AppState {
     hub: Arc<Mutex<Hub>>,
-    /// One source switch at a time: the open runs outside the hub lock,
-    /// so two switches would otherwise race to install.
-    switching: Arc<Mutex<()>>,
+    /// Numbers source switches: the open runs outside every lock, so when
+    /// two overlap only the newest is installed. No switch waits for
+    /// another.
+    switches: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// The hub, locked; logs a slow wait or a slow hold with the line that
+/// took it, so a block can be found on the bench.
+pub struct HubGuard<'a> {
+    hub: MutexGuard<'a, Hub>,
+    at: &'static std::panic::Location<'static>,
+    since: Instant,
+}
+
+impl std::ops::Deref for HubGuard<'_> {
+    type Target = Hub;
+    fn deref(&self) -> &Hub {
+        &self.hub
+    }
+}
+
+impl std::ops::DerefMut for HubGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Hub {
+        &mut self.hub
+    }
+}
+
+impl Drop for HubGuard<'_> {
+    fn drop(&mut self) {
+        let held = self.since.elapsed();
+        if held >= SLOW_LOCK {
+            let text = format!(
+                "slow: hub lock held {} ms by {}:{}",
+                held.as_millis(),
+                self.at.file(),
+                self.at.line()
+            );
+            eprintln!("{text}");
+            self.hub.note(telemetry::EventKind::Link, text);
+        }
+    }
 }
 
 impl AppState {
-    fn hub(&self) -> MutexGuard<'_, Hub> {
+    #[track_caller]
+    fn hub(&self) -> HubGuard<'_> {
+        let at = std::panic::Location::caller();
+        let asked = Instant::now();
         // Poisoned lock: the data is for display only, carry on.
-        self.hub.lock().unwrap_or_else(|e| e.into_inner())
+        let mut hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let since = Instant::now();
+        let waited = since.duration_since(asked);
+        if waited >= SLOW_LOCK {
+            let text = format!(
+                "slow: {}:{} waited {} ms for the hub lock",
+                at.file(),
+                at.line(),
+                waited.as_millis()
+            );
+            eprintln!("{text}");
+            hub.note(telemetry::EventKind::Link, text);
+        }
+        HubGuard { hub, at, since }
     }
 
-    /// Switches the source: opens the new one without the hub lock (the
-    /// telemetry and the UI go on meanwhile), then installs it. If the
-    /// open fails, the old source stays.
+    /// Logs `text` as a GCS event (and on stderr).
+    fn note_slow(&self, text: String) {
+        eprintln!("{text}");
+        self.hub().note(telemetry::EventKind::Link, text);
+    }
+
+    /// Switches the source: opens the new one without any lock (the
+    /// telemetry, the UI and MCP go on meanwhile), then installs it unless
+    /// a newer switch started meanwhile. If the open fails, the old source
+    /// stays. The old source is dropped after the hub lock is released.
     fn select(&self, kind: SourceKind, addr: Option<&str>) -> Result<(), String> {
-        let _one = self.switching.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::Ordering;
+        let mine = self.switches.fetch_add(1, Ordering::SeqCst) + 1;
         let new = Hub::open_source(kind, addr)?;
-        self.hub().install(kind, addr, new);
-        Ok(())
+        let old = {
+            let mut hub = self.hub();
+            if self.switches.load(Ordering::SeqCst) != mine {
+                None
+            } else {
+                Some(hub.install(kind, addr, new))
+            }
+        };
+        match old {
+            Some(old) => {
+                drop(old);
+                Ok(())
+            }
+            None => Err("a newer source was chosen while this one was opening".into()),
+        }
     }
 }
 
@@ -265,18 +342,25 @@ fn set_mode(state: tauri::State<'_, AppState>, mode: String) -> Result<Option<u3
     state.hub().command_tracked(Command::SetMode(m))
 }
 
-#[tauri::command(async)]
-fn select_source(
+#[tauri::command]
+async fn select_source(
     state: tauri::State<'_, AppState>,
     kind: String,
     addr: Option<String>,
 ) -> Result<(), String> {
     let k = SourceKind::parse(&kind).ok_or_else(|| format!("unknown source: {kind}"))?;
-    state.select(k, addr.as_deref()).inspect_err(|e| {
-        state
-            .hub()
-            .note_rejected(format!("Could not switch source: {e}"));
+    // The open blocks (seconds on a Bluetooth serial port): on a blocking
+    // thread, not an async worker.
+    let state = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        state.select(k, addr.as_deref()).inspect_err(|e| {
+            state
+                .hub()
+                .note_rejected(format!("Could not switch source: {e}"));
+        })
     })
+    .await
+    .map_err(|e| format!("switching source: {e}"))?
 }
 
 /// The link in use (kind and target), however it was opened: by hand or by
@@ -350,8 +434,16 @@ fn align_status(state: tauri::State<'_, AppState>) -> align_session::AlignStatus
 /// The serial ports present. Run off the UI thread: listing them can be
 /// slow on Windows (Bluetooth serial ports).
 #[tauri::command(async)]
-fn serial_ports() -> Vec<String> {
-    mavlink_link::serial_ports()
+fn serial_ports(state: tauri::State<'_, AppState>) -> Vec<String> {
+    let t = Instant::now();
+    let ports = mavlink_link::serial_ports();
+    if t.elapsed() >= SLOW_LOCK {
+        state.note_slow(format!(
+            "slow: listing serial ports took {} ms",
+            t.elapsed().as_millis()
+        ));
+    }
+    ports
 }
 
 /// Devices advertising nearby that match a profile (listens about 2.5 s). Runs off the UI
@@ -941,24 +1033,9 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
                 let dt = now.duration_since(last).as_secs_f32();
                 last = now;
                 let (frame, events, status, results) = {
-                    let waited = Instant::now();
                     let mut hub = state.hub();
-                    let held = Instant::now();
                     let (f, e) = hub.tick(dt);
-                    let out = (f, e, hub.drain_status(), hub.drain_results());
-                    // Nothing under the hub lock may block (the UI waits on
-                    // it): a slow tick is logged so it can be found.
-                    let tick = held.elapsed();
-                    if tick >= SLOW_TICK {
-                        let text = format!(
-                            "slow telemetry tick: {} ms under the hub lock (waited {} ms for it)",
-                            tick.as_millis(),
-                            held.duration_since(waited).as_millis()
-                        );
-                        eprintln!("{text}");
-                        hub.note(telemetry::EventKind::Link, text);
-                    }
-                    out
+                    (f, e, hub.drain_status(), hub.drain_results())
                 };
                 if app.emit("telemetry", frame).is_err() {
                     break; // the app is closing
@@ -995,6 +1072,10 @@ fn spawn_pump(app: tauri::AppHandle, state: AppState) {
 }
 
 impl mcp::Context for AppState {
+    fn slow(&self, text: String) {
+        self.note_slow(text);
+    }
+
     fn status(&self) -> serde_json::Value {
         serde_json::to_value(self.hub().last_frame()).unwrap_or_default()
     }
