@@ -31,22 +31,27 @@ window.OxiViewport = (function () {
   // The colour is a custom property of style.css (e.g. "--text"); the
   // sprite repaints itself (userData.repaint) when the theme changes.
   function textSprite(text, colorVar, size) {
+    // As wide as the text (a 64 px square cut "1000 m" to "00 n").
+    const font = "600 40px Segoe UI, sans-serif";
     const c = document.createElement("canvas");
-    c.width = c.height = 64;
     const g = c.getContext("2d");
+    g.font = font;
+    const w = Math.max(64, Math.ceil(g.measureText(text).width) + 12);
+    c.width = w; c.height = 64;
     const tex = new T.CanvasTexture(c);
     const paint = () => {
-      g.clearRect(0, 0, 64, 64);
+      g.clearRect(0, 0, w, 64);
       g.fillStyle = css(colorVar) || "#888";
-      g.font = "600 40px Segoe UI, sans-serif";
+      g.font = font;
       g.textAlign = "center"; g.textBaseline = "middle";
-      g.fillText(text, 32, 34);
+      g.fillText(text, w / 2, 34);
       tex.needsUpdate = true;
     };
     paint();
     const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
-    s.scale.set(size, size, 1);
+    s.scale.set(size * w / 64, size, 1);
     s.userData.repaint = paint;
+    s.userData.label = true;
     return s;
   }
   const color = (name) => new T.Color(css(name) || "#888888");
@@ -116,7 +121,11 @@ window.OxiViewport = (function () {
     return new T.CanvasTexture(c);
   }
 
-  // `ui`: { arrow, scale } - the off-screen arrow and the grid size label.
+  // `ui`: { arrow, scale, overlays } - the off-screen arrow, the grid size
+  // label, and a selector for the fixed boxes drawn over the view (the
+  // primary flight data, compass, traffic list, view cube, control bar...):
+  // a scene label whose box on screen falls under one of them is hidden,
+  // so it is never shown half covered.
   function create(canvas, cubeCanvas, ui) {
     const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -438,6 +447,31 @@ window.OxiViewport = (function () {
       },
     };
 
+    // Scene labels under a fixed overlay are hidden (see `ui.overlays`).
+    const labelPos = new T.Vector3();
+    function hideCoveredLabels() {
+      if (!ui || !ui.overlays) return;
+      const c = canvas.getBoundingClientRect();
+      if (!c.width || !c.height) return;
+      const boxes = [];
+      for (const el of document.querySelectorAll(ui.overlays)) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) boxes.push(r);
+      }
+      const k = c.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+      scene.traverse((o) => {
+        if (!o.userData || !o.userData.label) return;
+        o.getWorldPosition(labelPos);
+        const d = camera.position.distanceTo(labelPos);
+        const q = labelPos.project(camera);
+        if (q.z > 1 || !boxes.length) { o.visible = true; return; }
+        const px = k / Math.max(d, 1e-3) / 2; // half a world unit, in pixels
+        const hw = o.scale.x * px, hh = o.scale.y * px;
+        const x = c.left + (q.x + 1) / 2 * c.width, y = c.top + (1 - q.y) / 2 * c.height;
+        o.visible = !boxes.some((r) => x + hw > r.left && x - hw < r.right && y + hh > r.top && y - hh < r.bottom);
+      });
+    }
+
     function frame() {
       if (anim) {
         anim.t = Math.min(1, anim.t + 0.06);
@@ -481,6 +515,7 @@ window.OxiViewport = (function () {
         }
         ui.arrow.hidden = !off;
       }
+      hideCoveredLabels();
       renderer.render(scene, camera);
       // the cube camera follows the main camera's direction
       const dir = new T.Vector3().subVectors(camera.position, orbit.target).normalize();

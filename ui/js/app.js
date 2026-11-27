@@ -27,7 +27,8 @@
   let live = true, cursor = -1, selection = "vehicle";
   let rateCount = 0, lastFrame = null;
 
-  const view = window.OxiViewport.create($("scene"), $("viewcube"), { arrow: $("offscreen"), scale: $("gridscale") });
+  const view = window.OxiViewport.create($("scene"), $("viewcube"), { arrow: $("offscreen"), scale: $("gridscale"),
+    overlays: "#pfd > :not([hidden]), #compass:not([hidden]), #viewcube, #view-home, #traffic-list:not([hidden]), #navbar, #layers:not([hidden]), #gridscale, #replay-banner:not([hidden])" });
   const charts = window.OxiCharts.create($("charts"));
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
