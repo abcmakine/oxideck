@@ -1052,6 +1052,10 @@ span.rfield { text-transform: none; letter-spacing: 0; }
   font-size: var(--fs-2);
 }
 #props-body .pnote { font-size: var(--fs-2); }
+/* A ribbon group label (CONNECTION, MOTORS, MODE) is larger than the
+   labels of the buttons in it: 20 px over 16 px, 25 % (MIL-STD-1472H
+   5.4.1.7.1.1, 5.4.1.7.2). */
+.rlabel { font-size: 20px; }
 /* Arm and mode on the HUD at the HUD value size. */
 .pfd-state { grid-template-columns: 76px auto; }
 .pfd-state b, .hud-row b { font-size: var(--fs-4); }

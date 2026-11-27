@@ -79,6 +79,22 @@ comment and updates its row here.
 | 5.7.19.7 | Safety-critical timing is the computer's and cannot be changed from the console | meets | the Stop motors hold time and the alert rearm time are fixed in the code; failsafe timing is the vehicle's |
 | 5.7.19.4 | Safety-critical displays are unambiguous and, where possible, duplicated | meets | arm state and mode are shown in the PFD block and the status bar |
 
+### 5.4 Labeling
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.4.1.2, 5.4.1.5 | Every control is labeled with what it does | meets | ribbon buttons carry a verb or the mode name, with a tooltip for the details |
+| 5.4.1.7.1.1, 5.4.1.7.2 | Group labels are about 25 % larger than the labels of the controls in them | fixed | ribbon group labels (CONNECTION, MOTORS, MODE ...) at 20 px over the 16 px button labels (`.rlabel` in `ui/style.css`); they were the same size |
+| 5.4.2.1, 5.4.2.4 | Labels sit in the same place relative to their item, close to it | meets | ribbon group label under each group; field labels above their field; panel heads above their panel |
+| 5.4.3.8, 5.4.3.9 | Adjacent labels are kept apart; grouped controls are labeled as a group | meets | ribbon groups are separated by rules; the critical groups are boxed |
+| 5.4.4.1 | Labels read horizontally | meets | no vertical text |
+| 5.4.6.1, 5.4.6.2 | Wording is short, direct and active | meets | e.g. "Land and disarm first", "Enter does not confirm" |
+| 5.4.6.6, 5.4.6.6.5 | Abbreviations are familiar and all are defined in an easy-to-reach list | fixed | the Abbreviations dialog now also lists BARO, Bluetooth LE, EXPO, ICAO, MAG, MAVLink, QNH, ROM loader, SITL and USB, which were on screen but not in the list. Parameter names (BAT_CRIT_V, TKO_ALT_MAX ...) are the vehicle's own names, explained in the parameter table, and are not abbreviations of the UI |
+| 5.4.6.6.2 | No periods in abbreviations | meets | none used |
+| 5.4.6.9, 5.4.6.11 | The same word never names two different controls; similar labels side by side are told apart | meets | Land (action) and Return (mode) are distinct words; Disarm and Force disarm are separate steps |
+| 5.4.6.13 | No trade names on labels | meets | only protocol names (MAVLink, CRSF, SBUS) where they are the function |
+| 5.4.7.1, 5.4.7.2 | Label characters subtend at least 4.4 mrad (5.8 mrad preferred) at the reading distance | meets (minimum) | text read in flight is 16 px (capital about 11.5 px, 3.0 mm at 96 dpi, 5.0 mrad at 600 mm); notes at 14 px are at the minimum. The preferred 5.8 mrad is met by the alert text and PFD values (24 to 28 px), not by every label: open |
+
 ## Not reviewed yet (open)
 
 The review stopped before reaching these sections. They are open until a
@@ -89,8 +105,7 @@ later PR fills in their rows:
   data entry, error messages, undo.
 - 5.2.1 and the rest of 5.2.2: display layout, colour coding rules in full,
   flicker, scales (5.2.4).
-- 5.4 labeling: wording, abbreviations used on screen against the reference,
-  label character sizes.
+- 5.4.7.1: every label at the preferred 5.8 mrad (row above).
 - 5.12: mission-end alert (table XXXV) and the MIL-STD-2525 / 1787
   symbology (5.12.4.6), see the rows above; video is not part of OxiDeck yet.
 
