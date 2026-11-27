@@ -910,11 +910,21 @@
     sndBadge(c);
     window.OxiSound.onChange(sndBadge);
     $("lim-alt").value = String(limits.alt_m); $("lim-dist").value = String(limits.dist_m);
+    // Entries are accepted or refused out loud, and a refused one puts the
+    // value in effect back in the field, so the field never shows a limit
+    // that is not used. An empty field is refused, not read as 0 (off)
+    // (MIL-STD-1472H 5.1.3.11.1.2, 5.1.3.11.1.5).
+    const numIn = (id) => { const s = $(id).value.trim(); return s === "" ? NaN : Number(s); };
     const applyLim = () => {
-      const h = Number($("lim-alt").value), d = Number($("lim-dist").value);
-      if (!(h >= 0 && h <= 10000 && d >= 0 && d <= 100000)) { toast("Limits: height 0 .. 10000 m, distance 0 .. 100000 m (0: off)", "warn"); return; }
+      const h = numIn("lim-alt"), d = numIn("lim-dist");
+      if (!(h >= 0 && h <= 10000 && d >= 0 && d <= 100000)) {
+        $("lim-alt").value = String(limits.alt_m); $("lim-dist").value = String(limits.dist_m);
+        toast("Limits not changed: height 0 .. 10000 m, distance 0 .. 100000 m (0: off). Kept " + limits.alt_m + " m / " + limits.dist_m + " m", "warn");
+        return;
+      }
       limits.alt_m = h; limits.dist_m = d;
       store(LIM_KEY, JSON.stringify(limits));
+      toast("Limits saved: height " + h + " m, distance " + d + " m" + (h === 0 || d === 0 ? " (0: that caution is off)" : ""), "ok");
     };
     $("lim-alt").addEventListener("change", applyLim); $("lim-dist").addEventListener("change", applyLim);
     // SETTINGS -> REFERENCE -> Abbreviations.
@@ -925,10 +935,15 @@
     window.addEventListener("keydown", (e) => { if (e.key === "Escape") abbrev(false); });
     $("bat-warn").value = String(batSettings.warn_v); $("bat-crit").value = String(batSettings.crit_v);
     const applyBat = () => {
-      const w = Number($("bat-warn").value), cv = Number($("bat-crit").value);
-      if (!(w >= 2.8 && w <= 4.2 && cv >= 2.5 && cv <= w)) { toast("Battery limits: caution 2.8 .. 4.2 V, warning 2.5 V .. the caution value", "warn"); return; }
+      const w = numIn("bat-warn"), cv = numIn("bat-crit");
+      if (!(w >= 2.8 && w <= 4.2 && cv >= 2.5 && cv <= w)) {
+        $("bat-warn").value = String(batSettings.warn_v); $("bat-crit").value = String(batSettings.crit_v);
+        toast("Battery limits not changed: caution 2.8 .. 4.2 V, warning 2.5 V .. the caution value. Kept " + batSettings.warn_v + " / " + batSettings.crit_v + " V", "warn");
+        return;
+      }
       batSettings.warn_v = w; batSettings.crit_v = cv;
       store(BAT_KEY, JSON.stringify(batSettings));
+      toast("Battery limits saved: caution " + w + " V, warning " + cv + " V per cell", "ok");
     };
     $("bat-warn").addEventListener("change", applyBat); $("bat-crit").addEventListener("change", applyBat);
   }

@@ -95,14 +95,31 @@ comment and updates its row here.
 | 5.4.6.13 | No trade names on labels | meets | only protocol names (MAVLink, CRSF, SBUS) where they are the function |
 | 5.4.7.1, 5.4.7.2 | Label characters subtend at least 4.4 mrad (5.8 mrad preferred) at the reading distance | meets (minimum) | text read in flight is 16 px (capital about 11.5 px, 3.0 mm at 96 dpi, 5.0 mrad at 600 mm); notes at 14 px are at the minimum. The preferred 5.8 mrad is met by the alert text and PFD values (24 to 28 px), not by every label: open |
 
+### 5.1.3 Information system controls (data entry, dialog, menus)
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.1.3.11.1.1, 5.1.3.11.1.4 | The user paces entry; an entry takes effect on an explicit action | meets | parameter edits are written with Write (Enter or the button); settings fields apply on change (leaving the field or Enter) |
+| 5.1.3.11.1.2 | Every entry is visibly accepted or refused | fixed | SETTINGS → Limits and → Battery now say "saved" or "not changed ... kept ..." and a refused entry puts the value in effect back in the field (it used to stay showing a value that was not used). Parameters already showed the vehicle's answer |
+| 5.1.3.11.1.5 | Entries are checked for format and range | fixed | parameters against their range (`ui/js/vehicle.js`, "not sent"); settings fields against their range, and an empty Limits field is now refused instead of being read as 0, which turned that caution off |
+| 5.1.3.11.1.10 | Deleting more than a character needs undo or an "are you sure?" | fixed | PLAN: an Undo button for Delete, Clear and Example (up to 20 steps, this session; `ui/js/mission.js`); Clear and Example still ask first. Map provider and tile deletion ask first |
+| 5.1.3.11.1.11 | Changing a value not on screen shows the old value first | meets | an edited parameter row shows the vehicle's value in its tooltip and is marked changed until written |
+| 5.1.3.11.5.2, 5.1.3.11.5.3 | One key press never makes a critical action; critical actions are confirmed | meets | row 5.7.19.3.1 above; keyboard shortcuts only switch views |
+| 5.1.3.12.1.16 to 5.1.3.12.1.18 | Feedback for correct input; an error message for a wrong one | meets | command results as messages and on the button ("accepted", "refused: reason", "no answer (timeout)"); refusals made before sending go to the event log |
+| 5.1.3.12.2.3 | Only the menu choices available now are offered | open (kept on purpose) | unavailable actions stay visible but greyed, with the reason written beside them (`#fly-why`), so the operator learns why rather than wondering where a button went |
+| 5.1.3.12.2.4 to 5.1.3.12.2.6 | Menus look the same, are always at hand and are in a logical order | meets | one ribbon per tab, same layout; tabs always visible; FLY ordered connection, motors, actions, mode, view |
+| 5.1.3.12.2.14 | Hierarchical menus allow a step back to the level above | meets | SETUP and SETTINGS pages are one level, reached from a side list that stays visible |
+| Undo of field edits | (5.1.3.11.1.10, general) | open | plan field edits and settings have no undo; parameters have "Discard" before Write |
+
 ## Not reviewed yet (open)
 
 The review stopped before reaching these sections. They are open until a
 later PR fills in their rows:
 
 - 5.1.2 control/display integration (beyond the command feedback above).
-- 5.1.3 information system controls, beyond the two rows above: menus,
-  data entry, error messages, undo.
+- 5.1.3: undo of field edits, and the greyed-not-hidden choice (rows above);
+  the device paragraphs (keyboards, mice, joysticks, 5.1.3.2 to 5.1.3.10)
+  are the computer's, not OxiDeck's.
 - 5.2.1 and the rest of 5.2.2: display layout, colour coding rules in full,
   flicker, scales (5.2.4).
 - 5.4.7.1: every label at the preferred 5.8 mrad (row above).
