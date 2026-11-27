@@ -48,10 +48,77 @@ the bridge; it forwards them:
 | `osd.update(frame)`, `osd.shown()` | each frame, on entering SETUP | |
 | `logview.shown()`, `logview.hidden()`, `logview.onWantShow` | on entering / leaving ANALYZE (Flight log); `onWantShow` is set by `app.js` to `selectTab("log")` (VEHICLE → Logs *Open in LOG tab*) | |
 
-`style.css` is one file: colour tokens on `:root` (`--accent` orange by
-default, `:root[data-accent="blue"]` for blue), then a section per area.
-Event log rows get the class `k-<EventKind>` (for example `k-Rejected`),
-which colours their marker.
+`style.css` is one file: the colour, type and spacing tokens on `:root`
+(dark, "Glass cockpit") and `:root[data-theme="light"]` ("Sunlight"), then a
+section per area, then the layout rules of the 2026-11 themes (last, so
+they win). Event log rows get the class `k-<EventKind>` (for example
+`k-Rejected`), which colours their marker.
+
+### Themes and colour rules
+
+`js/theme.js` (loaded first, in `<head>`) sets `data-theme="dark" | "light"`
+and `data-accent` on `<html>` from the choice *System / Dark / Light*
+(SETTINGS → THEME, and the toggle at the right of the title bar), stored in
+`localStorage` (`oxideck.theme`, `oxideck.accent`); System follows
+`prefers-color-scheme` and its changes. `OxiTheme.onChange(f)` tells the
+views that keep colours to repaint: the 3D scene (`view.setTheme()`), the
+map lines (`mapView.themeChanged()`), the PLAN canvases
+(`mission.themeChanged()`) and the log viewer (`logview.themeChanged()`).
+The live charts read the tokens on every frame. No code holds a colour of
+its own: canvases, three.js materials and Leaflet lines read the custom
+properties with `getComputedStyle`.
+
+Each colour has one meaning (glass-cockpit practice, FAA AC 25-11B):
+
+| Token | Meaning |
+|---|---|
+| `--bad` (`--warning`), red | warning, immediate action |
+| `--warn` (`--caution`), amber | caution |
+| `--ok`, green | normal or engaged (the active mode, ARMED, a live switch position) |
+| `--accent`, cyan (blue in Sunlight) | what the operator selected or set: the selected row, a changed parameter, a focused field, a set value |
+| `--route`, magenta | the mission route |
+| `--text` | measured data and labels |
+| `--c-1` .. `--c-8` | chart series and log modes (categorical, clear of the hues above) |
+
+Chrome and decoration use the greys only. Dark cockpit: a normal state is
+grey (the tree's health dots, the link dot when connected, a loaded
+parameter count, bars); only an abnormal one is coloured. Every text pair
+meets 4.5:1 (checked for both themes). Type: five sizes (`--fs-1` 12 px ..
+`--fs-5`), nothing under 12 px; labels in capitals with tracking; numbers
+in the monospace (`--mono`, a system stack: JetBrains Mono if installed,
+then Cascadia Mono, Consolas) with tabular figures. Every control is at
+least `--touch` (44 px) high.
+
+### Alerts
+
+`js/alerts.js` is the one alert area, in the title bar: a steady summary
+("No alerts", or the most severe alert and how many more), the list on a
+press (by severity, then newest first), and **MASTER WARNING** / **MASTER
+CAUTION**, lit while an alert of that level is unacknowledged (a press
+acknowledges the level). `OxiAlerts.set(source, list)` reports the
+conditions a source sees now (`app.js`: the frame; the traffic table);
+`OxiAlerts.raise()` adds an event (a failsafe from the event log). A
+warning stays, marked *cleared*, until it is acknowledged; cautions and
+advisories leave with their condition. The level is in the word and the
+shape (triangle, diamond, circle) as well as the colour.
+
+| Alert | Level |
+|---|---|
+| Vehicle CRITICAL | warning |
+| Failsafe (event log) | warning, until acknowledged |
+| Traffic RA (ADS-B level *warning*) | warning |
+| GCS log not recording (arming blocked) | caution |
+| Battery below 30 % | caution |
+| A source is chosen but no vehicle data flows | caution |
+| Traffic TA (ADS-B level *advisory*) | caution |
+| Parameters still loading (commands wait) | advisory |
+
+### Primary flight data
+
+`#pfd`, top left of the 3D view and the map: mode, arm state, battery and
+link, then ALT, V/S, G/S, HDG, HOME, AGL, then the attitude. The layer
+switches *Numbers* and *Horizon* still hide its parts. The status bar keeps
+the same state at the bottom.
 
 ## Tabs and views
 
@@ -243,7 +310,9 @@ delegated `document` click for `#lv-open-saved` in Logs on the vehicle.
 
 ### SETTINGS
 
-The accent colour (`#opt-accent`, not stored) and the MAP group
+THEME: *System / Dark / Light* (`#opt-theme`) and the accent (`#opt-accent`:
+standard or blue; orange went with the 2026-11 themes because amber means
+caution), both stored by `js/theme.js`; the MAP group
 (`ui/js/mapsettings.js`): cache limit, refresh age and *Use the network*
 (stored by the back end in `map.json`, written on change), cache usage,
 *Clear cache*, *Providers* (a dialog: the bundled providers with what their

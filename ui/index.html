@@ -6,6 +6,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OxiDeck</title>
 <link rel="icon" type="image/svg+xml" href="img/logo.svg">
+<!-- First, so the page is drawn in the chosen theme from the start. -->
+<script src="js/theme.js"></script>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -24,7 +26,16 @@
       <button class="tab" data-tab="log" title="Look back: flight logs from a file or from the vehicle">ANALYZE</button>
       <button class="tab" data-tab="settings">SETTINGS</button>
     </nav>
-    <div class="title-right"><span id="source-badge" class="badge" hidden>BROWSER PREVIEW: no data source</span></div>
+    <div class="title-right">
+      <span id="source-badge" class="badge" hidden>BROWSER PREVIEW: no data source</span>
+      <!-- Master warning / caution (js/alerts.js): lit while an alert of that
+           level is unacknowledged; a press acknowledges them. -->
+      <button id="master-warning" class="master mw" hidden title="Unacknowledged warning: press to acknowledge">&#9650; MASTER WARNING</button>
+      <button id="master-caution" class="master mc" hidden title="Unacknowledged caution: press to acknowledge">&#9670; MASTER CAUTION</button>
+      <!-- The one alert area: a steady summary; the list opens on a press. -->
+      <button id="alert-sum" class="alert-sum" title="Alerts: warnings, cautions and advisories, by severity then time">No alerts</button>
+      <button id="theme-toggle" class="theme-toggle" title="Theme: System, Dark or Light (SETTINGS → THEME)">Theme: System</button>
+    </div>
   </header>
 
   <!-- Ribbon: button groups per tab -->
@@ -52,22 +63,22 @@
         </div>
         <div class="rlabel">CONNECTION</div>
       </div>
-      <div class="rgroup">
+      <div class="rgroup critical">
         <div class="rbtns">
           <button class="rbtn" id="btn-arm" data-tip="Arm the motors (asks first)"><i class="ic ic-power"></i><span>Arm</span></button>
           <button class="rbtn" id="btn-disarm" data-tip="Disarm the motors; if the vehicle refuses (in the air), a forced disarm is offered"><i class="ic ic-stop"></i><span>Disarm</span></button>
-          <button class="rbtn" id="btn-stop" data-tip="Stop motors: forced disarm at once, repeated until the vehicle reports disarmed (at most 2 s); no confirmation, a flying vehicle falls" disabled><i class="ic ic-stop"></i><span>Stop motors</span></button>
+          <button class="rbtn stop" id="btn-stop" data-tip="Stop motors: forced disarm at once, repeated until the vehicle reports disarmed (at most 2 s); no confirmation, a flying vehicle falls" disabled><i class="ic ic-stop"></i><span>Stop motors</span></button>
         </div>
         <div class="rlabel">MOTORS</div>
       </div>
-      <div class="rgroup">
+      <div class="rgroup critical">
         <div class="rbtns">
           <button class="rbtn" id="btn-takeoff" data-tip="Take off: the vehicle climbs to its TKO_ALT_MAX (asks first); needs the vehicle armed and on the ground" disabled><i class="ic ic-alt"></i><span>Take off</span></button>
           <button class="rbtn" id="btn-land" data-tip="Land where it is (NAV_LAND); needs the vehicle armed" disabled><i class="ic ic-land"></i><span>Land</span></button>
         </div>
         <div class="rlabel">ACTIONS</div>
       </div>
-      <div class="rgroup">
+      <div class="rgroup critical">
         <div class="rbtns" id="mode-buttons">
           <button class="rbtn" data-mode="Stabilize" data-tip="Stabilize (mode 2)"><i class="ic ic-gyro"></i><span>Stabilize</span></button>
           <button class="rbtn" data-mode="AltHold" data-tip="Altitude hold (mode 3)"><i class="ic ic-alt"></i><span>AltHold</span></button>
@@ -166,9 +177,16 @@
       </div>
       <div class="rgroup">
         <div class="rbtns">
-          <label class="rfield">Accent
+          <label class="rfield" title="System follows the computer's light or dark setting">Theme
+            <select id="opt-theme">
+              <option value="system">System</option>
+              <option value="dark">Dark: Glass cockpit</option>
+              <option value="light">Light: Sunlight</option>
+            </select>
+          </label>
+          <label class="rfield" title="The colour of what you select or set (cyan means a set value; amber and red are kept for cautions and warnings)">Accent
             <select id="opt-accent">
-              <option value="orange">Orange</option>
+              <option value="standard">Standard</option>
               <option value="blue">Blue</option>
             </select>
           </label>
@@ -247,7 +265,16 @@
       <div id="map" hidden></div>
       <canvas id="viewcube" width="120" height="120" title="View cube: click a face"></canvas>
       <div id="view-home" title="Home view">⌂</div>
+      <!-- Primary flight data, at one fixed place (top left): state, then
+           the numbers, then the attitude. -->
+      <div id="pfd">
       <div id="hud">
+        <div class="pfd-state">
+          <div><span>MODE</span><b id="pfd-mode">-</b></div>
+          <div><span>ARM</span><b id="pfd-arm" class="stale">?</b></div>
+          <div><span>BATT</span><b id="pfd-batt">-</b></div>
+          <div><span>LINK</span><b id="pfd-link">-</b></div>
+        </div>
         <div class="hud-row"><span>ALT</span><b id="hud-alt">0.0</b><small>m</small></div>
         <div class="hud-row"><span>V/S</span><b id="hud-vs">0.0</b><small>m/s</small></div>
         <div class="hud-row"><span>G/S</span><b id="hud-gs">0.0</b><small>m/s</small></div>
@@ -255,7 +282,6 @@
         <div class="hud-row" title="Distance and bearing from the vehicle to home"><span>HOME</span><b id="hud-home">0</b><small id="hud-homedir">m</small></div>
         <div class="hud-row" id="hud-agl-row" title="Height above ground from the terrain model"><span>AGL</span><b id="hud-agl">-</b><small>m</small></div>
       </div>
-      <div id="compass" title="Heading"><div id="compass-tape"></div><i></i></div>
       <svg id="horizon" viewBox="-50 -50 100 100" aria-label="Attitude">
         <defs><clipPath id="hz-clip"><circle r="46"/></clipPath></defs>
         <g clip-path="url(#hz-clip)"><g id="hz-roll"><g id="hz-pitch">
@@ -266,6 +292,8 @@
         <circle r="46" class="hz-rim"/>
         <path d="M-30 0h20M10 0h20M0 -4v8" class="hz-plane"/>
       </svg>
+      </div>
+      <div id="compass" title="Heading"><div id="compass-tape"></div><i></i></div>
       <div id="offscreen" hidden title="The vehicle is outside the view: double-click to return">➤</div>
       <div id="gridscale"></div>
       <div id="layers" hidden>
@@ -578,6 +606,9 @@
     <span class="sb-item muted" id="sb-rate">0 Hz</span>
   </footer>
 
+  <!-- The alert list (js/alerts.js), opened from the header. -->
+  <div id="alert-list" class="alert-pop" hidden></div>
+
   <!-- SETTINGS -> MAP -> Providers (ui/js/mapsettings.js) -->
   <div id="map-dlg" class="dlg" hidden>
     <div class="dlg-box">
@@ -589,6 +620,7 @@
 
 <script src="vendor/three/three.min.js"></script>
 <script src="vendor/leaflet/leaflet.js"></script>
+<script src="js/alerts.js"></script>
 <script src="js/bridge.js"></script>
 <script src="js/viewport.js"></script>
 <script src="js/charts.js"></script>

@@ -44,7 +44,19 @@
   const mapSettings = window.OxiMapSettings.create(mapView);
   // Air traffic from the vehicle (ADSB_VEHICLE): on the map and in a list.
   const traffic = window.OxiTraffic.create(mapView, $("traffic-list"));
-  window.OxiBridge.onTraffic((s) => traffic.update(s));
+  // Traffic alert levels go to the alert area too: an advisory (TA) is a
+  // caution, a warning (RA) a warning. Shown or not on the map.
+  window.OxiBridge.onTraffic((s) => {
+    traffic.update(s);
+    const list = [];
+    for (const e of (s && s.entries) || []) {
+      if (e.stale || (e.level !== "advisory" && e.level !== "warning")) continue;
+      const who = e.callsign || e.icao;
+      const d = e.distance_m == null ? "" : " at " + (e.distance_m >= 1000 ? (e.distance_m / 1000).toFixed(1) + " km" : Math.round(e.distance_m) + " m");
+      list.push({ key: e.icao, level: e.level === "warning" ? "warning" : "caution", text: "Traffic " + (e.level === "warning" ? "RA" : "TA") + ": " + who + d });
+    }
+    window.OxiAlerts.set("traffic", list);
+  });
   $("opt-traffic").checked = traffic.shown;
   $("opt-traffic").addEventListener("change", (e) => traffic.setShown(e.target.checked));
   mapView.onFollowChange = (on) => { if (mapView.visible) $("btn-follow").classList.toggle("active", on); };
@@ -93,16 +105,22 @@
       : state === "none" ? "Connect to the selected source" : "Port open, no vehicle data yet; click to disconnect";
   }
 
-  // Alerts that need action. Link state is not repeated here (Connect
-  // button and status bar show it).
+  // Alerts that need action, for the alert area in the header
+  // (js/alerts.js). The same conditions as before the 2026-11 themes, now
+  // with a level: warning (immediate action), caution, advisory.
   function alerts(f) {
     const a = [];
-    if (f.source !== "none" && !f.logging) a.push('<div class="alert bad">GCS log not recording: arming is blocked</div>');
-    if (isLive(f) && f.vehicle_critical) a.push('<div class="alert bad">Vehicle CRITICAL' + (f.status_text ? ": " + esc(f.status_text) : "") +
-      ' <small>(details: SETUP tab)</small></div>');
+    if (f.source !== "none" && !f.logging) a.push({ key: "gcs-log", level: "caution", text: "GCS log not recording: arming is blocked" });
+    if (isLive(f) && f.vehicle_critical) a.push({ key: "critical", level: "warning", text: "Vehicle CRITICAL" + (f.status_text ? ": " + f.status_text : "") + " (details: SETUP tab)" });
     // An unknown percentage (MAVLink -1) is no reason for an alert.
-    if (rep(f, "battery_pct") && f.battery_pct < 30) a.push('<div class="alert">Battery low: ' + f.battery_pct.toFixed(0) + " %</div>");
-    return a.length ? a.join("") : '<div class="pnote">No alerts.</div>';
+    if (rep(f, "battery_pct") && f.battery_pct < 30) a.push({ key: "battery", level: "caution", text: "Battery low: " + f.battery_pct.toFixed(0) + " %" });
+    // A source is chosen but no vehicle data flows (the Connect button and
+    // the status bar show it too). No source at all is the normal start.
+    if (f.source !== "none" && f.link !== "Connected") a.push({ key: "link", level: "caution", text: "No vehicle data: " + (LINK_LABEL[f.link] || f.link) });
+    if (f.source !== "none" && f.params_total > 0 && f.params_received < f.params_total) {
+      a.push({ key: "params", level: "advisory", text: "Parameters loading " + f.params_received + "/" + f.params_total + ": commands wait" });
+    }
+    return a;
   }
 
   function renderProps(f) {
@@ -112,7 +130,7 @@
     const gs = Math.hypot(f.vel_ned_mps[0], f.vel_ned_mps[1]);
     const pos = rep(f, "position");
     const hpos = pos && rep(f, "horizontal"); // north/east known (NaN x/y: height only)
-    let html = isLive(f) ? "" : '<div class="alert">No live link: the values below are the last ones received.</div>';
+    let html = isLive(f) ? "" : '<div class="pnote stale-note">No live link: the values below are the last ones received.</div>';
     const s = selection;
     if (s === "vehicle") {
       html += group("ATTITUDE", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw (heading)", hdg(f.yaw_rad).toFixed(1) + "°"]]);
@@ -122,12 +140,13 @@
       html += group("VELOCITY", [["Ground speed", hpos ? num(gs, 2, "m/s") : null], ["Climb", pos ? num(vs, 2, "m/s") : null]]);
       const perCell = ["Per cell", rep(f, "battery") && f.battery_cells > 0 ? num(f.battery_v / f.battery_cells, 2, "V") + " (" + f.battery_cells + "S, BAT_CELLS)" : null];
       if (rep(f, "battery") && rep(f, "battery_pct")) {
-        const battColor = f.battery_pct < 30 ? "var(--bad)" : f.battery_pct < 50 ? "var(--warn)" : "var(--ok)";
+        // Neutral while normal; amber below 30 % (the battery caution).
+        const battColor = f.battery_pct < 30 ? "var(--warn)" : "var(--text-dim)";
         html += group("BATTERY", [["Voltage", num(f.battery_v, 2, "V")], perCell, ["Remaining", f.battery_pct.toFixed(0) + " %"], { bar: f.battery_pct, color: battColor }]);
       } else {
         html += group("BATTERY", [["Voltage", rep(f, "battery") ? num(f.battery_v, 2, "V") : null], perCell, ["Remaining", null]]);
       }
-      html += group("ALERTS", []) + alerts(f);
+      html += '<div class="pnote">Alerts: the alert area in the header.</div>';
     } else if (s === "imu") {
       html += group("IMU (from the attitude estimate)", [["Roll", deg(f.roll_rad)], ["Pitch", deg(f.pitch_rad)], ["Yaw", deg(f.yaw_rad)], ["Health", null]]);
       html += '<div class="pnote">Raw accelerometer/gyro and sensor health are not in the telemetry yet (awaiting controller support).</div>';
@@ -172,6 +191,7 @@
       li.title = "Go to this moment";
       li.addEventListener("click", () => seekTo(e.time_us));
       ul.appendChild(li);
+      if (e.kind === "Failsafe") window.OxiAlerts.raise("fs-" + events.length, "warning", "Failsafe: " + e.text);
     }
     while (ul.children.length > 500) ul.removeChild(ul.firstChild);
     $("ev-count").textContent = String(events.length);
@@ -241,7 +261,9 @@
     const lf = history[history.length - 1];
     $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + (lf.source !== "none" && linkInfo && linkInfo.kind !== "none"
       ? LINK_KIND[linkInfo.kind] + (linkInfo.target ? " " + linkTarget(linkInfo) : "") : lf.source);
-    $("sb-link-dot").className = "dot " + (lf.link === "Connected" ? "ok" : lf.link === "Waiting" ? "warn" : "bad");
+    // Dark cockpit: no source is the calm start (grey); only a chosen
+    // source without data draws the eye.
+    $("sb-link-dot").className = "dot " + (lf.source === "none" ? "" : lf.link === "Connected" ? "ok" : lf.link === "Waiting" ? "warn" : "bad");
     const lon = isLive(lf);
     $("sb-mode").textContent = lon && rep(lf, "mode") ? MODE_LABEL[lf.mode] || lf.mode : "-";
     const arm = $("sb-arm");
@@ -249,6 +271,18 @@
     arm.textContent = !lon ? "ARM ?" : lf.armed ? "ARMED" : "DISARMED";
     arm.className = !lon ? "stale" : lf.armed ? "armed" : "disarmed";
     arm.title = lon ? "" : "No vehicle data: the last known state is not shown";
+    // Primary flight data block (top left of the view): mode, arm, battery, link.
+    $("pfd-mode").textContent = $("sb-mode").textContent;
+    const pa = $("pfd-arm");
+    pa.textContent = !lon ? "?" : lf.armed ? "ARMED" : "DISARMED";
+    pa.className = arm.className;
+    const pb = $("pfd-batt");
+    pb.textContent = !rep(lf, "battery") ? "-" : lf.battery_v.toFixed(1) + " V" + (rep(lf, "battery_pct") ? " " + lf.battery_pct.toFixed(0) + " %" : "");
+    pb.className = rep(lf, "battery_pct") && lf.battery_pct < 30 ? "warn" : "";
+    const pl = $("pfd-link");
+    pl.textContent = lf.source === "none" ? "none" : LINK_LABEL[lf.link] || lf.link;
+    pl.className = lf.source !== "none" && lf.link !== "Connected" ? "warn" : "";
+    window.OxiAlerts.set("vehicle", alerts(lf));
     // SYS_STATUS voltage; per cell when BAT_CELLS sets the count (0: the
     // vehicle counts the cells itself and does not report the count).
     $("sb-batt").textContent = !rep(lf, "battery") ? "-"
@@ -602,9 +636,14 @@
     if (m === "chase" || m === "top") view.setCamera(m);
     if (localStorage.getItem("oxideck.view.map") === "1") setMap(true);
   } catch (e) { /* storage off: free camera */ }
-  $("opt-accent").addEventListener("change", (e) => {
-    document.documentElement.dataset.accent = e.target.value;
-    view.setAccent(getComputedStyle(document.documentElement).getPropertyValue("--accent").trim());
+  // Theme (js/theme.js; SETTINGS -> THEME and the header toggle): the views
+  // that keep colours repaint. The live charts read them on every frame.
+  window.OxiTheme.onChange(() => {
+    view.setTheme();
+    mapView.themeChanged();
+    mission.themeChanged();
+    logview.themeChanged();
+    redraw();
   });
 
   // ---------- browser tree ----------

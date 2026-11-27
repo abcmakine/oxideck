@@ -28,24 +28,33 @@ window.OxiViewport = (function () {
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
 
-  function textSprite(text, color, size) {
+  // The colour is a custom property of style.css (e.g. "--text"); the
+  // sprite repaints itself (userData.repaint) when the theme changes.
+  function textSprite(text, colorVar, size) {
     const c = document.createElement("canvas");
     c.width = c.height = 64;
     const g = c.getContext("2d");
-    g.fillStyle = color;
-    g.font = "600 40px Segoe UI, sans-serif";
-    g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText(text, 32, 34);
     const tex = new T.CanvasTexture(c);
+    const paint = () => {
+      g.clearRect(0, 0, 64, 64);
+      g.fillStyle = css(colorVar) || "#888";
+      g.font = "600 40px Segoe UI, sans-serif";
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(text, 32, 34);
+      tex.needsUpdate = true;
+    };
+    paint();
     const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
     s.scale.set(size, size, 1);
+    s.userData.repaint = paint;
     return s;
   }
+  const color = (name) => new T.Color(css(name) || "#888888");
 
   // --- X-quad modeli -------------------------------------------------------
   function buildQuad(accent) {
     const g = new T.Group();
-    const body = new T.MeshStandardMaterial({ color: 0x9aa0a8, metalness: 0.2, roughness: 0.6 });
+    const body = new T.MeshStandardMaterial({ color: 0x6b7480, metalness: 0.2, roughness: 0.6 });
     const dark = new T.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.1, roughness: 0.8 });
     const acc = new T.MeshStandardMaterial({ color: accent, metalness: 0.1, roughness: 0.5 });
     const edge = new T.LineBasicMaterial({ color: 0x15161a });
@@ -65,7 +74,7 @@ window.OxiViewport = (function () {
       m.rotation.y = a; g.add(m);
     }
     // Motors + propeller discs; the front two in the accent color
-    const disc = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.08, side: T.DoubleSide, depthWrite: false });
+    const disc = new T.MeshBasicMaterial({ color: color("--text-dim"), transparent: true, opacity: 0.15, side: T.DoubleSide, depthWrite: false });
     const rotors = [];
     for (const [sx, sz] of [[1, -1], [-1, -1], [1, 1], [-1, 1]]) {
       const front = sz < 0;
@@ -87,7 +96,7 @@ window.OxiViewport = (function () {
       leg.position.set(sx * 0.06, -0.045, 0); g.add(leg);
     }
     g.scale.setScalar(MODEL_SCALE);
-    g.userData = { rotors, accMat: acc };
+    g.userData = { rotors, accMat: acc, discMat: disc };
     return g;
   }
 
@@ -96,10 +105,11 @@ window.OxiViewport = (function () {
     const c = document.createElement("canvas");
     c.width = c.height = 128;
     const g = c.getContext("2d");
-    g.fillStyle = hover ? "#4a4d54" : "#c9ccd1";
+    // A face under the pointer is selectable: the accent.
+    g.fillStyle = css(hover ? "--accent" : "--bg-2");
     g.fillRect(0, 0, 128, 128);
-    g.strokeStyle = "#6c7078"; g.lineWidth = 4; g.strokeRect(2, 2, 124, 124);
-    g.fillStyle = hover ? "#ffffff" : "#2b2d31";
+    g.strokeStyle = css("--line"); g.lineWidth = 4; g.strokeRect(2, 2, 124, 124);
+    g.fillStyle = css(hover ? "--on-accent" : "--text");
     g.font = "600 30px Segoe UI, sans-serif";
     g.textAlign = "center"; g.textBaseline = "middle";
     g.fillText(label, 64, 66);
@@ -119,35 +129,42 @@ window.OxiViewport = (function () {
 
     // Ground: fine grid + a stronger line every 5 m
     const gridGroup = new T.Group();
-    const fine = new T.GridHelper(60, 60, 0x2f3238, 0x2f3238);
-    const major = new T.GridHelper(60, 12, 0x464a52, 0x464a52);
-    major.position.y = 0.002;
-    gridGroup.add(fine, major);
+    let fine = null, major = null; // rebuilt when the theme changes
+    function buildGrid() {
+      gridGroup.clear();
+      fine = new T.GridHelper(60, 60, color("--grid-fine"), color("--grid-fine"));
+      major = new T.GridHelper(60, 12, color("--grid-major"), color("--grid-major"));
+      major.position.y = 0.002;
+      gridGroup.add(fine, major);
+    }
+    buildGrid();
     scene.add(gridGroup);
 
     // World axes (at the origin, the home point): N = north (-Z), E = east (+X), U = up
     const axes = new T.Group();
-    const axisLine = (to, color) => {
-      const geo = new T.BufferGeometry().setFromPoints([new T.Vector3(), to]);
-      return new T.Line(geo, new T.LineBasicMaterial({ color, depthTest: false }));
-    };
-    axes.add(axisLine(new T.Vector3(0, 0, -3), 0xd05050));
-    axes.add(axisLine(new T.Vector3(3, 0, 0), 0x50b050));
-    axes.add(axisLine(new T.Vector3(0, 3, 0), 0x5090e0));
-    const lk = textSprite("N", "#e07070", 0.6); lk.position.set(0, 0, -3.4);
-    const ld = textSprite("E", "#70c070", 0.6); ld.position.set(3.4, 0, 0);
-    const ly = textSprite("U", "#70a0f0", 0.6); ly.position.set(0, 3.4, 0);
+    // Neutral lines: the letters, not colours, say which axis is which
+    // (red and green mean warning and normal in this UI).
+    const axisMat = new T.LineBasicMaterial({ color: color("--text-dim"), depthTest: false });
+    for (const to of [new T.Vector3(0, 0, -3), new T.Vector3(3, 0, 0), new T.Vector3(0, 3, 0)]) {
+      axes.add(new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(), to]), axisMat));
+    }
+    const lk = textSprite("N", "--text", 0.6); lk.position.set(0, 0, -3.4);
+    const ld = textSprite("E", "--text", 0.6); ld.position.set(3.4, 0, 0);
+    const ly = textSprite("U", "--text", 0.6); ly.position.set(0, 3.4, 0);
     axes.add(lk, ld, ly);
     axes.renderOrder = 2;
     scene.add(axes);
 
     // Home point ring
-    const home = new T.Mesh(new T.RingGeometry(0.5, 0.56, 48), new T.MeshBasicMaterial({ color: 0x8d9199, side: T.DoubleSide }));
+    // Home: a square outline, as on the map (waypoints are not square).
+    const neutralMat = new T.MeshBasicMaterial({ color: color("--text"), side: T.DoubleSide });
+    const home = new T.Mesh(new T.RingGeometry(0.5, 0.6, 4, 1, Math.PI / 4), neutralMat);
     home.rotation.x = -Math.PI / 2; home.position.y = 0.004; scene.add(home);
-    const hLabel = textSprite("H", "#8d9199", 0.5); hLabel.position.set(0.8, 0.05, 0.8); scene.add(hLabel);
+    const hLabel = textSprite("H", "--text", 0.5); hLabel.position.set(0.8, 0.05, 0.8); scene.add(hLabel);
 
     // Range rings around home, labelled on the north side.
     const rings = new T.Group();
+    const ringMat = new T.LineBasicMaterial({ color: color("--grid-major"), transparent: true, opacity: 0.9 });
     for (const r of [10, 25, 50, 100, 250, 500, 1000]) {
       const pts = [];
       for (let i = 0; i < 128; i++) {
@@ -155,8 +172,8 @@ window.OxiViewport = (function () {
         pts.push(new T.Vector3(r * Math.sin(a), 0.006, -r * Math.cos(a)));
       }
       rings.add(new T.LineLoop(new T.BufferGeometry().setFromPoints(pts),
-        new T.LineBasicMaterial({ color: 0x565b64, transparent: true, opacity: 0.8 })));
-      const l = textSprite(r + " m", "#8d9199", Math.max(0.5, r * 0.05));
+        ringMat));
+      const l = textSprite(r + " m", "--text-dim", Math.max(0.5, r * 0.05));
       l.position.set(0, Math.max(0.3, r * 0.02), -r);
       rings.add(l);
     }
@@ -164,10 +181,11 @@ window.OxiViewport = (function () {
 
     // Mission plan: the route at its heights, a marker and number per item.
     const missionGroup = new T.Group();
+    let missionPts = [];
     scene.add(missionGroup);
 
-    const accent = new T.Color(css("--accent") || "#f08a24");
-    const quad = buildQuad(accent);
+    // The vehicle's front in the ownship colour; the trail in the track grey.
+    const quad = buildQuad(color("--own"));
     scene.add(quad);
 
     // Trail
@@ -175,7 +193,7 @@ window.OxiViewport = (function () {
     const trailGeo = new T.BufferGeometry();
     trailGeo.setAttribute("position", new T.BufferAttribute(trailPos, 3));
     trailGeo.setDrawRange(0, 0);
-    const trailMat = new T.LineBasicMaterial({ color: accent, transparent: true, opacity: 0.85 });
+    const trailMat = new T.LineBasicMaterial({ color: color("--track"), transparent: true, opacity: 0.9 });
     const trail = new T.Line(trailGeo, trailMat);
     trail.frustumCulled = false;
     scene.add(trail);
@@ -183,10 +201,10 @@ window.OxiViewport = (function () {
 
     // Height line + ground projection
     const dropGeo = new T.BufferGeometry().setFromPoints([new T.Vector3(), new T.Vector3()]);
-    const drop = new T.Line(dropGeo, new T.LineDashedMaterial({ color: 0x8d9199, dashSize: 0.15, gapSize: 0.1 }));
+    const drop = new T.Line(dropGeo, new T.LineDashedMaterial({ color: color("--text-dim"), dashSize: 0.15, gapSize: 0.1 }));
     drop.frustumCulled = false;
     scene.add(drop);
-    const shadow = new T.Mesh(new T.RingGeometry(0.25, 0.32, 32), new T.MeshBasicMaterial({ color: 0x8d9199, side: T.DoubleSide, transparent: true, opacity: 0.6 }));
+    const shadow = new T.Mesh(new T.RingGeometry(0.25, 0.32, 32), new T.MeshBasicMaterial({ color: color("--text-dim"), side: T.DoubleSide, transparent: true, opacity: 0.6 }));
     shadow.rotation.x = -Math.PI / 2; scene.add(shadow);
 
     // --- orbit control ---
@@ -275,12 +293,13 @@ window.OxiViewport = (function () {
     ];
     const faceMats = faces.map((f) => new T.MeshBasicMaterial({ map: faceTexture(f.label, false) }));
     const cube = new T.Mesh(new T.BoxGeometry(1.6, 1.6, 1.6), faceMats);
-    cube.add(new T.LineSegments(new T.EdgesGeometry(cube.geometry), new T.LineBasicMaterial({ color: 0x5a5e66 })));
+    const cubeLineMat = new T.LineBasicMaterial({ color: color("--text-dim") });
+    cube.add(new T.LineSegments(new T.EdgesGeometry(cube.geometry), cubeLineMat));
     cubeScene.add(cube);
     // compass ring under the cube
-    const compass = new T.Mesh(new T.RingGeometry(1.25, 1.4, 48), new T.MeshBasicMaterial({ color: 0x5a5e66, side: T.DoubleSide }));
+    const compass = new T.Mesh(new T.RingGeometry(1.25, 1.4, 48), new T.MeshBasicMaterial({ color: color("--text-dim"), side: T.DoubleSide }));
     compass.rotation.x = -Math.PI / 2; compass.position.y = -0.85; cubeScene.add(compass);
-    const nLbl = textSprite("N", "#e07070", 0.5); nLbl.position.set(0, -0.85, -1.6); cubeScene.add(nLbl);
+    const nLbl = textSprite("N", "--text", 0.5); nLbl.position.set(0, -0.85, -1.6); cubeScene.add(nLbl);
 
     const ray = new T.Raycaster();
     let hoverFace = -1;
@@ -335,18 +354,19 @@ window.OxiViewport = (function () {
       },
       // points: [{ n, e, alt }] in the local frame (home at the origin).
       setMission(points) {
+        missionPts = points;
         missionGroup.clear();
         if (!points || points.length === 0) return;
         const at = points.map((p) => new T.Vector3(p.e, p.alt, -p.n));
         missionGroup.add(new T.Line(new T.BufferGeometry().setFromPoints(at),
-          new T.LineBasicMaterial({ color: 0x6fa8dc })));
+          new T.LineBasicMaterial({ color: color("--route") })));
         at.forEach((p, i) => {
-          const m = new T.Mesh(new T.OctahedronGeometry(0.35), new T.MeshBasicMaterial({ color: 0x6fa8dc }));
+          const m = new T.Mesh(new T.OctahedronGeometry(0.35), new T.MeshBasicMaterial({ color: color("--text") }));
           m.position.copy(p);
-          const l = textSprite(String(i + 1), "#9cc4ea", 0.7);
+          const l = textSprite(String(i + 1), "--text", 0.7);
           l.position.set(p.x, p.y + 0.9, p.z);
           const stem = new T.Line(new T.BufferGeometry().setFromPoints([p, new T.Vector3(p.x, 0, p.z)]),
-            new T.LineBasicMaterial({ color: 0x6fa8dc, transparent: true, opacity: 0.35 }));
+            new T.LineBasicMaterial({ color: color("--route"), transparent: true, opacity: 0.45 }));
           missionGroup.add(m, l, stem);
         });
       },
@@ -360,6 +380,23 @@ window.OxiViewport = (function () {
         const c = box.getCenter(new T.Vector3());
         const r = Math.max(3, box.getSize(new T.Vector3()).length() * 0.5);
         animateTo(orbit.theta, orbit.phi, r / Math.sin(camera.fov * Math.PI / 360) * 1.1, c);
+      },
+      // The theme changed (js/theme.js): every colour taken from style.css again.
+      setTheme() {
+        buildGrid();
+        axisMat.color.copy(color("--text-dim"));
+        neutralMat.color.copy(color("--text"));
+        ringMat.color.copy(color("--grid-major"));
+        quad.userData.accMat.color.copy(color("--own"));
+        quad.userData.discMat.color.copy(color("--text-dim"));
+        trailMat.color.copy(color("--track"));
+        drop.material.color.copy(color("--text-dim"));
+        shadow.material.color.copy(color("--text-dim"));
+        cubeLineMat.color.copy(color("--text-dim"));
+        compass.material.color.copy(color("--text-dim"));
+        faceMats.forEach((m, i) => { m.map.dispose(); m.map = faceTexture(faces[i].label, i === hoverFace); });
+        for (const root of [scene, cubeScene]) root.traverse((o) => { if (o.userData && o.userData.repaint) o.userData.repaint(); });
+        this.setMission(missionPts);
       },
       setAccent(hex) {
         const c = new T.Color(hex);

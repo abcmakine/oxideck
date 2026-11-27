@@ -99,7 +99,7 @@ window.OxiVehicle = (function () {
         h += row("Overruns", lp[3], lp[3] !== "0" ? "bad" : "good");
         if (lp[4] != null) h += row("IMU errors", lp[4], lp[4] !== "0" ? "warn" : "");
         h += '<div class="bar"><i style="width:' + Math.min(100, Number(lp[2]) / 10) + "%;background:" +
-          (Number(lp[2]) > 800 ? "var(--warn)" : "var(--ok)") + '"></i></div>' + src("worst step against the 1000 µs period");
+          (Number(lp[2]) > 800 ? "var(--warn)" : "var(--text-dim)") + '"></i></div>' + src("worst step against the 1000 µs period");
       } else h += row("Step timing", NA());
       if (lines.est) h += row("Estimator", lines.est.replace(/^est us /, ""));
       if (lines.step) h += row("Worst step", lines.step.replace(/^step max us /, ""));
@@ -1225,7 +1225,7 @@ window.OxiVehicle = (function () {
         const pct = Math.min(100, (100 * s.received) / s.size);
         const left = s.bytes_per_s > 0 ? Math.max(0, (s.size - s.received) / s.bytes_per_s) : null;
         h += head("LOG " + s.id);
-        h += '<div class="bar lgbar"><i style="width:' + pct.toFixed(1) + "%;background:" + (s.phase === "Failed" || s.phase === "Cancelled" ? "var(--bad)" : "var(--ok)") + '"></i></div>';
+        h += '<div class="bar lgbar"><i style="width:' + pct.toFixed(1) + "%;background:" + (s.phase === "Failed" || s.phase === "Cancelled" ? "var(--bad)" : "var(--text-dim)") + '"></i></div>';
         h += row("Received", kb(s.received) + " of " + kb(s.size) + " (" + pct.toFixed(0) + " %)");
         h += row("Speed", s.bytes_per_s > 0 ? kb(s.bytes_per_s) + "/s" + (busy && left != null ? ", about " + Math.ceil(left) + " s left" : "") : "", "").replace("<b></b>", naHtml("-"));
         h += row("Requests", s.requests + (s.re_requests ? " (" + s.re_requests + " asked again for missing pieces)" : "") + (s.ignored ? ", " + s.ignored + " repeated pieces ignored" : ""));
