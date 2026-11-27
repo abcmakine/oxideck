@@ -70,6 +70,7 @@
 //! Only the fields the message's flags mark valid are used ([`adsb_report`]).
 
 use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
+use crate::port_opener::{PortLink, PortOpener};
 use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::telemetry::FlyStatus;
 use crate::telemetry::{
@@ -86,6 +87,7 @@ use mavlink::dialects::common::{
 use mavlink::{MavHeader, MavlinkReader};
 use std::collections::BTreeMap;
 use std::net::{SocketAddr, UdpSocket};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Default listen address (MAVLink GCS convention).
@@ -1472,13 +1474,20 @@ enum Transport {
     /// new firmware, a watchdog reset) and comes back as a new device: the
     /// old handle is dead, so the port is opened again by name.
     Serial {
-        /// `None` while the port is gone.
-        port: Option<serial2::SerialPort>,
+        /// The open port with its reader and writer threads (`None` while
+        /// the port is gone). The step never reads, writes or closes the
+        /// port itself: any of those can block for seconds.
+        port: Option<PortLink>,
         name: String,
         /// When the port was last (re)opened or tried, source time.
         tried_us: u64,
         /// Bytes of a frame not complete yet (reads end anywhere).
         rx: FrameBuffer,
+        /// Closes and reopens the port off the hub lock; the step only
+        /// polls it.
+        opener: PortOpener<serial2::SerialPort>,
+        /// A link whose port failed, waiting to be closed by the opener.
+        closing: Option<PortLink>,
     },
     /// MAVLink in a CRTP tunnel (port 10, channel 0) over a BLE carrier:
     /// the Bluetooth link (`crtp_tunnel`, `ble_link`). Serviced on every
@@ -1496,9 +1505,18 @@ enum Transport {
 /// and opened again this often.
 const SERIAL_REOPEN_US: u64 = 1_000_000;
 
+/// How long the port's reader waits for data before it looks whether it
+/// is to stop (it runs on its own thread).
+const SERIAL_READ_TIMEOUT: Duration = Duration::from_millis(50);
+/// How long one write may wait for the port; the frame is dropped then.
+/// (A Bluetooth serial port's driver may hold a write longer than this:
+/// only the writer thread waits.)
+const SERIAL_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+
 fn open_port(name: &str) -> std::io::Result<serial2::SerialPort> {
     let mut p = serial2::SerialPort::open(name, 115_200)?;
-    p.set_read_timeout(Duration::from_millis(1))?;
+    p.set_read_timeout(SERIAL_READ_TIMEOUT)?;
+    p.set_write_timeout(SERIAL_WRITE_TIMEOUT)?;
     // USB CDC devices often send only after the host raises DTR.
     let _ = p.set_dtr(true);
     Ok(p)
@@ -1606,19 +1624,43 @@ impl MavlinkSource {
 
     /// Opens a serial port (`COM6`, `/dev/ttyACM0`). The baud rate does not
     /// matter for USB CDC; 115200 suits serial radios.
+    ///
+    /// This open blocks (it can take seconds): call it without holding the
+    /// hub lock. Later reopens run on their own thread.
     pub fn open_serial(port: &str) -> std::io::Result<Self> {
-        let p = open_port(port)?;
+        let p = PortLink::start(open_port(port)?)?;
+        Ok(Self::serial(Some(p), port, Arc::new(open_port)))
+    }
+
+    /// A serial source on `port` whose reopens call `open` (tests give a
+    /// fake that blocks); `None`: not open yet, the first step starts an
+    /// attempt.
+    #[doc(hidden)]
+    pub fn serial_with_opener(
+        port: &str,
+        open: crate::port_opener::OpenFn<serial2::SerialPort>,
+    ) -> Self {
+        Self::serial(None, port, open)
+    }
+
+    fn serial(
+        p: Option<PortLink>,
+        port: &str,
+        open: crate::port_opener::OpenFn<serial2::SerialPort>,
+    ) -> Self {
         let text = format!("MAVLink serial opened: {port}");
-        Ok(Self::with(
+        Self::with(
             Transport::Serial {
-                port: Some(p),
+                port: p,
                 name: port.to_string(),
                 tried_us: 0,
                 rx: FrameBuffer::default(),
+                opener: PortOpener::new(open),
+                closing: None,
             },
             "mavlink-serial",
             text,
-        ))
+        )
     }
 
     /// Connects over Bluetooth LE to device `id` (from
@@ -1828,10 +1870,9 @@ impl MavlinkSource {
                     .map(|_| ())
                     .map_err(|e| format!("UDP send failed: {e}"))
             }
+            // Queued for the writer thread: never waits for the port.
             Transport::Serial { port, name, .. } => match port.as_ref() {
-                Some(p) => p
-                    .write_all(&bytes)
-                    .map_err(|e| format!("serial write failed: {e}")),
+                Some(p) => p.send(bytes).map_err(|e| format!("{name}: {e}")),
                 None => Err(format!("{name} is not there (vehicle restarting?)")),
             },
             Transport::Tunnel { link, .. } => {
@@ -1846,17 +1887,51 @@ impl MavlinkSource {
     /// Serial only: while no vehicle data arrives, closes the port and
     /// opens it again by name once a second, so a board that restarted
     /// (and came back as a new USB device) is picked up without the user
-    /// disconnecting and connecting.
+    /// disconnecting and connecting. The close and open run on the
+    /// opener's thread (they can block for seconds, and the step runs
+    /// under the hub lock); this only starts an attempt and takes its
+    /// result, one attempt at a time.
     fn reopen_serial(&mut self, link: LinkState) {
         let Transport::Serial {
             port,
             name,
             tried_us,
             rx,
+            opener,
+            closing,
         } = &mut self.transport
         else {
             return;
         };
+        if let Some(done) = opener.poll() {
+            // The next attempt is a full period after this one ended.
+            *tried_us = self.time_us;
+            match done.result.and_then(PortLink::start) {
+                Ok(p) => {
+                    *port = Some(p);
+                    rx.clear();
+                    if !done.had {
+                        self.state.push(
+                            self.time_us,
+                            EventKind::Link,
+                            format!("{name} is back: port opened again"),
+                        );
+                    }
+                }
+                Err(_) if done.had => {
+                    self.state.push(
+                        self.time_us,
+                        EventKind::Link,
+                        format!("{name} is gone (vehicle restarting or unplugged); waiting for it"),
+                    );
+                }
+                Err(_) => {}
+            }
+            return;
+        }
+        if opener.busy() {
+            return;
+        }
         if link == LinkState::Connected && port.is_some() {
             *tried_us = self.time_us;
             return;
@@ -1865,28 +1940,16 @@ impl MavlinkSource {
             return;
         }
         *tried_us = self.time_us;
-        // Drop the old handle first: Windows refuses a second open.
-        let had = port.take().is_some();
-        match open_port(name) {
-            Ok(p) => {
-                *port = Some(p);
-                rx.clear();
-                if !had {
-                    self.state.push(
-                        self.time_us,
-                        EventKind::Link,
-                        format!("{name} is back: port opened again"),
-                    );
-                }
+        // The old handle is closed on the opener's thread before the open:
+        // Windows refuses a second open.
+        let had = port.is_some();
+        let old = port.take().or_else(|| closing.take());
+        if let Err(old) = opener.start(name, old, had) {
+            if had {
+                *port = old;
+            } else {
+                *closing = old;
             }
-            Err(_) if had => {
-                self.state.push(
-                    self.time_us,
-                    EventKind::Link,
-                    format!("{name} is gone (vehicle restarting or unplugged); waiting for it"),
-                );
-            }
-            Err(_) => {}
         }
     }
 
@@ -1939,29 +2002,25 @@ impl MavlinkSource {
                     }
                 }
             }
-            Transport::Serial { port, rx, .. } => {
-                let Some(p) = port.as_mut() else { return };
-                // 1 ms read timeout: stop at the first empty read.
-                loop {
-                    match p.read(&mut buf) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            let rec = &mut self.rec;
-                            self.state
-                                .apply_stream_with(self.time_us, rx, &buf[..n], |h, m| {
-                                    if let Some(r) = rec.as_mut() {
-                                        r.message(*h, m);
-                                    }
-                                });
+            Transport::Serial {
+                port, rx, closing, ..
+            } => {
+                let Some(p) = port.as_ref() else { return };
+                // What the reader thread got since the last step.
+                let rec = &mut self.rec;
+                let (state, time_us) = (&mut self.state, self.time_us);
+                p.receive(|chunk| {
+                    state.apply_stream_with(time_us, rx, chunk, |h, m| {
+                        if let Some(r) = rec.as_mut() {
+                            r.message(*h, m);
                         }
-                        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => break,
-                        Err(_) => {
-                            // The device is gone (unplugged or restarting).
-                            *port = None;
-                            rx.clear();
-                            break;
-                        }
-                    }
+                    });
+                });
+                if p.is_dead() {
+                    // The device is gone (unplugged or restarting): the
+                    // link is closed on the opener's thread.
+                    *closing = port.take();
+                    rx.clear();
                 }
             }
             Transport::Tunnel { link, rx, silent } => {

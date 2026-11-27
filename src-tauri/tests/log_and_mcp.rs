@@ -228,6 +228,25 @@ fn mcp_over_http_on_localhost_refuses_foreign_origins() {
 }
 
 #[test]
+fn a_stalled_mcp_client_does_not_hold_the_next_request() {
+    let port = mcp::spawn(Arc::new(Fake), 0).unwrap();
+    // Connects and sends half a request, then nothing.
+    let mut stalled = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stalled.write_all(b"POST /mcp HTTP/1.1\r\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    let t = std::time::Instant::now();
+    let (status, body) = post(port, &rpc("tools/list", json!({})).to_string(), None);
+    assert!(status.contains("200"), "{status}");
+    assert!(body.contains("get_vehicle_status"));
+    assert!(
+        t.elapsed() < std::time::Duration::from_secs(2),
+        "waited {:?} behind the stalled client",
+        t.elapsed()
+    );
+    drop(stalled);
+}
+
+#[test]
 fn only_exact_loopback_origins_are_local() {
     for ok in [
         None,

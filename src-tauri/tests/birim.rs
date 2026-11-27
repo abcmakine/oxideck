@@ -1124,3 +1124,207 @@ mod webview_dir {
         assert!(!dir.join(".oxideck-probe").exists());
     }
 }
+
+mod port_opener {
+    use oxideck::mavlink_link::MavlinkSource;
+    use oxideck::port_opener::{OpenFn, PortIo, PortLink, PortOpener, WRITE_QUEUE};
+    use oxideck::telemetry::TelemetrySource;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{Sender, channel};
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// An open that blocks until the test lets it go (a board restarting,
+    /// a Bluetooth serial port), then gives `result`. Counts its calls.
+    fn gated<P: Send + 'static>(
+        result: fn() -> std::io::Result<P>,
+    ) -> (OpenFn<P>, Sender<()>, Arc<AtomicUsize>) {
+        let (release, gate) = channel::<()>();
+        let gate = Mutex::new(gate);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&calls);
+        let open: OpenFn<P> = Arc::new(move |_name: &str| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            let _ = gate.lock().unwrap().recv();
+            result()
+        });
+        (open, release, calls)
+    }
+
+    fn wait_for<T>(mut f: impl FnMut() -> Option<T>) -> T {
+        let until = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(v) = f() {
+                return v;
+            }
+            assert!(Instant::now() < until, "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_blocking_open_does_not_block_the_caller_and_runs_once() {
+        let (open, release, calls) = gated(|| Ok(7u32));
+        let mut opener = PortOpener::new(open);
+        let t = Instant::now();
+        assert!(opener.start("COM9", None, true).is_ok());
+        assert!(t.elapsed() < Duration::from_millis(500));
+        assert!(opener.busy());
+        assert!(opener.poll().is_none(), "nothing while the open blocks");
+        // A second attempt while one runs is refused; the link comes back.
+        let link = PortLink::start(FakePort::default()).unwrap();
+        assert!(matches!(
+            opener.start("COM9", Some(link), true),
+            Err(Some(_))
+        ));
+        wait_for(|| (calls.load(Ordering::SeqCst) == 1).then_some(()));
+        release.send(()).unwrap();
+        let done = wait_for(|| opener.poll());
+        assert_eq!(done.result.unwrap(), 7);
+        assert!(done.had, "a port was held when the attempt started");
+        assert!(!opener.busy());
+        assert!(opener.poll().is_none());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_failed_open_is_reported() {
+        let (open, release, _) = gated::<u32>(|| Err(std::io::Error::other("no such port")));
+        let mut opener = PortOpener::new(open);
+        opener.start("COM9", None, false).unwrap();
+        drop(release);
+        let done = wait_for(|| opener.poll());
+        assert!(done.result.is_err());
+        assert!(!done.had);
+    }
+
+    #[test]
+    fn a_serial_step_returns_while_the_reopen_blocks() {
+        let (open, release, calls) =
+            gated::<serial2::SerialPort>(|| Err(std::io::Error::other("still restarting")));
+        let mut src = MavlinkSource::serial_with_opener("COM9", open);
+        // 1.5 s of source time while the open hangs: every step is prompt
+        // and no second open starts.
+        for _ in 0..15 {
+            let t = Instant::now();
+            let _ = src.step(0.1);
+            assert!(t.elapsed() < Duration::from_millis(500), "step blocked");
+        }
+        wait_for(|| (calls.load(Ordering::SeqCst) == 1).then_some(()));
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "one open at a time");
+        // Let it fail; the step takes the failure without advancing time
+        // (the thread sends it just after the open returns).
+        release.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = src.step(0.0);
+        // The next try waits a full second after the failure.
+        for _ in 0..8 {
+            let _ = src.step(0.1);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "no retry before 1 s");
+        for _ in 0..4 {
+            let _ = src.step(0.1);
+        }
+        wait_for(|| (calls.load(Ordering::SeqCst) == 2).then_some(()));
+        release.send(()).unwrap();
+    }
+
+    /// A port whose writes hang until `release` (a Bluetooth serial port
+    /// with no device), and whose reads give `incoming` once, then fail
+    /// if `fail` is set.
+    #[derive(Default)]
+    struct FakePort {
+        write_gate: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
+        written: Arc<AtomicUsize>,
+        incoming: Mutex<Vec<u8>>,
+        fail: bool,
+    }
+
+    impl PortIo for FakePort {
+        fn read_some(&self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let mut data = self.incoming.lock().unwrap();
+            if !data.is_empty() {
+                let n = data.len().min(buf.len());
+                buf[..n].copy_from_slice(&data[..n]);
+                data.drain(..n);
+                return Ok(n);
+            }
+            drop(data);
+            if self.fail {
+                return Err(std::io::Error::other("device gone"));
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            Err(std::io::ErrorKind::TimedOut.into())
+        }
+        fn write_some(&self, buf: &[u8]) -> std::io::Result<usize> {
+            if let Some(g) = &self.write_gate {
+                let _ = g.lock().unwrap().recv();
+            }
+            self.written.fetch_add(buf.len(), Ordering::SeqCst);
+            Ok(buf.len())
+        }
+    }
+
+    #[test]
+    fn a_hanging_write_neither_blocks_the_sender_nor_grows_the_queue() {
+        let (release, gate) = channel::<()>();
+        let written = Arc::new(AtomicUsize::new(0));
+        let port = FakePort {
+            write_gate: Some(Mutex::new(gate)),
+            written: Arc::clone(&written),
+            ..FakePort::default()
+        };
+        let link = PortLink::start(port).unwrap();
+        let t = Instant::now();
+        let mut refused = 0;
+        // The writer holds one frame in the hung write; the queue holds
+        // WRITE_QUEUE more; the rest are refused at once.
+        for _ in 0..WRITE_QUEUE + 20 {
+            if link.send(vec![0u8; 10]).is_err() {
+                refused += 1;
+            }
+        }
+        assert!(t.elapsed() < Duration::from_millis(500), "send blocked");
+        assert!(refused >= 19, "only {refused} refused");
+        // Dropping the link does not wait for the hung write either.
+        let t = Instant::now();
+        drop(link);
+        assert!(t.elapsed() < Duration::from_millis(100), "drop blocked");
+        drop(release);
+    }
+
+    #[test]
+    fn what_the_port_reads_reaches_the_step_and_a_failure_marks_it_dead() {
+        let port = FakePort {
+            incoming: Mutex::new(b"hello".to_vec()),
+            fail: true,
+            ..FakePort::default()
+        };
+        let link = PortLink::start(port).unwrap();
+        let mut got = Vec::new();
+        wait_for(|| {
+            link.receive(|c| got.extend_from_slice(c));
+            (link.is_dead() && got.len() == 5).then_some(())
+        });
+        assert_eq!(got, b"hello");
+        // Closing waits for both threads (the opener does it on its own
+        // thread before opening the port again).
+        link.close_and_wait();
+    }
+
+    #[test]
+    fn written_frames_reach_the_port() {
+        let written = Arc::new(AtomicUsize::new(0));
+        let port = FakePort {
+            written: Arc::clone(&written),
+            ..FakePort::default()
+        };
+        let link = PortLink::start(port).unwrap();
+        link.send(vec![1, 2, 3]).unwrap();
+        link.send(vec![4, 5]).unwrap();
+        wait_for(|| (written.load(Ordering::SeqCst) == 5).then_some(()));
+        link.close_and_wait();
+    }
+}
