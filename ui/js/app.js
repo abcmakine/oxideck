@@ -517,8 +517,14 @@
       showAnswers();
     }
     for (let n = 1; ; n++) {
+      const t0 = performance.now();
       err = await window.OxiBridge.command(cmd);
       lastCmdAt = performance.now();
+      // Command round trip (MIL-STD-1472H 5.12.4.3): the time from sending
+      // to the vehicle's answer, in the status bar, so a slow link shows
+      // as a number before it shows as a missed command.
+      if (!err || window.OxiBridge.isVehicleAnswer(err)) showAnswerTime(lastCmdAt - t0);
+      else if (err === window.OxiBridge.noAnswer) showAnswerTime(null);
       if (!(retry && err === window.OxiBridge.noAnswer && armedLatch && lastFrame && lastFrame.source !== "none" && n < RETRY_MAX)) break;
       toast(label + ": sending (" + (n + 1) + "), no acknowledgement yet", "warn");
     }
@@ -532,6 +538,13 @@
       addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: " + err }]);
     }
     return err;
+  }
+  // The last command's answer time (null: no answer); amber over 1 s.
+  function showAnswerTime(ms) {
+    $("sb-answer-item").hidden = false;
+    const b = $("sb-answer");
+    b.textContent = ms == null ? "none (timeout)" : Math.round(ms) + " ms";
+    b.className = ms == null ? "bad" : ms > 1000 ? "warn" : "";
   }
   // A short message under the title bar for each command result.
   function toast(text, level) {
@@ -579,7 +592,17 @@
   // Two restarts into a loader (Oxipilot ADR-0042): OxiBoot for a firmware
   // update (param1 3), the chip's ROM loader only for OxiBoot itself
   // (param1 97), each behind its own confirmation.
+  // A restart stops the flight software: refused here while the vehicle is
+  // or was last seen armed, with the reason and what to do instead
+  // (MIL-STD-1472H 5.7.19.5.4.1, 5.7.19.5.4.2).
+  const restartRefused = (label) => {
+    if (!armedLatch) return false;
+    toast(label + ": not sent, the vehicle is armed. Land and disarm first.", "warn");
+    addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: vehicle armed (land and disarm first)" }]);
+    return true;
+  };
   $("btn-oxiboot").addEventListener("click", () => {
+    if (restartRefused("Restart into OxiBoot")) return;
     if (confirm("Restart into OxiBoot (firmware update)?\n\n" +
       "The flight software stops; the board stays in OxiBoot on USB DFU (regions firmware, board, oxiboot) " +
       "until written with dfu-util or power-cycled. A board still on its shipped bootloader stays in that one instead.")) {
@@ -587,6 +610,7 @@
     }
   });
   $("btn-romloader").addEventListener("click", () => {
+    if (restartRefused("Restart into the ROM loader")) return;
     if (confirm("Restart into the chip's ROM loader?\n\n" +
       "Only to install or recover OxiBoot itself. For a firmware update use OxiBoot instead. " +
       "The ROM loader can overwrite OxiBoot: after a wrong write the firmware does not start until OxiBoot is written again " +
@@ -594,8 +618,21 @@
       send({ kind: "reboot_rom_loader" }, $("btn-romloader"), "Restart into the ROM loader");
     }
   });
+  // Stabilize leaves height and position to the pilot's sticks: chosen
+  // while the vehicle is (or was last seen) armed, it asks first
+  // (MIL-STD-1472H 5.12.3.4.12.7, 5.7.19.3.1). The other modes hold the
+  // vehicle on their own and are sent at once, as before.
   for (const b of document.querySelectorAll("#mode-buttons .rbtn")) {
-    b.addEventListener("click", () => send({ kind: "mode", mode: b.dataset.mode }, b, MODE_LABEL[b.dataset.mode] || b.dataset.mode));
+    b.addEventListener("click", async () => {
+      const mode = b.dataset.mode, label = MODE_LABEL[mode] || mode;
+      if (mode === "Stabilize" && armedLatch) {
+        const ok = await window.OxiDialog.confirm({ title: "SWITCH TO STABILIZE", danger: true, confirm: "STABILIZE",
+          text: "Stabilize holds attitude only: height and position come from the RC sticks. Without a pilot on the sticks the vehicle drifts and can fall.",
+          rows: stateRows() });
+        if (!ok) return;
+      }
+      send({ kind: "mode", mode }, b, label);
+    });
   }
   $("btn-connect").addEventListener("click", async () => {
     // Connected or waiting: the button closes the link (releases the port).

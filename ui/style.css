@@ -324,6 +324,7 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 #hud.stale, #compass.stale, #horizon.stale { opacity: 0.35; filter: grayscale(1); }
 #sb-params.ok { color: var(--text); }
 #sb-params.warn { color: var(--warn-fg); }
+#sb-answer.warn { color: var(--warn-fg); } #sb-answer.bad { color: var(--bad-fg); }
 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--bg-3); border: 2px solid var(--bg-1); border-radius: var(--radius); }

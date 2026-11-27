@@ -11,7 +11,7 @@ own words, not the standard's), its status, and where it is met in the code.
 Status values:
 
 - **meets**: the UI already did this.
-- **fixed**: changed by the PR that added this page.
+- **fixed**: changed by one of the review PRs (#36, and the one that added the section).
 - **open**: not met yet, or not reviewed yet.
 - **n/a**: does not apply to a ground station.
 
@@ -45,6 +45,40 @@ comment and updates its row here.
 | 5.7.3 (two senses) | Warnings are both seen and heard | meets | the alert area with MASTER WARNING/CAUTION, plus the tone and speech (since the themes PR) |
 | 5.1.1 (critical controls guarded) | A critical control cannot be used by accident | meets | arming and stop motors go through a confirmation dialog (since the themes PR) |
 
+### 5.12 Remote and automated systems
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.12.4.1 | One central place shows vehicle status and alerts | meets | the header alert area plus the primary flight data block and the status bar |
+| 5.12.4.2 (table XXXV) loss of link | Losing the link raises an alert | meets | "LINK LOST mm:ss": a warning when the vehicle was last seen armed, a caution otherwise (`ui/js/app.js` `alerts`) |
+| 5.12.4.2 (table XXXV) power | The power source nearing a critical level raises an alert | meets | per-cell caution and warning against BAT_WARN_V / BAT_CRIT_V |
+| 5.12.4.2 (table XXXV) waypoints | The vehicle having flown all waypoints, or not knowing where to go, raises an alert | open | the frame carries no mission progress (MISSION_CURRENT / MISSION_ITEM_REACHED are not read yet) |
+| 5.12.4.2 (table XXXV) range, altitude | Approaching maximum range or altitude limits raises an alert | meets | SETTINGS → Limits (row above) |
+| 5.12.4.3 (table XXXVI) | Latency is kept below what the operator notices, or is made known | fixed | the status bar shows the last command's answer time ("Answer: 180 ms", amber over 1 s, "none (timeout)"), beside the frame rate in Hz (`#sb-answer`). The display latency itself is not measured |
+| 5.12.4.7 (table XXXVII) | Altitude, distance, heading, attitude, position and speed are shown | meets | the properties panel (attitude, position from home, velocity), the PFD block and the compass |
+| 5.12.3.4.15.1 | Missing, old or unreliable data is marked as such | meets | "not reported" values, greyed instruments and the "No live link" note when the link is down |
+| 5.12.3.4.12.1 | The current mode is always shown | meets | mode in the PFD block, status bar and the lit mode button |
+| 5.12.3.4.12.7 | A potentially unsafe mode cannot be selected by accident | fixed | Stabilize chosen while the vehicle is (or was last seen) armed asks first, with the vehicle state (`ui/js/app.js`, mode buttons) |
+| 5.12.3.2.10.3, 5.12.3.4.14.6 | The operator can override or stop the automation | meets | Land, Return and the held Stop motors button, available whenever the vehicle was last seen armed |
+| 5.12.3.4.13.4 | Quiet automation still shows it is working | meets | the frame rate (Hz) and the link dot in the status bar |
+| 5.12.3.4.15.7 | Changes to critical information can be reviewed | meets | the event log and the alert list with times; replay of the GCS log |
+| 5.12.4.6 | Map symbols follow MIL-STD-2525; flight symbols MIL-STD-1787 | open | not reviewed against those standards (they are separate documents) |
+| 5.12.1, 5.12.2.4 to 5.12.2.6, 5.12.5, 5.12.6 | Virtual environments, manipulators, viewing and lighting of remote work areas, telepresence, telemedicine | n/a | not part of a ground station for a flying vehicle |
+
+### 5.7.19 Software safety
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.7.19.2.1 | One action cancels and brings the system to a safe state | meets | Land and Return are one press each; Stop motors is one held press (0.6 s) |
+| 5.7.19.3.1, 5.7.19.3.2 | A hazardous function needs two or more distinct actions | meets | Arm, Take off and Force disarm open a confirmation dialog (Enter never confirms); Stop motors is held; the two restarts into a loader ask first |
+| 5.7.19.5.1, 5.7.19.5.3 | An action is confirmed as accepted; anything taking 2 s or more shows progress | meets | "sent, waiting" on the button and in a message until the vehicle answers (row 5.12.4.4 above); parameter loading shows a count |
+| 5.7.19.5.2 | The system shows in real time that it is working | meets | the frame rate and link dot in the status bar |
+| 5.7.19.5.4.1, 5.7.19.5.4.2 | A wrong entry or sequence is caught before a safety-critical function runs, with the reason and the fix | fixed | a restart into OxiBoot or the ROM loader is refused while the vehicle is (or was last seen) armed: "not sent, the vehicle is armed. Land and disarm first", also in the event log. Take off already said why it is unavailable (`#fly-why`) |
+| 5.7.19.6.1 | Safety-critical alerts are coded differently from routine ones | meets | warning, caution and advisory differ in word, shape, colour and sound |
+| 5.7.19.6.2 | A safety-critical alert cannot be cleared without dealing with it | meets | acknowledging silences a warning but never removes a condition that is still present (`ui/js/alerts.js`) |
+| 5.7.19.7 | Safety-critical timing is the computer's and cannot be changed from the console | meets | the Stop motors hold time and the alert rearm time are fixed in the code; failsafe timing is the vehicle's |
+| 5.7.19.4 | Safety-critical displays are unambiguous and, where possible, duplicated | meets | arm state and mode are shown in the PFD block and the status bar |
+
 ## Not reviewed yet (open)
 
 The review stopped before reaching these sections. They are open until a
@@ -57,9 +91,8 @@ later PR fills in their rows:
   flicker, scales (5.2.4).
 - 5.4 labeling: wording, abbreviations used on screen against the reference,
   label character sizes.
-- 5.7.19 software safety.
-- 5.12 remote and automated systems, beyond the three rows above: latency
-  display, loss of link, automation levels, video.
+- 5.12: mission-end alert (table XXXV) and the MIL-STD-2525 / 1787
+  symbology (5.12.4.6), see the rows above; video is not part of OxiDeck yet.
 
 ## Not applicable
 
