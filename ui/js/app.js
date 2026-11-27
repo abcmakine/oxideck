@@ -136,6 +136,13 @@
       const t = lastLiveMs ? "LINK LOST " + mmss(performance.now() - lastLiveMs) : "No vehicle data: " + (LINK_LABEL[f.link] || f.link);
       a.push({ key: "link", level: armedLatch ? "warning" : "caution", text: t + (armedLatch ? " (vehicle last seen armed)" : "") });
     }
+    // Height and distance from home (SETTINGS -> LIMITS; MIL-STD-1472H
+    // table XXXV): cautions computed here, while the vehicle is armed.
+    if (isLive(f) && f.armed && rep(f, "position")) {
+      const h = -f.pos_ned_m[2], d = Math.hypot(f.pos_ned_m[0], f.pos_ned_m[1]);
+      if (limits.alt_m > 0 && h > limits.alt_m) a.push({ key: "lim-alt", level: "caution", text: "Height " + h.toFixed(0) + " m above home: over the " + limits.alt_m + " m limit" });
+      if (limits.dist_m > 0 && rep(f, "horizontal") && d > limits.dist_m) a.push({ key: "lim-dist", level: "caution", text: "Distance " + d.toFixed(0) + " m from home: over the " + limits.dist_m + " m limit" });
+    }
     if (f.source !== "none" && f.params_total > 0 && f.params_received < f.params_total) {
       a.push({ key: "params", level: "advisory", text: "Parameters loading " + f.params_received + "/" + f.params_total + ": commands wait" });
     }
@@ -148,6 +155,11 @@
   const BAT_KEY = "oxideck.battery";
   const batSettings = (() => { try { return JSON.parse(localStorage.getItem(BAT_KEY) || "null"); } catch (e) { return null; } })() || { warn_v: 3.5, crit_v: 3.3 };
   const batSince = { warn: 0, crit: 0 };
+  // SETTINGS -> LIMITS: height and distance from home that raise a caution
+  // (0: off).
+  const LIM_KEY = "oxideck.limits";
+  const limits = Object.assign({ alt_m: 120, dist_m: 500 },
+    (() => { try { return JSON.parse(localStorage.getItem(LIM_KEY) || "null"); } catch (e) { return null; } })() || {});
   function batteryLimits() {
     const w = pv("BAT_WARN_V"), c = pv("BAT_CRIT_V");
     return { warn: w != null ? w : batSettings.warn_v, crit: c != null ? Math.min(c, w != null ? w : c) : batSettings.crit_v,
@@ -346,6 +358,7 @@
     else if (fs.battery == null) fsMiss.push("LOW-BATTERY FAILSAFE UNKNOWN");
     $("pfd-fs").hidden = lf.source === "none" || !fsMiss.length;
     $("pfd-fs").textContent = fsMiss.join(" · ");
+    window.OxiAlerts.armed(lf.source !== "none" && armedLatch);
     window.OxiAlerts.set("vehicle", alerts(lf));
     // SYS_STATUS voltage; per cell when BAT_CELLS sets the count (0: the
     // vehicle counts the cells itself and does not report the count).
@@ -413,6 +426,7 @@
     const sourceChanged = !lastFrame || f.source !== lastFrame.source;
     if (sourceChanged) { armedLatch = false; lastLiveMs = 0; }
     if (isLive(f)) { armedLatch = f.armed; lastLiveMs = performance.now(); }
+    modeWatch(f, sourceChanged);
     lastFrame = f;
     if (sourceChanged) syncLink();
     showLink(f);
@@ -449,6 +463,23 @@
   }
   for (const t of document.querySelectorAll(".tab")) t.addEventListener("click", () => selectTab(t.dataset.tab));
 
+  // A mode change the operator did not command here (a failsafe, the RC
+  // switch, the vehicle's own logic) is said as an advisory until it is
+  // acknowledged (MIL-STD-1472H 5.12.3.4.12.1, 5.12.2.2.4.1). Arming and
+  // disarming, and any change within MODE_CMD_MS of a command sent from
+  // here, are not.
+  const MODE_CMD_MS = 5000;
+  let watchedMode = null, lastCmdAt = -Infinity;
+  function modeWatch(f, sourceChanged) {
+    if (sourceChanged) watchedMode = null;
+    if (!isLive(f) || !rep(f, "mode")) return;
+    const was = watchedMode;
+    watchedMode = f.mode;
+    if (was == null || was === f.mode || was === "Disarmed" || f.mode === "Disarmed") return;
+    if (performance.now() - lastCmdAt < MODE_CMD_MS) return;
+    window.OxiAlerts.raise("mode-change", "advisory", "Mode changed by the vehicle: " + (MODE_LABEL[was] || was) + " → " + (MODE_LABEL[f.mode] || f.mode));
+  }
+
   // ---------- ribbon ----------
   // The bridge resolves when the vehicle answers; the back end logs every
   // refusal and "no answer" in the event log, and the button that sent the
@@ -462,8 +493,9 @@
       const a = answers.get(b);
       const fresh = a && a.until > now;
       if (a && !fresh) answers.delete(b);
-      b.classList.toggle("answer-ok", !!fresh && a.ok);
-      b.classList.toggle("answer-bad", !!fresh && !a.ok);
+      b.classList.toggle("answer-ok", !!fresh && a.ok === true);
+      b.classList.toggle("answer-bad", !!fresh && a.ok === false);
+      b.classList.toggle("answer-wait", !!fresh && a.ok === null);
       b.title = fresh ? a.text : b.dataset.tip;
     }
   }
@@ -476,8 +508,17 @@
   async function send(cmd, btn, label) {
     const retry = cmd.kind === "land" || (cmd.kind === "mode" && cmd.mode === "ReturnToLaunch");
     let err = null;
+    // Sent, then answered (MIL-STD-1472H 5.12.4.4): the button shows that
+    // the command is out until the vehicle's answer (or no answer) comes.
+    lastCmdAt = performance.now();
+    toast(label + ": sent, waiting for the vehicle's acknowledgement", "");
+    if (btn) {
+      answers.set(btn, { text: label + ": sent, waiting for the vehicle's acknowledgement", ok: null, until: Infinity });
+      showAnswers();
+    }
     for (let n = 1; ; n++) {
       err = await window.OxiBridge.command(cmd);
+      lastCmdAt = performance.now();
       if (!(retry && err === window.OxiBridge.noAnswer && armedLatch && lastFrame && lastFrame.source !== "none" && n < RETRY_MAX)) break;
       toast(label + ": sending (" + (n + 1) + "), no acknowledgement yet", "warn");
     }
@@ -826,6 +867,25 @@
     };
     for (const id of ["snd-on", "snd-vol", "snd-voice"]) $(id).addEventListener("change", apply);
     $("snd-test").addEventListener("click", () => window.OxiSound.test("warning"));
+    $("snd-test-caution").addEventListener("click", () => window.OxiSound.test("caution"));
+    // The caution sound is off: said in the header (MIL-STD-1472H 5.3.1.9).
+    const sndBadge = (cfg) => { $("snd-off-badge").hidden = cfg.on; };
+    sndBadge(c);
+    window.OxiSound.onChange(sndBadge);
+    $("lim-alt").value = String(limits.alt_m); $("lim-dist").value = String(limits.dist_m);
+    const applyLim = () => {
+      const h = Number($("lim-alt").value), d = Number($("lim-dist").value);
+      if (!(h >= 0 && h <= 10000 && d >= 0 && d <= 100000)) { toast("Limits: height 0 .. 10000 m, distance 0 .. 100000 m (0: off)", "warn"); return; }
+      limits.alt_m = h; limits.dist_m = d;
+      store(LIM_KEY, JSON.stringify(limits));
+    };
+    $("lim-alt").addEventListener("change", applyLim); $("lim-dist").addEventListener("change", applyLim);
+    // SETTINGS -> REFERENCE -> Abbreviations.
+    const abbrev = (open) => { $("abbrev-dlg").hidden = !open; };
+    $("btn-abbrev").addEventListener("click", () => abbrev(true));
+    $("abbrev-close").addEventListener("click", () => abbrev(false));
+    $("abbrev-dlg").addEventListener("click", (e) => { if (e.target === $("abbrev-dlg")) abbrev(false); });
+    window.addEventListener("keydown", (e) => { if (e.key === "Escape") abbrev(false); });
     $("bat-warn").value = String(batSettings.warn_v); $("bat-crit").value = String(batSettings.crit_v);
     const applyBat = () => {
       const w = Number($("bat-warn").value), cv = Number($("bat-crit").value);

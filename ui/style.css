@@ -3,7 +3,8 @@
    contrast for outdoor use). js/theme.js sets data-theme on <html> from the
    System / Dark / Light choice (SETTINGS -> THEME, the header toggle).
 
-   Colour has one meaning each (glass-cockpit practice, FAA AC 25-11B):
+   Colour has one meaning each (MIL-STD-1472H; glass-cockpit practice,
+   FAA AC 25-11B, where 1472H is silent):
      --bad   (--warning) red    warning, immediate action
      --warn  (--caution) amber  caution
      --ok                green  normal or engaged
@@ -12,7 +13,7 @@
      --text              white  measured data and labels
    Everything else (chrome, decoration) is neutral grey. Chart series use
    the categorical --c-* set, which keeps clear of those hues. Every text
-   pair here meets 4.5:1. */
+   pair here meets 6:1 (MIL-STD-1472H 5.2.2.7; docs/ui-mil-std-1472.md). */
 
 :root {
   color-scheme: dark;
@@ -24,14 +25,14 @@
   --line-soft: #1C2530; /* rules between rows */
   --rule: 1px;          /* panel rule width */
   --text: #E6EDF3;
-  --text-dim: #8B98A9;
-  --text-faint: #8B98A9; /* no third grey: it could not keep 4.5:1 */
+  --text-dim: #A3AFBE;   /* 6.2:1 on --bg-3, the darkest pair */
+  --text-faint: #A3AFBE; /* no third grey: it could not keep 6:1 */
   --accent: #3DD6F5;
   --on-accent: #0B0F14;
   --accent-soft: rgba(61, 214, 245, .14);
-  --ok: #2FBF71;    --ok-fg: #2FBF71;    --ok-bg: #0F2E20;
+  --ok: #2FBF71;    --ok-fg: #3CCB7E;    --ok-bg: #0F2E20;
   --warn: #F5A524;  --warn-fg: #F5A524;  --warn-bg: #3A2A0A;
-  --bad: #FF6B6B;   --bad-fg: #FF6B6B;   --bad-bg: #3D1416;
+  --bad: #FF6B6B;   --bad-fg: #FF8A8A;   --bad-bg: #3D1416;
   --on-bad: #0B0F14; --on-warn: #0B0F14;
   --route: #F062F0;
   --own: #FFFFFF;       /* the vehicle symbol */
@@ -70,11 +71,11 @@
   --text: #0A0A0A;
   --text-dim: #3D3D3D;
   --text-faint: #3D3D3D;
-  --accent: #0050B3;
+  --accent: #00469E;
   --on-accent: #FFFFFF;
   --accent-soft: #D6E6FA;
   --ok: #17703D;    --ok-fg: #0F5132;    --ok-bg: #D3F2DF;
-  --warn: #B87800;  --warn-fg: #5C3700;  --warn-bg: #FFE8B3;
+  --warn: #C88400;  --warn-fg: #5C3700;  --warn-bg: #FFE8B3;
   --bad: #B00000;   --bad-fg: #7A0000;   --bad-bg: #FFD6D6;
   --on-bad: #FFFFFF; --on-warn: #0A0A0A;
   --route: #A3009B;
@@ -93,7 +94,7 @@
 }
 /* Accent choice (SETTINGS -> THEME): standard, or blue. Orange went with
    the 2026-11 themes: amber means caution. */
-:root[data-accent="blue"] { --accent: #6EA8FE; --accent-soft: rgba(110, 168, 254, .16); }
+:root[data-accent="blue"] { --accent: #85B6FF; --accent-soft: rgba(133, 182, 255, .16); }
 :root[data-theme="light"][data-accent="blue"] { --accent: #0047A0; --accent-soft: #D6E6FA; }
 /* Names that say the level (the alert area, traffic). */
 :root { --warning: var(--bad); --caution: var(--warn); }
@@ -1172,3 +1173,58 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 #hud.stale .hud-row { opacity: .45; }
 /* The grid scale sits above STOP MOTORS, clear of it and of the control bar. */
 #gridscale { right: var(--sp-3); bottom: calc(76px + 2 * var(--sp-3)); }
+
+/* ======================================================================
+   MIL-STD-1472H (2026-11-27, docs/ui-mil-std-1472.md): contrast control,
+   the flashing master warning, alert text size, the alert list's groups
+   and order, command status, the caution-sound indicator, abbreviations.
+   ====================================================================== */
+
+/* Contrast control (5.2.2.7 c): High puts every label and note at the
+   full text contrast (10:1 or more in both themes). */
+:root[data-contrast="high"] { --text-dim: var(--text); --text-faint: var(--text); --line-soft: var(--line); }
+
+/* Alert text (5.7.3.6): 8.7 mrad or more at 600 mm on a 96 dpi screen is a
+   capital 5.2 mm, about 20 px: a 28 px font. */
+:root { --fs-alert: 28px; }
+.master, .alert-sum, #warn-strip > div { font-size: var(--fs-alert); }
+.alert-sum small { font-size: var(--fs-2); }
+.al-shape { width: 18px; height: 18px; }
+.al-row .al-shape { width: 12px; height: 12px; }
+
+/* MASTER WARNING flashes while unacknowledged (5.7.3.5.1): 4 Hz, 50 %
+   duty, one clock for all (data-flash on <html>, js/alerts.js). The off
+   phase is a lower intensity of red, not dark, so the words stay legible
+   (5.7.3.5.1.1). Small area, two reds: below any photosensitivity flash
+   threshold. */
+:root[data-flash="off"] .master.mw { background: var(--bad-bg); color: var(--bad-fg); }
+:root[data-flash="off"] .alert-sum.unacked > .al-shape,
+:root[data-flash="off"] #warn-strip > .unacked > .al-shape { opacity: .3; }
+
+/* The alert list: grouped by level, with its order (5.7.3.7.1, 5.7.3.7.2). */
+.al-group { padding: var(--sp-2) var(--sp-3) var(--sp-1); font-size: var(--fs-2); font-weight: var(--w-strong);
+  letter-spacing: var(--track-caps); border-top: var(--rule) solid var(--line); }
+.al-group span { color: var(--text); font-weight: var(--w-value); }
+.al-group.lvl-warning { color: var(--bad-fg); }
+.al-group.lvl-caution { color: var(--warn-fg); }
+.al-group.lvl-advisory { color: var(--text-dim); }
+.al-row span { font-size: var(--fs-3); }
+.al-order { display: inline-flex; align-items: center; gap: var(--sp-1); margin-left: auto; font-size: var(--fs-2);
+  letter-spacing: 0; color: var(--text-dim); }
+.al-order select { min-height: 32px; background: var(--bg-0); color: var(--text); border: var(--rule) solid var(--line);
+  border-radius: var(--radius); font-size: var(--fs-2); }
+
+/* A command that is out and not answered yet (5.12.4.4). */
+.rbtn.answer-wait { border-color: var(--accent); border-style: dashed; }
+
+/* The caution sound is off (5.3.1.9). */
+.badge.snd-off { color: var(--warn-fg); border-color: var(--warn); background: var(--warn-bg); font-weight: var(--w-strong);
+  letter-spacing: var(--track-caps); white-space: nowrap; }
+
+/* Critical-dialog buttons: 15 mm or more at 96 dpi (5.1.3.1.17). */
+.cd-btns .btn { min-height: 60px; }
+
+/* SETTINGS -> REFERENCE -> Abbreviations (5.1.3.11.1.8.2). */
+.abbrev dl { display: grid; grid-template-columns: max-content 1fr; gap: var(--sp-1) var(--sp-4); margin: 0; padding: var(--sp-3) var(--sp-4); }
+.abbrev dt { font-family: var(--mono); font-weight: var(--w-strong); color: var(--text); }
+.abbrev dd { margin: 0; color: var(--text-dim); }
