@@ -17,6 +17,8 @@ load in this order at the end of `<body>`, without modules:
 |---|---|---|---|
 | 1 | `vendor/three/three.min.js` | `window.THREE` | three.js r160, UMD build |
 | 1b | `vendor/leaflet/leaflet.js` | `window.L` | Leaflet 1.9.4, UMD build (its CSS is linked in `<head>`) |
+| 1c | `js/parammeta.js` | `window.OxiParamMeta` | Parameter ranges, units and meanings (a snapshot of the Oxipilot definitions, the OSD table's too) |
+| 1d | `js/cardsave.js` | `window.OxiCardSave` | The card save's shared parts: range check, "changed" mark, Save / Revert bar, store row, the leave-dialog registry ([card save](#card-save-in-detail)) |
 | 2 | `js/bridge.js` | `window.OxiBridge` | The only door to the back end |
 | 3 | `js/viewport.js` | `window.OxiViewport.create(canvas, cubeCanvas, ui)` | 3D scene |
 | 4 | `js/charts.js` | `window.OxiCharts.create(canvas)` | Strip charts |
@@ -507,13 +509,28 @@ learned before height hold or a commanded take-off. The note disappears once `TH
 |---|---|---|
 | ACCELEROMETER CALIBRATION (`vh-accel`, `accel()`) | Six side tiles (`ACC_SIDES`: level, upside down, nose up, nose down, left, right) ticked from the vehicle's flags, *Start calibration* (`.accelcal`), offsets and scales, a "not calibrated" note when they are 0 / 1 | Parameters `ACC_OFF_X/Y/Z`, `ACC_SCALE_X/Y/Z`; lines `accside`, `acccal`; Tauri `calibrate_accel`, then `request_params` |
 | GYRO CALIBRATION (`vh-gyro`, `gyro()`) | Live body rates (±5 deg/s bars), *Calibrate gyro* (`.gyrocal`), the vehicle's answer | `frame.rate_rps`; line `gyrocal`; Tauri `calibrate_gyro` |
-| BOARD ALIGNMENT (`vh-align`, `boardalign.js`, its own render and key) | By hand: `BRD_ROT` as a named list, the three offsets (-180..180 deg), *Write, save and restart*. Two poses: *Start* (level), progress of the still second, *Measure pose 2* (nose up) or *Level only*, the found values beside the current ones, a nose-direction checkbox when the forward moves over 45 degrees. Then the write: each `PARAM_SET` echo must match ("The vehicle refused BRD_x"), save, *Restart now* / *Later*, the level check and the "repeat the calibrations" reminder after a change of `BRD_ROT` | Parameters `BRD_*`, `MAG_ROT`; `frame.roll_rad`, `pitch_rad`; Tauri `board_mounting_check`, `align_start`, `align_pose2`, `align_level_only`, `align_cancel`, `align_status` (polled every 200 ms while shown), `set_param`, `save_params`, `reboot` |
+| BOARD ALIGNMENT (`vh-align`, `boardalign.js`, its own render and key) | By hand: `BRD_ROT` as a named list, the three offsets (-180..180 deg), each staged with its mark, then the card bar *Save and restart (n)* / *Revert*. Two poses: *Start* (level), progress of the still second, *Measure pose 2* (nose up) or *Level only*, the found values beside the current ones, a nose-direction checkbox when the forward moves over 45 degrees, *Use these values* (behind that checkbox) stages them in the form. Then the write: Save, each answer per parameter, store only when all are confirmed, *Restart now* / *Later*, the level check and the "repeat the calibrations" reminder after a change of `BRD_ROT` | Parameters `BRD_*`, `MAG_ROT`; `frame.roll_rad`, `pitch_rad`; Tauri `board_mounting_check`, `align_start`, `align_pose2`, `align_level_only`, `align_cancel`, `align_status` (polled every 200 ms while shown), `set_param`, `save_params`, `reboot`; **card save** with *Save and restart* |
 
 Board alignment: the arithmetic and the stillness test are in the back
 end (`src-tauri/src/board_align.rs`, the session in `align_session.rs`,
 fed by the hub every tick; tests in `tests/board_align.rs`), following
 Oxipilot's book contract ("The ground station's alignment tool",
 ADR-0045). The page only drives the steps and writes the result.
+
+Board alignment's card save (`boardalign.js` `stage`, `save`, `revert`):
+a field is staged as it is typed (an empty one as "not a number") and
+the card is drawn again when the field is left. *Save and restart* is
+disabled with nothing staged, while a value is out of the
+`js/parammeta.js` range, without a link, while armed ("Disarm first") and
+before the four `BRD_*` are reported. It then asks the back end's
+`board_mounting_check` (a refusal is "not sent: reason", nothing is
+written), writes each staged value (and any the check normalised) with
+`set_param`, waits up to 2.5 s for its `PARAM_VALUE` answer and marks it
+confirmed, refused or no answer. Only when all are confirmed does it call
+`save_params` and show *Restart now* / *Later* (the restart step, as
+Ports and Receiver's *Save and reboot*); otherwise "n of m confirmed by
+the vehicle; nothing stored, no restart". A confirmed or refused value
+is dropped from the staged ones, an unanswered one stays.
 
 Accelerometer: after an accepted start, a 200 ms timer waits until an
 `acccal` line arrives, the link drops or the vehicle arms. A line
@@ -538,7 +555,7 @@ factory band (`stdBand`) is written as `VTX_FREQ` 0 + `VTX_BAND` +
 
 | Card | Shows | Uses |
 |---|---|---|
-| VIDEO / OSD (`vh-osd`, `osd.js` `bodyHtml()`) | Tools row: Video (`.osd-set[data-name=OSD_VIDEO]`: Auto / PAL / NTSC), Font (`OSD_FONT`: ASCII only / Betaflight font symbols), *Reload* (`#osd-reload`), *Save to the vehicle* (`#osd-save`) and the unsaved count; a status line (`OSD_STATUS` in words, PAL or NTSC screen, a forced standard that differs from the camera, the last refusal or "no answer"); the screen (`#osd-grid`, 30 x 16 cells of 20 x 28 px; rows 13..15 hatched "not on an NTSC screen" when the screen is NTSC) with one `.osd-el[data-name]` per element drawn as its sample text at its footprint (horizon and crosshair around their centre, horizon in a dashed 9 x 9 box), and the list (`.osd-lrow`: shown checkbox `.osd-show`, label, `*` unsaved, `…` waiting for the answer, column and row, `→ 12` when drawn on another row) | Tauri `osd_layout` (`osd::Layout`, polled every 250 ms while the section is shown), `osd_request`, `osd_place`, `osd_set`, `save_params` |
+| VIDEO / OSD (`vh-osd`, `osd.js` `bodyHtml()`) | Tools row: Video (`.osd-set[data-name=OSD_VIDEO]`: Auto / PAL / NTSC), Font (`OSD_FONT`: ASCII only / Betaflight font symbols), *Reload* (`#osd-reload`); the card bar (*Save (n)* / *Revert*, `vh-osd`); the store row (*Store and restart*, `#osd-save`) with the unsaved count; a status line (`OSD_STATUS` in words, PAL or NTSC screen, a forced standard that differs from the camera, a request error); the screen (`#osd-grid`, 30 x 16 cells of 20 x 28 px; rows 13..15 hatched "not on an NTSC screen" when the screen is NTSC) with one `.osd-el[data-name]` per element drawn as its sample text at its footprint (horizon and crosshair around their centre, horizon in a dashed 9 x 9 box), and the list (`.osd-lrow`: shown checkbox `.osd-show`, label with its mark (`*` unsaved, `changed`, the range error, "waiting for the vehicle...", the answer), column and row, `→ 12` when drawn on another row) | Tauri `osd_layout` (`osd::Layout`, polled every 250 ms while the section is shown), `osd_request`, `osd_place`, `osd_set`, `save_params`; **card save** |
 
 States before the grid, each one sentence instead of an empty grid:
 browser page (needs the app and a link), no link, asking (also sent by
@@ -555,35 +572,50 @@ to this OxiDeck)". Hidden elements stay on the grid, faded, so they can
 still be moved. An element whose row is past the NTSC screen is drawn on
 row 12 with an amber underline (the vehicle's rule).
 
-**Write model:** every change is one `PARAM_SET` to component 157 at once,
-because the vehicle draws it within 100 ms and the goggles are the real
-preview:
+**Write model:** the [card save](#card-save-in-detail) of the other SETUP
+cards. A change is staged in `pending` (name -> value; an element as its
+packed `shown * 1024 + row * 32 + col`) and drawn at once, marked
+`changed` (a dashed accent box on the grid, the word in the list);
+nothing is sent until the card's *Save*, so the goggles show a change
+only after Save (the vehicle draws a saved value within 100 ms). The help
+text under the grid says so.
 
 - **Drag** (`pointerdown` on `.osd-el`, pointer capture, `pointermove`
   snaps to cells and clamps with `clamp()`, the same rule as `osd::clamp`;
-  nothing is re-rendered while dragging): on release `osd_place(name, col,
-  row, shown)`, which clamps again in the back end, packs and sends.
+  nothing is re-rendered while dragging): on release the new cell is
+  staged.
 - **Arrow keys** on the focused grid move the selected element one cell
-  (clamped); shown at once, sent 250 ms after the last press (one write
-  per rest, not per key repeat). Escape drops the selection.
-- **Checkbox** sends the same position with the shown bit changed; the
-  **selectors** send `OSD_VIDEO` / `OSD_FONT` as is (`osd_set`).
-- **Answer:** `req[name] = { want, base, at }` keeps the asked value shown
-  until the element's `updates` grows (`settle()`); then the vehicle's
-  value is shown, and if it is not the asked one the status line says
-  "refused by the vehicle: it keeps column c, row r". No answer within
-  2.5 s: "no answer from the vehicle", the vehicle's value again.
-- **Unsaved** is the back end's (`ComponentParams.unsaved`: differs from
-  the values when the list was first complete on this link, or at the
-  last accepted save), so changes made over MCP count too. *Save to the
-  vehicle* (enabled with unsaved changes, a link and the vehicle
-  disarmed) is `saveParams()`: the autopilot's `PREFLIGHT_STORAGE`, which
-  stores the OSD table with the core's; Oxipilot restarts, the link comes
-  back and the page reads the list again by itself.
+  (clamped) and stage it. Escape drops the selection.
+- **Checkbox** stages the same position with the shown bit changed; the
+  **selectors** stage `OSD_VIDEO` / `OSD_FONT`. A value equal to the
+  vehicle's is no change.
+- **Save** (`save()`): disabled with nothing staged, while a staged value
+  is outside its `js/parammeta.js` range (the OSD table's entries:
+  `OSD_VIDEO` 0..2, `OSD_FONT` 0..1, `OSD_*_POS` 0..1533) and without a
+  link. Each element goes through `osd_place(name, col, row, shown)`
+  (which clamps again in the back end, packs and sends), each setting
+  through `osd_set`; `req[name] = { want, base, at }` waits until its
+  `updates` grows (`settle()`, also run by the Save itself, which reads
+  `osd_layout` while it waits). The mark says "confirmed by the vehicle",
+  "refused by the vehicle: it keeps column c, row r", "no answer from the
+  vehicle; still pending" (after 2.5 s; the value stays staged) or "not
+  sent: reason"; the bar "n of m confirmed by the vehicle". **Revert**
+  drops the staged values.
+- **Unsaved** (`*`) is the back end's (`ComponentParams.unsaved`: differs
+  from the values when the list was first complete on this link, or at
+  the last accepted save), so changes made over MCP count too. *Store and
+  restart* (`#osd-save`, enabled with unsaved values, a link and the
+  vehicle disarmed) is `saveParams()`: the autopilot's
+  `PREFLIGHT_STORAGE`, which stores the OSD table with the core's;
+  Oxipilot restarts, the link comes back and the page reads the list
+  again by itself.
+- **Leaving** the section with staged values asks first (the leave
+  dialog of [card save](#card-save-in-detail), rows "column c, row r ->
+  column c', row r'").
 - There is **no reset to defaults**: the vehicle has no command for it.
 
-When the link drops, unanswered writes are dropped (the vehicle may
-restart).
+When the link drops, unanswered writes and staged values are dropped
+(the vehicle may restart).
 
 ### Logs on the vehicle
 
@@ -694,10 +726,8 @@ vehicle's list, files the answers to a card's Save (`settleLive`) and renders.
 
 (Anchor kept for old links; the section is "parameter writes from the
 cards".) There are two ways the SETUP tab writes parameters: the card
-save of every editing card, and the edits of the Parameters page. Board
-alignment (`boardalign.js`) has its own *Write, save and restart* with
-the same echo check, and Video / OSD writes each change at once because
-the goggles are its preview (see [Video / OSD](#video--osd)).
+save of every editing card (Board alignment in `boardalign.js` and
+Video / OSD in `osd.js` included), and the edits of the Parameters page.
 
 ```
                  card save (stage / saveCard)               edits (Parameters page)
@@ -710,7 +740,10 @@ Save             card's Save (n): range check, PARAM_SET    #vh-psave / ribbon S
 confirmed by     PARAM_VALUE echo (updates grows)           - (not awaited)
 stored by        .vsave "Store and restart" -> saveParams   the same Save (saveParams)
                  (Ports, Receiver: Save and reboot stores
-                 by itself once every value is confirmed)
+                 by itself once every value is confirmed;
+                 Board alignment: Save and restart stores
+                 then offers the restart; Video / OSD:
+                 #osd-save Store and restart)
 ```
 
 Every path ends in `MAV_CMD_PREFLIGHT_STORAGE` (`saveParams`), after
@@ -721,6 +754,17 @@ which Oxipilot restarts to store and the link comes back by itself.
 The rule (MIL-STD-1472H 5.1.3.11.1.1, 5.1.3.11.1.4): a card control never
 writes. In the spirit of QGroundControl's setup pages, edits are pending
 until the user presses the card's *Save*.
+
+The markup and the range check are shared (`js/cardsave.js`,
+`window.OxiCardSave`): `rangeError` (from `js/parammeta.js`), `same`
+(f32 compare), `markHtml`, `barHtml` (the `.csave` / `.crevert` bar,
+label per card), `storeHtml` (the *Store and restart* row) and
+`register(id, { rows, blocked, label, save, revert })`. The state and the
+flow below are described for `vehicle.js`; `boardalign.js` (`vh-align`,
+see [Sensors](#sensors)) and `osd.js` (`vh-osd`, see
+[Video / OSD](#video--osd)) keep their own `pending` and results, handle
+their own bar's clicks and register with `OxiCardSave` for the leave
+dialog.
 
 - **Stage** (`stage(name, v)`): the card's controls (`.livesel`,
   `.livenum`, `.livebox`, `.portsel`, `#m-frame`, `.mselect`, the motor
@@ -770,11 +814,14 @@ until the user presses the card's *Save*.
   if accepted, clears `unsaved`. Staged values are not part of it.
 - **Leaving** (`leaveOk()`, 5.16.4.2 a): a click on another section of the
   SETUP menu, or on another tab while SETUP is shown, first checks the
-  shown section's cards. With staged values a dialog
+  shown section's cards, its own and those registered with
+  `OxiCardSave` (Board alignment, Video / OSD). With staged values a dialog
   (`OxiDialog.choose`) lists each as "vehicle value -> changed value" and
   offers *Stay* (focus, Escape, a click outside), *Discard changes* and
-  *Save* (*Save and reboot* when Ports or Receiver is among them; not
-  offered while a value is invalid or the link is down). Save leaves only
+  *Save* (*Save and reboot* when Ports or Receiver is among them, *Save
+  and restart* for Board alignment; not offered while a value is invalid,
+  the link is down or a registered card says it cannot save now, e.g.
+  "Disarm first"). Save leaves only
   if every value was confirmed; otherwise the user stays and sees the
   results. Enter chooses nothing.
 

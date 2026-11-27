@@ -412,8 +412,10 @@ end stay as they are.
   apart from the autopilot's parameters) on a 30 x 16 character grid (13
   rows on NTSC) with sample text. Drag an element or nudge it with the
   arrow keys, tick it shown or hidden, choose the video standard and the
-  font; each change is written at once and shows in the goggles within
-  100 ms, *Save to the vehicle* stores it. A vehicle without an OSD says
+  font; changes are staged and marked until the card's *Save* writes them
+  (the vehicle confirms each, and the goggles show them within 100 ms of
+  the Save), *Revert* drops them, *Store and restart* stores the saved
+  layout. A vehicle without an OSD says
   so instead of showing a grid. Not tried on a vehicle yet.
 - **Ports** lists every UART the board has, used or free.
 - **Pre-flight checklist** (Oxipilot roadmap B7), SETUP → *Summary*:

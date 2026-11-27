@@ -4,14 +4,17 @@
 // end keeps them apart from the autopilot's and decodes them
 // (src-tauri/src/osd.rs, Tauri `osd_layout`).
 //
-// Write model: every change (a drop, a nudge, a checkbox, the video and
-// font selectors) is one PARAM_SET at once; the vehicle draws it within
-// 100 ms, so the goggles show it live. The page shows the asked value until
-// the vehicle's PARAM_VALUE answer arrives, then the vehicle's value: a
-// refused change snaps back and is reported. "Save to the vehicle" is the
-// autopilot's MAV_CMD_PREFLIGHT_STORAGE, which stores the OSD table with
-// the core's. There is no "reset to defaults": the vehicle has no command
-// for it.
+// Write model: the card save of the other SETUP cards (js/cardsave.js,
+// docs/ui.md "Card save in detail"). A drop, a nudge, a checkbox or the
+// video and font selectors only stage the value in `pending`; the page
+// draws it at once, marked "changed". The card's Save checks the range
+// (js/parammeta.js), writes each (osd_place / osd_set, one PARAM_SET),
+// waits for the vehicle's PARAM_VALUE answer and shows "confirmed",
+// "refused" or "no answer" per element; the vehicle draws a saved value
+// within 100 ms, so the goggles show it after Save. Revert drops the
+// staged values. "Store and restart" is the autopilot's
+// MAV_CMD_PREFLIGHT_STORAGE, which stores the OSD table with the core's.
+// There is no "reset to defaults": the vehicle has no command for it.
 "use strict";
 
 window.OxiOsd = (function () {
@@ -20,10 +23,10 @@ window.OxiOsd = (function () {
   const SHOWN = 1024;
   const WAIT_MS = 2500;                // no PARAM_VALUE answer within this: report it
   const POLL_MS = 250;
+  const CARD = "vh-osd";
+  const CS = window.OxiCardSave;
+  const esc = CS.esc;
 
-  function esc(t) {
-    return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  }
   const pack = (shown, col, row) => (shown ? SHOWN : 0) + row * 32 + col;
   function unpack(v) {
     if (!Number.isInteger(v) || v < 0 || v > 2047) return null;
@@ -48,31 +51,55 @@ window.OxiOsd = (function () {
     let sel = null;                    // selected element name
     let drag = null;                   // { name, x0, y0, col0, row0, col, row, el }
     let msg = "";
-    let saveMsg = "";
-    let saving = false;
+    let saveMsg = "";                  // outcome of the last Store
+    let saving = false;                // Store running
+    let busy = false;                  // the card's Save running
+    let cardMsg = "";                  // outcome of the last Save / Revert
     let lastAsk = 0;
-    const req = {};                    // name -> { want, base, at }: written, not answered yet
-    const nudge = {};                  // name -> timer of a keyboard move not sent yet
+    const pending = {};                // name -> staged value, not sent yet
+    const req = {};                    // name -> { want, base, at }: written by Save, answer awaited
+    const results = {};                // name -> { s: "ok" | "refused" | "noanswer" | "error", t }
 
     const linked = () => !!frame && frame.source !== "none" && frame.link === "Connected";
     const visible = () => !$("vehicle-view").hidden && !document.querySelector('.vsec[data-sec="osd"]').hidden;
     const byName = (n) => (lay ? lay.elements.find((e) => e.name === n) : null);
     const param = (n) => (lay ? lay.params.find((p) => p.name === n) : null);
+    const vehicleValue = (n) => { const p = param(n); return p ? Number(p.value) : null; };
+    const isUnsaved = (n) => !!lay && lay.unsaved.includes(n);
 
-    // The position shown: the asked one while a write is unanswered.
+    // The position shown: the staged one, else the vehicle's.
     function posOf(e) {
-      const r = req[e.name];
-      if (r) { const p = unpack(r.want); if (p) return p; }
+      if (e.name in pending) { const p = unpack(pending[e.name]); if (p) return p; }
       return e.position;
     }
     function valueOf(name) {
-      if (req[name]) return req[name].want;
-      const p = param(name);
-      return p ? p.value : null;
+      if (name in pending) return pending[name];
+      return vehicleValue(name);
+    }
+    // A value in words: an element as its cell, a setting as is.
+    function words(name, v) {
+      if (v === null || v === undefined) return "not reported";
+      const q = byName(name) ? unpack(v) : null;
+      return q ? "column " + q.col + ", row " + q.row + (q.shown ? "" : ", hidden") : String(v);
     }
 
-    // Settles writes the vehicle answered (ParamEntry.updates grows with
-    // every PARAM_VALUE, so a refusal that repeats the old value counts).
+    // ---------- card save ----------
+    // Stages a value; one equal to the vehicle's is no change.
+    function stage(name, v) {
+      const cur = vehicleValue(name);
+      if (cur !== null && CS.same(v, cur)) delete pending[name];
+      else pending[name] = v;
+      delete results[name];
+      cardMsg = "";
+      key = ""; render();
+    }
+    const staged = () => Object.keys(pending);
+    const errorOf = (n) => (n in pending ? CS.rangeError(n, Number(pending[n])) : "");
+    const errors = () => staged().map(errorOf).filter(Boolean);
+    const mark = (n) => CS.markHtml({ unsaved: isUnsaved(n), changed: n in pending, error: errorOf(n), waiting: n in req, result: results[n] });
+
+    // Files the vehicle's answers (ParamEntry.updates grows with every
+    // PARAM_VALUE, so a refusal that repeats the old value counts).
     function settle() {
       let changed = false;
       for (const [name, r] of Object.entries(req)) {
@@ -80,38 +107,73 @@ window.OxiOsd = (function () {
         if (p && p.updates > r.base) {
           delete req[name];
           changed = true;
-          if (p.value !== r.want) {
-            const q = unpack(p.value), w = unpack(r.want);
-            msg = name + " refused by the vehicle: it keeps " +
-              (q && w ? "column " + q.col + ", row " + q.row + (q.shown ? "" : ", hidden") : String(p.value));
-          }
+          if (CS.same(p.value, r.want)) results[name] = { s: "ok", t: "confirmed by the vehicle" };
+          else results[name] = { s: "refused", t: "refused by the vehicle: it keeps " + words(name, Number(p.value)) };
+          // The vehicle has answered: its value is shown again.
+          if (name in pending && CS.same(pending[name], r.want)) delete pending[name];
         } else if (Date.now() - r.at > WAIT_MS) {
           delete req[name];
           changed = true;
-          msg = name + ": no answer from the vehicle";
+          results[name] = { s: "noanswer", t: "no answer from the vehicle; still pending" };
         }
       }
       return changed;
     }
 
-    function track(name, want) {
-      const p = param(name);
-      req[name] = { want, base: p ? p.updates : 0, at: Date.now() };
-      msg = "";
+    async function save() {
+      const names = staged();
+      if (!names.length || busy || errors().length || !linked()) return false;
+      busy = true; cardMsg = "";
+      key = ""; render();
+      for (const name of names) {
+        const v = Number(pending[name]);
+        const p = param(name);
+        const base = p ? p.updates : 0;
+        delete results[name];
+        let err = null, want = v;
+        if (byName(name)) {
+          // An element goes through osd_place: the back end clamps it onto
+          // the screen again and packs it.
+          const q = unpack(v);
+          const r = q ? await window.OxiBridge.osdPlace(name, q.col, q.row, q.shown) : { error: "not a position" };
+          if (r.error) err = r.error; else want = r.value;
+        } else err = await window.OxiBridge.osdSet(name, v);
+        if (err) results[name] = { s: "error", t: "not sent: " + err };
+        else req[name] = { want, base, at: Date.now() };
+      }
+      key = ""; render();
+      // The answers arrive in the layout; read it here as well, so a Save
+      // from the leave dialog settles while the page is about to go.
+      while (names.some((n) => n in req)) {
+        await new Promise((r) => setTimeout(r, 100));
+        const l = await window.OxiBridge.osdLayout();
+        if (l) lay = l;
+        settle();
+        if (!linked()) for (const k of Object.keys(req)) delete req[k];
+      }
+      busy = false;
+      const ok = names.filter((n) => results[n] && results[n].s === "ok").length;
+      cardMsg = ok + " of " + names.length + " confirmed by the vehicle";
+      key = ""; render();
+      return staged().length === 0;
     }
+    function revert() {
+      for (const n of staged()) delete pending[n];
+      for (const n of Object.keys(results)) delete results[n];
+      cardMsg = "reverted to the vehicle's values";
+      key = ""; render();
+    }
+    // For the leave dialog (vehicle.leaveOk).
+    CS.register(CARD, {
+      rows: () => staged().map((n) => [n, words(n, vehicleValue(n)) + " -> " + words(n, Number(pending[n])), errorOf(n) ? "bad" : ""]),
+      blocked: () => (!linked() ? "no link to the vehicle" : errors().length ? "a value is not valid" : busy ? "a save is running" : ""),
+      label: "Save",
+      save,
+      revert,
+    });
 
-    async function place(name, col, row, shown) {
-      const e = byName(name);
-      if (!e) return;
-      const r = await window.OxiBridge.osdPlace(name, col, row, shown);
-      if (r.error) msg = name + ": " + r.error;
-      else track(name, r.value);
-      key = ""; render();
-    }
-    async function setValue(name, v) {
-      const err = await window.OxiBridge.osdSet(name, v);
-      if (err) msg = name + ": " + err; else track(name, v);
-      key = ""; render();
+    function place(name, col, row, shown) {
+      if (byName(name)) stage(name, pack(shown, col, row));
     }
 
     // ---------- drawing ----------
@@ -129,10 +191,11 @@ window.OxiOsd = (function () {
       const x = (p.col - left) * CW, y = (drawn - fp.above) * CH;
       const h = (fp.above + fp.below + 1) * CH;
       const cls = ["osd-el", fp.above + fp.below > 0 ? "box" : "", p.shown ? "" : "off",
-        sel === e.name ? "sel" : "", req[e.name] ? "pending" : "", e.unsaved ? "unsaved" : "",
+        sel === e.name ? "sel" : "", e.name in pending ? "changed" : "", req[e.name] ? "pending" : "", e.unsaved ? "unsaved" : "",
         drawn !== p.row ? "moved" : ""].filter(Boolean).join(" ");
       const tip = e.info.label + " (" + e.name + "): column " + p.col + ", row " + p.row +
-        (drawn !== p.row ? ", drawn on row " + drawn + " on NTSC" : "") + (p.shown ? "" : ", hidden");
+        (drawn !== p.row ? ", drawn on row " + drawn + " on NTSC" : "") + (p.shown ? "" : ", hidden") +
+        (e.name in pending ? "; changed, not saved" : "");
       // A tall element (the horizon) shows its sample on its centre row.
       const line = '<div class="osd-line" style="top:' + fp.above * CH + 'px">' + cells(e.info.sample, fp.width) + "</div>";
       return '<div class="' + cls + '" data-name="' + esc(e.name) + '" title="' + esc(tip) +
@@ -159,10 +222,10 @@ window.OxiOsd = (function () {
       for (const e of lay.elements) {
         const p = posOf(e);
         const drawn = p ? Math.min(p.row, lay.rows - 1) : null;
-        h += '<div class="osd-lrow' + (sel === e.name ? " sel" : "") + '" data-name="' + esc(e.name) + '">' +
+        h += '<div class="osd-lrow' + (sel === e.name ? " sel" : "") + (e.name in pending ? " changed" : "") + '" data-name="' + esc(e.name) + '">' +
           '<input type="checkbox" class="osd-show" data-name="' + esc(e.name) + '"' + (p && p.shown ? " checked" : "") +
-          (p && linked() ? "" : " disabled") + ' title="Shown">' +
-          "<span>" + esc(e.info.label) + (e.unsaved ? " *" : "") + (req[e.name] ? " …" : "") + "</span>" +
+          (p && linked() && !busy ? "" : " disabled") + ' title="Shown">' +
+          "<span>" + esc(e.info.label) + mark(e.name) + "</span>" +
           "<b>" + (p ? p.col + ", " + p.row + (drawn !== p.row ? " → " + drawn : "") : "invalid " + esc(e.value)) + "</b></div>";
       }
       h += "</div>";
@@ -177,20 +240,20 @@ window.OxiOsd = (function () {
       const v = valueOf("OSD_VIDEO"), f = valueOf("OSD_FONT");
       const armed = !!(frame && frame.armed);
       const n = lay.unsaved.length;
+      const off = linked() && !busy ? "" : " disabled";
       let h = '<div class="osd-tools">';
       if (v != null) {
-        h += '<label>Video <select class="osd-set" data-name="OSD_VIDEO"' + (linked() ? "" : " disabled") + ">" +
+        h += '<label>Video' + mark("OSD_VIDEO") + ' <select class="osd-set" data-name="OSD_VIDEO"' + off + ">" +
           option(0, "Auto (the camera's; PAL without one)", v) + option(1, "PAL", v) + option(2, "NTSC", v) + "</select></label>";
       }
       if (f != null) {
-        h += '<label>Font <select class="osd-set" data-name="OSD_FONT"' + (linked() ? "" : " disabled") + ">" +
+        h += '<label>Font' + mark("OSD_FONT") + ' <select class="osd-set" data-name="OSD_FONT"' + off + ">" +
           option(0, "ASCII only (any font)", f) + option(1, "Betaflight font symbols", f) + "</select></label>";
       }
-      h += '<button class="btn" id="osd-reload" title="Read the OSD settings from the vehicle again">Reload</button>';
-      h += '<button class="btn primary" id="osd-save"' + (n && linked() && !armed && !saving ? "" : " disabled") +
-        ' title="Store the parameters, the OSD settings with them (MAV_CMD_PREFLIGHT_STORAGE); Oxipilot restarts to store, refused while armed">Save to the vehicle</button>';
-      const note = [saveMsg, n ? n + " change" + (n > 1 ? "s" : "") + " live, not stored yet" + (armed ? " (the vehicle stores only while disarmed)" : "") : ""].filter(Boolean).join(" · ");
-      h += "<span>" + esc(note) + "</span></div>";
+      h += '<button class="btn" id="osd-reload" title="Read the OSD settings from the vehicle again">Reload</button></div>';
+      h += CS.barHtml({ id: CARD, n: staged().length, bad: errors().length, busy, linked: linked(), label: "Save", msg: cardMsg });
+      h += CS.storeHtml({ id: "osd-save", count: n, enabled: n && linked() && !armed && !saving, msg: saveMsg,
+        note: armed ? " (the vehicle stores only while disarmed)" : "" });
       const st = lay.status_text ? "Status: " + lay.status_text + "." : "Status: not reported.";
       h += '<div class="osd-status"><span>' + esc(st) + "</span> <span>Screen: " + (lay.rows < PAL_ROWS ? "NTSC, 30 x 13" : "PAL, 30 x 16") + ".</span>" +
         (lay.mismatch ? ' <span class="warn">' + esc(lay.mismatch) + ".</span>" : "") +
@@ -214,15 +277,17 @@ window.OxiOsd = (function () {
       if (!lay.elements.length) return note("The vehicle's OSD reports no elements (no OSD_*_POS parameters).");
       return toolsHtml() + '<div class="osd-main">' + screenHtml() + listHtml() + "</div>" +
         '<div class="pnote">Drag an element (it snaps to the character cells and stays on the screen), or select it and use the arrow keys. ' +
-        "Every change is written at once and the vehicle draws it within 100 ms, so the goggles show it live; the value the vehicle answers is shown, so a refused change snaps back. " +
-        "<i>Save to the vehicle</i> stores it (with the other parameters); without a Save the layout is lost at the next power cycle. " +
+        "A change is only staged here, marked <i>changed</i>; nothing is sent until <i>Save</i>, so <b>the goggles show it only after Save</b>: " +
+        "the vehicle draws a saved value within 100 ms. Save shows the vehicle's answer for each element (a refused one goes back to the vehicle's value); <i>Revert</i> drops the staged changes. " +
+        "<i>Store and restart</i> stores the saved layout (with the other parameters); without it the layout is lost at the next power cycle. " +
         "Samples are representative text, not live values. Hidden elements are drawn faded here only.</div>";
     }
 
     function render() {
       if (drag) return;
       const body = $("vh-osd");
-      const k = JSON.stringify([lay, sel, msg, saveMsg, saving, Object.keys(req), frame && [frame.source, frame.link, frame.armed], window.OxiBridge.kind]);
+      const k = JSON.stringify([lay, sel, msg, saveMsg, saving, busy, cardMsg, pending, results, Object.keys(req),
+        frame && [frame.source, frame.link, frame.armed], window.OxiBridge.kind]);
       if (k === key) return;
       key = k;
       const focused = document.activeElement && document.activeElement.id === "osd-grid";
@@ -248,7 +313,7 @@ window.OxiOsd = (function () {
     const body = $("vh-osd");
     body.addEventListener("pointerdown", (e) => {
       const el = e.target instanceof Element ? e.target.closest(".osd-el") : null;
-      if (!el || !lay || e.button !== 0) return;
+      if (!el || !lay || e.button !== 0 || busy) return;
       const ent = byName(el.dataset.name);
       const p = ent && posOf(ent);
       if (!p) return;
@@ -288,21 +353,14 @@ window.OxiOsd = (function () {
       if (!(e.target instanceof Element) || e.target.id !== "osd-grid" || !sel || !lay) return;
       const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
       if (e.key === "Escape") { sel = null; key = ""; render(); return; }
-      if (!d || !linked()) return;
+      if (!d || !linked() || busy) return;
       e.preventDefault();
       const ent = byName(sel);
       const p = ent && posOf(ent);
       if (!p) return;
       const [c, r] = clamp(ent.info.footprint, p.col + d[0], Math.min(p.row, lay.rows - 1) + d[1], lay.rows);
       if (c === p.col && r === p.row) return;
-      // Shown at once; sent when the key rests (one PARAM_SET per move,
-      // not per auto-repeat).
-      const name = sel;
-      track(name, pack(p.shown, c, r));
-      req[name].at = Date.now() + 10000;
-      key = ""; render();
-      clearTimeout(nudge[name]);
-      nudge[name] = setTimeout(() => { delete nudge[name]; delete req[name]; place(name, c, r, p.shown); }, 250);
+      place(sel, c, r, p.shown);   // staged; sent by Save
     });
 
     body.addEventListener("click", async (e) => {
@@ -314,8 +372,10 @@ window.OxiOsd = (function () {
         key = ""; render();
         return;
       }
+      if (t.classList.contains("csave") && t.dataset.card === CARD) { save(); return; }
+      if (t.classList.contains("crevert") && t.dataset.card === CARD) { revert(); return; }
       if (t.id === "osd-save") {
-        saving = true; saveMsg = "saving…"; key = ""; render();
+        saving = true; saveMsg = "storing…"; key = ""; render();
         const err = await window.OxiBridge.saveParams();
         saving = false;
         saveMsg = err ? "not stored: " + err : "stored; the vehicle restarts and the link comes back";
@@ -334,7 +394,7 @@ window.OxiOsd = (function () {
         const p = ent && posOf(ent);
         if (p) place(ent.name, p.col, p.row, t.checked);
       } else if (t.classList.contains("osd-set")) {
-        setValue(t.dataset.name, Number(t.value));
+        stage(t.dataset.name, Number(t.value));
       }
     });
 
@@ -343,9 +403,12 @@ window.OxiOsd = (function () {
         const was = linked();
         frame = f;
         if (was && !linked()) {
-          // The vehicle may restart (Save) or be gone: unanswered writes
-          // are moot, and a new list is read on return.
+          // The vehicle may restart (Store) or be gone: unanswered writes
+          // are moot, staged values were relative to values that may no
+          // longer hold, and a new list is read on return.
           for (const k of Object.keys(req)) delete req[k];
+          for (const k of Object.keys(pending)) delete pending[k];
+          for (const k of Object.keys(results)) delete results[k];
         }
         if (visible()) render();
       },
