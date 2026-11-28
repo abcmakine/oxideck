@@ -26,7 +26,9 @@
 //! byte (bit 0 gyro, bit 1 accelerometer clipped, the other bits zero) after
 //! `temp_c` in a `BLOCK` IMU item, the events 34 and 35 and the reason 28
 //! (and `ARM_POS_REQ` in the header's parameter table, which needs no
-//! change here). A new version is a new row, a field for what it changed
+//! change here); schema 27 adds the event 37; schema 28 ends the header
+//! with the board's default function of 16 outputs (`u16` each) in place
+//! of the frame positions of 8 (a byte each). A new version is a new row, a field for what it changed
 //! and the read keyed on that field (`docs/log-viewer.md`, "Adding a schema
 //! version").
 //!
@@ -69,11 +71,15 @@ pub struct Layout {
     /// The highest event tag (33 `TiltCutoff`; 35 `HomeSetInAir` from 26;
     /// 37 `ReturnStalled` from 27).
     pub last_event: u8,
+    /// The header ends with the board file's default function of each of
+    /// 16 outputs, `u16` each (`board_functions`, 28), in place of the frame
+    /// positions of 8 outputs, a byte each (`board_positions`, 24..27).
+    pub header_board_functions: bool,
 }
 
 /// The schema versions this reader understands, one row each (read from
 /// Oxipilot's `crates/log` and its book's schema history).
-pub const LAYOUTS: [Layout; 4] = [
+pub const LAYOUTS: [Layout; 5] = [
     Layout {
         schema: 24,
         step_imu_gyro_clipped: false,
@@ -81,6 +87,7 @@ pub const LAYOUTS: [Layout; 4] = [
         block_imu_flags: false,
         last_reason: 27,
         last_event: 33,
+        header_board_functions: false,
     },
     Layout {
         schema: 25,
@@ -89,6 +96,7 @@ pub const LAYOUTS: [Layout; 4] = [
         block_imu_flags: false,
         last_reason: 27,
         last_event: 33,
+        header_board_functions: false,
     },
     Layout {
         schema: 26,
@@ -97,6 +105,7 @@ pub const LAYOUTS: [Layout; 4] = [
         block_imu_flags: true,
         last_reason: 28,
         last_event: 35,
+        header_board_functions: false,
     },
     Layout {
         schema: 27,
@@ -105,6 +114,16 @@ pub const LAYOUTS: [Layout; 4] = [
         block_imu_flags: true,
         last_reason: 28,
         last_event: 37,
+        header_board_functions: false,
+    },
+    Layout {
+        schema: 28,
+        step_imu_gyro_clipped: true,
+        step_imu_accel_clipped: true,
+        block_imu_flags: true,
+        last_reason: 28,
+        last_event: 37,
+        header_board_functions: true,
     },
 ];
 
@@ -537,6 +556,7 @@ fn decode_header(payload: &[u8]) -> R<Header> {
         return Err(Bad::Tag(0));
     }
     let schema = r.u16()?;
+    let lay = layout(schema).ok_or(Bad::Tag(0))?;
     let loop_rate_hz = r.f32()?;
     let rng_seed = r.u64()?;
     // Vehicle: tag 0 = multirotor.
@@ -566,7 +586,11 @@ fn decode_header(payload: &[u8]) -> R<Header> {
     }
     let reset_cause = name(&RESET_CAUSES, r.tag(5)?);
     let board_outputs = r.u8()?;
-    r.arr::<8>()?; // board positions
+    if lay.header_board_functions {
+        r.arr::<32>()?; // board functions, 16 x u16
+    } else {
+        r.arr::<8>()?; // board positions
+    }
     let platform_fault = r.bool()?;
     r.finish()?;
     Ok(Header {

@@ -332,8 +332,10 @@ window.OxiLogView = (function () {
       g.fillStyle = css("--text-faint");
       g.fillText("modes", 8, 16); g.fillText("armed", 8, 31); g.fillText("events", 8, 50);
       // gaps: grey bands under everything; resets: a red line
-      g.fillStyle = GAP_FILL;
+      // (the theme's colour, as the chart lanes draw gaps)
+      g.fillStyle = css("--text-dim"); g.globalAlpha = 0.18;
       for (const q of sum.gaps) g.fillRect(X(q.t0), 2, Math.max(1, X(q.t1) - X(q.t0)), h - 4);
+      g.globalAlpha = 1;
       for (const m of sum.modes) {
         g.fillStyle = modeColor(m.mode);
         g.fillRect(X(m.t0), 7, Math.max(1, X(m.t1) - X(m.t0)), 12);
