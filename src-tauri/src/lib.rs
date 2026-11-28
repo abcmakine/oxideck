@@ -791,6 +791,9 @@ fn motor_test(
     if !(percent.is_finite() && (0.0..=100.0).contains(&percent)) {
         return Err("motor test: throttle must be 0..100 %".into());
     }
+    if !(1..=16).contains(&output) {
+        return Err("motor test: output must be 1..16".into());
+    }
     state.hub().command_tracked(Command::MotorTest {
         output,
         percent,
@@ -820,6 +823,21 @@ fn params(state: tauri::State<'_, AppState>) -> Vec<telemetry::ParamEntry> {
 #[tauri::command(async)]
 fn osd_layout(state: tauri::State<'_, AppState>) -> osd::Layout {
     state.hub().osd_layout()
+}
+
+/// The vehicle's last `COMPONENT_METADATA` (null: none yet).
+#[tauri::command(async)]
+fn component_metadata(state: tauri::State<'_, AppState>) -> Option<telemetry::MetadataRef> {
+    state.hub().component_metadata()
+}
+
+/// Asks the vehicle for its `COMPONENT_METADATA`; resolves with the
+/// command's ticket (the vehicle ACKs `MAV_CMD_REQUEST_MESSAGE`).
+#[tauri::command(async)]
+fn request_component_metadata(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
+    state
+        .hub()
+        .command_tracked(Command::RequestComponentMetadata)
 }
 
 /// Asks component 157 for its list (again).
@@ -1425,6 +1443,8 @@ pub fn run() {
             calibrate_gyro,
             calibrate_accel,
             motor_test,
+            component_metadata,
+            request_component_metadata,
             set_param,
             params,
             osd_layout,

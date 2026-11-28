@@ -523,7 +523,7 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .mframe text.lbl { fill: var(--text-dim); font-size: var(--fs-1); }
 .mframe .mpos.pick { cursor: pointer; }
 .mframe .mpos.pick:hover .rotor { stroke: var(--accent); fill: var(--accent-soft); }
-.mrow { display: grid; grid-template-columns: 48px 104px minmax(120px, 1fr) 100px; gap: 10px; align-items: center;
+.mrow { display: grid; grid-template-columns: 92px 104px minmax(160px, 1fr) 100px auto; gap: 10px; align-items: center;
   padding: 5px 4px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-1); }
 .mrow.mhead { color: var(--text-dim); font-size: var(--fs-1); letter-spacing: .06em; text-transform: uppercase; padding-top: 2px; padding-bottom: 2px; }
 .mrow.last { background: var(--bg-2); }
@@ -537,6 +537,15 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .mthr { display: flex; gap: 8px; align-items: center; font-size: var(--fs-1); margin: 6px 0; }
 .mthr input[type=range] { flex: 1; accent-color: var(--accent); }
 .mbad { color: var(--bad-fg); font-size: var(--fs-1); margin: 6px 0; }
+/* Actuators (ADR-0048 AO7): metadata line, timer group header, duplicate motor. */
+.mmeta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: var(--fs-1); margin: 6px var(--sp-3) 6px var(--sp-4); }
+.mmeta > span { color: var(--text-dim); }
+.mmeta b.good { color: var(--good-fg, var(--text)); }
+.mmeta b.warn { color: var(--warn-fg, var(--text)); }
+.mgroup { margin: 10px var(--sp-3) 2px var(--sp-4); padding-top: 6px; border-top: var(--rule) solid var(--line); font-size: var(--fs-1); }
+.mgroup small { display: block; color: var(--text-dim); }
+.mrow small { color: var(--text-dim); font-weight: normal; }
+.mdup { color: var(--bad-fg); font-size: var(--fs-1); }
 .modepos { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: center; padding: 2px 10px 2px 16px; border-radius: var(--radius); }
 .modepos.live { background: var(--ok-bg); outline: var(--rule) solid var(--ok); }
 

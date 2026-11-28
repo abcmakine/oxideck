@@ -200,6 +200,17 @@ window.OxiBridge = (function () {
       if (!hasTauri) return "Motor test needs the OxiDeck app and MAVLink";
       return tracked("motor_test", { output, percent, timeoutS });
     },
+    // Actuator metadata (Oxipilot ADR-0048): the vehicle's last
+    // COMPONENT_METADATA answer ({ file_crc, uri, time_boot_ms } or null),
+    // and asking for it (MAV_CMD_REQUEST_MESSAGE 397; null when accepted).
+    async componentMetadata() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("component_metadata"); } catch (e) { return null; }
+    },
+    async requestComponentMetadata() {
+      if (!hasTauri) return "Needs the OxiDeck app and MAVLink";
+      return tracked("request_component_metadata");
+    },
     async setParam(name, value) {
       if (!hasTauri) return "No parameters in the browser page";
       try { await tauri.core.invoke("set_param", { name, value }); return null; } catch (e) { return String(e); }

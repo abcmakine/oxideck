@@ -284,23 +284,97 @@ window.OxiVehicle = (function () {
       }
       if (bad || Math.abs(sx) > 1e-4 || Math.abs(sy) > 1e-4 || sp !== 0) frameErrors.push(name);
     }
+    // The actuator metadata of the vehicle's image (js/actuators.js,
+    // ADR-0048 AO7): the output groups, the functions and the frame presets.
+    // Without it (firmware before AO1, files not loaded) the card uses
+    // OxiDeck's own FRAMES and outputs OUT1..OUT8, as before.
+    const OA = window.OxiActuators;
+    let meta = null;          // OxiActuators model, or null
+    let metaCrc = 0;          // CRC of the actuators.json in use
+    let metaRef = null;       // the vehicle's COMPONENT_METADATA answer
+    let metaWhy = "";         // why there is no model
+    let metaMsg = "";         // outcome of the last load / ask
+    let metaAsked = false;    // asked on this link
+    function updateMeta(ref) {
+      metaRef = ref || null;
+      const r = OA.resolve(metaRef);
+      meta = r.model || null;
+      metaCrc = r.crc || 0;
+      metaWhy = r.why || "";
+    }
+    async function pollMeta() {
+      if (!linked()) { metaAsked = false; return; }
+      const ref = await window.OxiBridge.componentMetadata();
+      if (!ref && !metaAsked) {
+        metaAsked = true;
+        const err = await window.OxiBridge.requestComponentMetadata();
+        if (err) metaMsg = "COMPONENT_METADATA not answered: " + err + " (firmware before ADR-0048 AO1?)";
+      }
+      const before = JSON.stringify([metaRef, metaCrc, metaWhy]);
+      updateMeta(ref);
+      if (JSON.stringify([metaRef, metaCrc, metaWhy]) !== before) { key = ""; render(); }
+    }
+    setInterval(() => { if (section === "motors" && pageShown()) pollMeta(); }, 1000);
+
     // The frame the vehicle flies: FRAME_TYPE as stored (a change applies
     // after the restart that saving causes).
-    const frameCode = () => { const f = params.FRAME_TYPE; return f >= 0 && f < FRAMES.length ? f : 0; };
+    const frameCode = () => {
+      const f = params.FRAME_TYPE;
+      if (meta && meta.frames[f]) return f;
+      return f >= 0 && f < FRAMES.length ? f : 0;
+    };
+    // [value, label] of every frame the select offers.
+    const frameList = () => (meta && Object.keys(meta.frames).length
+      ? Object.entries(meta.frames).map(([v, f]) => [Number(v), f.label])
+      : FRAMES.map(([name], i) => [i, name]));
+    // A rotor's place in words, for a geometry OxiDeck's table does not name.
+    function placeName(fwd, right) {
+      const fb = fwd > 0.2 ? "Front" : fwd < -0.2 ? "Rear" : "";
+      const lr = right > 0.2 ? "right" : right < -0.2 ? "left" : "";
+      return fb && lr ? fb + " " + lr : fb || (lr ? lr[0].toUpperCase() + lr.slice(1) : "Centre");
+    }
+    // [name, forward, right, spin] of the frame's rotors, in motor order:
+    // the metadata's (mixer_v1, the board's spin applied) when it has the
+    // frame, else OxiDeck's table. A rotor in the same place keeps the
+    // table's name.
+    function rotors() {
+      const own = FRAMES[frameCode()] ? FRAMES[frameCode()][1] : [];
+      const m = meta && meta.frames[frameCode()];
+      if (!m) return own;
+      return m.rotors.map((r, i) => {
+        const o = own[i];
+        const same = o && Math.abs(o[1] - r.forward) < 1e-3 && Math.abs(o[2] - r.right) < 1e-3;
+        return [same ? o[0] : placeName(r.forward, r.right), r.forward, r.right, r.spin];
+      });
+    }
     // [code 1.., name, x, y, spin] for the picture.
     function positions() {
-      const motors = FRAMES[frameCode()][1];
+      const motors = rotors();
       const R = motors.length > 4 ? 105 : 95;
       return motors.map(([name, fwd, right, dir], i) => [i + 1, name, 160 + right * R, 150 - fwd * R, dir]);
     }
     // OUTn_FUNC = -1 means the board file's motor order, which OxiDeck cannot
-    // read. The picture assumes Betaflight's printed numbering for quad X (M1
-    // rear right, M2 front right, M3 rear left, M4 front left) and output n
-    // = motor n for the other frames; a board whose file says otherwise is
-    // found out by the motor test, which writes explicit positions.
-    const defaultOut = (k) => (frameCode() === 0 ? [4, 1, 2, 3][k - 1] || 0 : k <= FRAMES[frameCode()][1].length ? k : 0);
+    // read (the metadata has the outputs but not the board file's
+    // `positions`). The picture assumes Betaflight's printed numbering for
+    // quad X (M1 rear right, M2 front right, M3 rear left, M4 front left)
+    // and motor pin n = motor n for the other frames; a servo pin has no
+    // motor. A board whose file says otherwise is found out by the motor
+    // test, which writes explicit positions.
+    function defaultOut(k) {
+      let n = k;
+      if (meta) {
+        const motorPins = meta.groups.flatMap((g) => g.channels).filter((c) => c.group === "motor").map((c) => c.output).sort((a, b) => a - b);
+        n = motorPins.indexOf(k) + 1;
+        if (n < 1) return 0;
+      }
+      const count = rotors().length;
+      return frameCode() === 0 && count === 4 ? [4, 1, 2, 3][n - 1] || 0 : n <= count ? n : 0;
+    }
     let propsOff = false;     // the safety switch; reset when the section is left
-    let throttlePct = 5;
+    let propsConfirmed = false; // "propellers off" confirmed once this session
+    const THR_CAPS = [8, 15, 25];
+    let throttleCap = 8;      // the slider's top, percent
+    let throttlePct = 8;
     let spinning = 0;         // output being spun (1-based), 0 none
     let spinTimer = null;
     let lastSpun = 0;         // output spun last: the picture assigns it on click
@@ -310,10 +384,19 @@ window.OxiVehicle = (function () {
     const outCode = (k) => { const v = val("OUT" + k + "_FUNC"); return v === -1 ? defaultOut(k) : v; };
 
     function motorOutputs() {
+      if (meta) {
+        return meta.groups.flatMap((g) => g.channels.map((c) => c.output)).filter((k) => ("OUT" + k + "_FUNC") in params);
+      }
       const m = Math.max(4, FRAMES[frameCode()][1].length);
       const n = [1, 2, 3, 4, 5, 6, 7, 8].filter((k) => k <= m || params["OUT" + k + "_FUNC"] > 0);
       return n.filter((k) => ("OUT" + k + "_FUNC") in params);
     }
+    // The metadata's name for output k ("PA8", "AUX1"), "" without it.
+    const outLabel = (k) => {
+      if (!meta) return "";
+      for (const g of meta.groups) for (const c of g.channels) if (c.output === k) return c.label;
+      return "";
+    };
 
     // Picture of the frame, seen from above, nose up. Each motor shows the
     // output(s) driving it above the rotor and the expected spin inside.
@@ -337,39 +420,85 @@ window.OxiVehicle = (function () {
         g += '<path class="dir" d="M' + sx + " " + sy + " A" + r + " " + r + " 0 1 " + (cw ? 1 : 0) + " " + ex + " " + ey + '"/>';
         // Both arcs end on the side moving upwards: an upward arrow head.
         g += '<path class="dirhead" d="M' + (ex - 6) + " " + (ey + 8) + "L" + ex + " " + ey + "L" + (ex + 6) + " " + (ey + 8) + '"/>';
-        g += '<text class="out" x="' + x + '" y="' + (y - rr - 10) + '">' + (outs.length ? outs.map((k) => "M" + k).join(" + ") : "no output") + "</text>";
-        g += '<text class="lbl" x="' + x + '" y="' + (y + rr + 12) + '">' + esc(name) + " · " + (cw ? "CW" : "CCW") + "</text>";
+        g += '<text class="out" x="' + x + '" y="' + (y - rr - 10) + '">' + (outs.length ? outs.map((k) => "OUT" + k).join(" + ") : "no output") + "</text>";
+        g += '<text class="lbl" x="' + x + '" y="' + (y + rr + 12) + '">' + code + " " + esc(name) + " · " + (cw ? "CW" : "CCW") + "</text>";
         g += "</g>";
       }
       return g + "</svg>";
     }
 
+    // Where the card's outputs and frames come from (ADR-0048 AO7).
+    function metaBlock() {
+      let h = '<div class="mmeta"><span>Output metadata</span>';
+      if (meta) {
+        h += '<b class="good">actuators.json of ' + esc(meta.board.name || meta.board.uid || "the board") + " (CRC " + OA.hex(metaCrc) + ")</b>";
+      } else {
+        h += '<b class="' + (metaRef ? "warn" : "na") + '">' + esc(metaWhy || "not asked yet") + "</b>";
+      }
+      h += '<button class="btn" id="m-meta-load" title="Pick general.json and actuators.json, written beside the firmware by its build">Load metadata files</button>' +
+        '<button class="btn" id="m-meta-ask"' + (linked() ? "" : " disabled") + ' title="Send MAV_CMD_REQUEST_MESSAGE for COMPONENT_METADATA (397)">Ask the vehicle again</button>' +
+        '<input type="file" id="m-meta-file" accept=".json,application/json" multiple hidden></div>';
+      if (metaMsg) h += '<div class="pnote">' + esc(metaMsg) + "</div>";
+      if (!meta) h += "<div class=\"pnote\">Without the metadata the card shows OxiDeck's own frame tables and outputs OUT1..OUT8, as before ADR-0048.</div>";
+      return h;
+    }
+
+    // One output row: test button, function, direction.
+    function outRow(k, pos, rev, canSpin, dup) {
+      const name = "OUT" + k + "_FUNC";
+      const raw = val(name);
+      const cur = outCode(k);
+      const posName = (c) => (pos.find(([p]) => p === c) || [0, ""])[1];
+      let opts = "";
+      const fns = meta ? meta.functions : [[-1, "Board default"], [0, "None"]].concat(pos.map(([c]) => [c, "Motor " + c]));
+      for (const [code, label] of fns) {
+        let text = label;
+        if (code === -1) text += defaultOut(k) > 0 ? " (picture assumes motor " + defaultOut(k) + " " + posName(defaultOut(k)) + ")" : " (no motor)";
+        else if (code > 0 && code <= 12) {
+          if (!posName(code) && raw !== code) continue;   // not a rotor of this frame
+          text += posName(code) ? " · " + posName(code) : " · not in this frame";
+        }
+        opts += '<option value="' + code + '"' + (raw === code ? " selected" : "") + ">" + esc(text) + "</option>";
+      }
+      const lbl = outLabel(k);
+      return '<div class="mrow' + (lastSpun === k ? " last" : "") + '"><b>OUT' + k + (lbl ? " <small>" + esc(lbl) + "</small>" : "") + mark(name) + "</b>" +
+        '<button class="spinbtn' + (spinning === k ? " on" : "") + '" data-out="' + k + '"' + (canSpin ? "" : " disabled") + ">Hold to spin</button>" +
+        '<select class="mselect" data-out="' + k + '" data-name="' + name + '">' + opts + "</select>" +
+        (k <= 8 ? '<label class="mrev"><input type="checkbox" class="revbox" data-bit="' + (k - 1) + '"' + (rev & (1 << (k - 1)) ? " checked" : "") + "> reversed</label>"
+          : '<span class="na">no MOT_REV bit</span>') +
+        (dup && cur > 0 ? '<span class="mdup">motor ' + cur + " also on " + dup + "</span>" : "") + "</div>";
+    }
+
     function motors() {
       if (!("OUT1_FUNC" in params)) {
-        return row("Motors", NA("no OUTn_FUNC from the vehicle (firmware before ADR-0015, or parameters still loading)"));
+        return metaBlock() + row("Outputs", NA("no OUTn_FUNC from the vehicle (firmware before ADR-0015, or parameters still loading)"));
+      }
+      if (frameErrors.length) {
+        return row("Actuators", "frame table error in this OxiDeck build (" + frameErrors.join(", ") + "): motor setup disabled", "bad");
       }
       const outs = motorOutputs();
       const byPos = {};
       for (const k of outs) { const c = outCode(k); (byPos[c] = byPos[c] || []).push(k); }
       const pos = positions();
-      const bad = pos.filter(([c]) => (byPos[c] || []).length !== 1).map(([, n]) => n);
+      const bad = pos.filter(([c]) => (byPos[c] || []).length !== 1).map(([c, n]) => c + " " + n);
       const rev = val("MOT_REV") || 0;
-      let h = '<div class="mwarn"><b>Remove the propellers.</b> The test spins one motor while the vehicle is disarmed, for as long as you hold its button. A motor with a propeller can cut you or throw the vehicle.' +
+      const armed = linked() && !!frame.armed;
+      const canSpin = propsOff && linked() && !armed;
+      let h = metaBlock();
+      h += '<div class="mwarn"><b>Remove the propellers.</b> The test spins one motor while the vehicle is disarmed, for as long as you hold its button. A motor with a propeller can cut you or throw the vehicle.' +
         '<label><input type="checkbox" id="m-props"' + (propsOff ? " checked" : "") + "> Propellers are removed, I take responsibility</label></div>";
-      if (frameErrors.length) {
-        return row("Motors", "frame table error in this OxiDeck build (" + frameErrors.join(", ") + "): motor setup disabled", "bad");
-      }
+      if (armed) h += '<div class="mbad"><b>The vehicle is armed.</b> The motor test is refused while armed; disarm first.</div>';
       const fcur = val("FRAME_TYPE") >= 0 ? val("FRAME_TYPE") : 0;
       let fopts = "";
-      FRAMES.forEach(([name], i) => { fopts += '<option value="' + i + '"' + (fcur === i ? " selected" : "") + ">" + name + "</option>"; });
+      frameList().forEach(([i, name]) => { fopts += '<option value="' + i + '"' + (fcur === i ? " selected" : "") + ">" + esc(name) + "</option>"; });
       h += '<div class="mthr"><span>Frame' + mark("FRAME_TYPE") + '</span><select id="m-frame" class="mselect-frame">' + fopts + "</select>" +
-        (unsaved.has("FRAME_TYPE") ? "<span>applies after <i>Store and restart</i></span>" : "") + "</div>";
-      h += '<ol class="msteps"><li>Hold an output\'s button below and watch which motor turns.</li>' +
-        "<li>Click that motor in the picture" + (lastSpun ? " (now: <b>M" + lastSpun + "</b>)" : "") + ".</li>" +
-        "<li>If it turned against the arrow, tick <i>reversed</i>. <i>Save</i> sends the changes (test again to check them), <i>Store and restart</i> keeps them. <i>Reversed</i> only acts on outputs that carry digital ESC commands; on brushed outputs it does nothing and the board file states the spin.</li></ol>";
+        (meta && meta.frames[frameCode()] ? "<span>geometry from the vehicle's metadata</span>" : "<span>geometry from OxiDeck's own table</span>") + "</div>";
+      h += "<ol class=\"msteps\"><li>Hold an output's button below and watch which motor turns.</li>" +
+        "<li>Click that motor in the picture" + (lastSpun ? " (now: <b>OUT" + lastSpun + "</b>)" : "") + ", or pick its function in the list.</li>" +
+        "<li>If it turned against the arrow, tick <i>reversed</i>. <i>Save and reboot</i> writes the changes, stores them and restarts the vehicle: functions and the frame apply at the next boot. Test again afterwards. <i>Reversed</i> only acts on outputs that carry digital ESC commands; on brushed outputs it does nothing and the board file states the spin.</li></ol>";
       h += frameSvg(byPos);
       if (outs.some((k) => val("OUT" + k + "_FUNC") === -1)) {
-        h += '<div class="pnote">An output set to -1 follows the motor order in the board file, which OxiDeck cannot read: the picture shows its guess for those. ' +
+        h += '<div class="pnote">An output set to -1 (board default) follows the motor order in the board file, which the metadata does not carry: the picture assumes the common Betaflight numbering for quad X (output n = motor n for the other frames). ' +
           "Hold an output's button and click the motor that turned; that writes the position explicitly.</div>";
       }
       if (bad.length) h += '<div class="mbad">Arming is refused until each motor has exactly one output: ' + esc(bad.join(", ")) + ".</div>";
@@ -377,32 +506,34 @@ window.OxiVehicle = (function () {
       // armed: move the sticks and watch which motors answer.
       if (linked() && frame.motor_out && frame.motor_out.some((u) => u > 0)) {
         h += '<div class="rcbars">';
-        for (const k of outs) {
+        for (const k of outs.filter((j) => j <= 8)) {
           const us = frame.motor_out[k - 1] || 0;
           const pct = Math.max(0, Math.min(100, (us - 1000) / 10));
-          const posName = (positions().find(([c]) => c === outCode(k)) || [0, "no motor"])[1];
-          h += '<div class="rcbar"><span class="rcn">M' + k + " " + esc(posName) + '</span><span class="rct"><i style="width:' +
+          const pn = (pos.find(([c]) => c === outCode(k)) || [0, "no motor"])[1];
+          h += '<div class="rcbar"><span class="rcn">OUT' + k + " " + esc(pn) + '</span><span class="rct"><i style="width:' +
             pct.toFixed(0) + '%"></i></span><b>' + (us > 0 ? pct.toFixed(0) + " %" : "-") + "</b></div>";
         }
         h += "</div>";
       }
-      h += '<div class="mthr"><span>Test throttle</span><input type="range" id="m-thr" min="1" max="100" value="' + throttlePct +
-        '"' + (propsOff ? "" : " disabled") + '><b id="m-thr-v">' + throttlePct + " %</b></div>";
-      h += '<div class="mrow mhead"><span>Output</span><span>Test</span><span>Motor</span><span>Direction' + mark("MOT_REV") + "</span></div>";
-      for (const k of outs) {
-        const name = "OUT" + k + "_FUNC";
-        const cur = outCode(k);
-        let opts = '<option value="0"' + (cur === 0 ? " selected" : "") + ">No motor</option>";
-        for (const [code, label] of pos) {
-          opts += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + esc(label) + "</option>";
+      let copts = "";
+      for (const c of THR_CAPS) copts += '<option value="' + c + '"' + (c === throttleCap ? " selected" : "") + ">limit " + c + " %</option>";
+      h += '<div class="mthr"><span>Test throttle</span><input type="range" id="m-thr" min="1" max="' + throttleCap + '" value="' + throttlePct +
+        '"' + (canSpin ? "" : " disabled") + '><b id="m-thr-v">' + throttlePct + ' %</b><select id="m-cap" title="Highest test throttle">' + copts + "</select></div>";
+      h += '<div class="mrow mhead"><span>Output</span><span>Test</span><span>Function</span><span>Direction' + mark("MOT_REV") + "</span></div>";
+      const dupOf = (k) => { const c = outCode(k); return (byPos[c] || []).filter((j) => j !== k).map((j) => "OUT" + j).join(", "); };
+      if (meta) {
+        for (const g of meta.groups) {
+          const gouts = g.channels.map((c) => c.output).filter((k) => outs.includes(k));
+          h += '<div class="mgroup"><b>' + esc(g.label) + "</b> <span>" + esc(OA.protoName(g.protocol)) + (g.bidirectional ? ", bidirectional capable" : "") +
+            "</span> <small>all outputs of a group share its protocol and rate" + (g.protocols.length ? " (the timer can run " + esc(g.protocols.map(OA.protoName).join(", ")) + ")" : "") + "</small></div>";
+          if (!gouts.length) h += '<div class="pnote">No OUTn_FUNC parameter for these outputs.</div>';
+          for (const k of gouts) h += outRow(k, pos, rev, canSpin, dupOf(k));
         }
-        h += '<div class="mrow' + (lastSpun === k ? " last" : "") + '"><b>M' + k + mark(name) + "</b>" +
-          '<button class="spinbtn' + (spinning === k ? " on" : "") + '" data-out="' + k + '"' + (propsOff ? "" : " disabled") + ">Hold to spin</button>" +
-          '<select class="mselect" data-name="' + name + '">' + opts + "</select>" +
-          '<label class="mrev"><input type="checkbox" class="revbox" data-bit="' + (k - 1) + '"' + (rev & (1 << (k - 1)) ? " checked" : "") + "> reversed</label></div>";
+      } else {
+        for (const k of outs) h += outRow(k, pos, rev, canSpin, dupOf(k));
       }
       h += cardBar("vh-motors") + liveSave();
-      h += '<div class="pnote">Changes are sent with <i>Save</i>; the vehicle applies them at once, so the next test shows them. <i>Store and restart</i> keeps them across a restart. The direction goes to the ESCs as DShot commands; nothing is written into the ESCs. ' +
+      h += '<div class="pnote">The motor test sends MAV_CMD_DO_MOTOR_TEST for the output (1-based, board order) at the test throttle, again every 250 ms while the button is held (each lasts 0.5 s), and 0 % when it is let go. The direction goes to the ESCs as DShot commands; nothing is written into the ESCs. ' +
         (motorMsg ? esc(motorMsg) : "") + "</div>";
       return h;
     }
@@ -431,11 +562,12 @@ window.OxiVehicle = (function () {
       "vh-modes": (n) => /^RC_(ARM|MODE|RTL|KILL)_CH$|^RC_MAP_|^RC_MODE\d$/.test(n),
       "vh-rates": (n) => /^ACRO_/.test(n),
       "vh-tuning": (n) => TUNING_FIELDS.some(([f]) => f === n),
-      "vh-motors": (n) => /^(FRAME_TYPE|MOT_REV|OUT\d_FUNC)$/.test(n),
+      "vh-motors": (n) => /^(FRAME_TYPE|MOT_REV|OUT\d+_FUNC)$/.test(n),
       "vh-vtx": (n) => /^VTX_/.test(n),
     };
     // Applied only at the next boot: Save also stores, and the vehicle restarts.
-    const REBOOT_CARDS = { "vh-ports": true, "vh-rcproto": true };
+    // OUTn_FUNC and FRAME_TYPE apply at the next boot (ADR-0048 3.3 rule 2).
+    const REBOOT_CARDS = { "vh-ports": true, "vh-rcproto": true, "vh-motors": true };
     const updatesOf = (name) => { const p = plist.find((x) => x.name === name); return p ? p.updates || 0 : 0; };
     const same = CS.same;
     // Stages a value; one equal to the vehicle's is no change.
@@ -458,6 +590,7 @@ window.OxiVehicle = (function () {
     const cardBar = (id) => CS.barHtml({
       id, n: cardPending(id).length, bad: cardErrors(id).length, busy: !!busyCard[id], linked: linked(),
       label: REBOOT_CARDS[id] ? "Save and reboot" : "Save", msg: cardMsg[id],
+      why: id === "vh-motors" && linked() && frame.armed ? "Disarm first: the vehicle refuses these while armed" : "",
     });
     async function saveCard(id) {
       const names = cardPending(id);
@@ -540,7 +673,8 @@ window.OxiVehicle = (function () {
       // Staged as an explicit position: the board default is never kept
       // implicit once the user has checked the motors.
       const set = (n, v) => stage("OUT" + n + "_FUNC", v);
-      for (const j of motorOutputs()) if (j !== k && outCode(j) === pos) set(j, old);
+      // A motor taken from another output: that one gets k's old motor.
+      if (pos > 0) for (const j of motorOutputs()) if (j !== k && outCode(j) === pos) set(j, old);
       set(k, pos);
       key = "";
       render();
@@ -548,11 +682,12 @@ window.OxiVehicle = (function () {
 
     async function spinSend() {
       if (!spinning) return;
+      if (!linked() || frame.armed) { motorMsg = linked() ? "Stopped: the vehicle armed" : "Stopped: no link to the vehicle"; stopSpin(); return; }
       const err = await window.OxiBridge.motorTest(spinning, throttlePct, 0.5);
       if (err) { motorMsg = err; stopSpin(); }
     }
     function startSpin(k) {
-      if (!propsOff || spinning) return;
+      if (!propsOff || spinning || !linked() || frame.armed) return;
       spinning = k;
       lastSpun = k;
       motorMsg = "";
@@ -646,6 +781,16 @@ window.OxiVehicle = (function () {
         render();
         return;
       }
+      if (e.target && e.target.id === "m-meta-load") { const f = document.getElementById("m-meta-file"); if (f) f.click(); return; }
+      if (e.target && e.target.id === "m-meta-ask") {
+        metaMsg = "asking the vehicle...";
+        key = ""; render();
+        const err = await window.OxiBridge.requestComponentMetadata();
+        metaMsg = err ? "COMPONENT_METADATA not answered: " + err : "the vehicle answered";
+        await pollMeta();
+        key = ""; render();
+        return;
+      }
       const g = e.target.closest && e.target.closest(".mpos.pick");
       if (g && lastSpun) assignMotor(lastSpun, Number(g.dataset.pos));
     });
@@ -656,11 +801,42 @@ window.OxiVehicle = (function () {
         if (lbl) lbl.textContent = throttlePct + " %";
       }
     });
-    document.addEventListener("change", (e) => {
+    document.addEventListener("change", async (e) => {
       const t = e.target;
-      if (t.id === "m-props") { propsOff = t.checked; if (!propsOff) { stopSpin(); lastSpun = 0; } key = ""; render(); }
+      if (t.id === "m-props") {
+        let on = t.checked;
+        if (on && !propsConfirmed) {
+          // Once per OxiDeck session, before the first spin: a dialog that
+          // names the danger (MIL-STD-1472H 5.1.2.1.6, 5.16.4).
+          t.checked = false;
+          const ok = window.OxiDialog && await window.OxiDialog.confirm({
+            title: "PROPELLERS OFF?",
+            text: "The motor test spins a motor of the disarmed vehicle while you hold its button. A propeller on a spinning motor can cut you or throw the vehicle. Remove every propeller before you go on.",
+            rows: [["Vehicle", linked() ? (frame.armed ? "ARMED: the test is refused" : "disarmed") : "no link", linked() && !frame.armed ? "" : "warn"],
+              ["Test throttle", "at most " + throttleCap + " %, " + throttlePct + " % now"]],
+            confirm: "All propellers are off", danger: true,
+          });
+          if (!ok) { key = ""; render(); return; }
+          propsConfirmed = true;
+        }
+        propsOff = on;
+        if (!propsOff) { stopSpin(); lastSpun = 0; }
+        key = ""; shownHtml["vh-motors"] = null; render();
+      }
+      if (t.id === "m-cap") {
+        throttleCap = Number(t.value);
+        throttlePct = Math.min(throttlePct, throttleCap);
+        key = ""; render();
+      }
+      if (t.id === "m-meta-file" && t.files && t.files.length) {
+        const got = await OA.addFileList(t.files);
+        metaMsg = got.map((g) => g.name + ": " + g.kind + " (CRC " + OA.hex(g.crc) + ")").join("; ");
+        t.value = "";
+        updateMeta(metaRef);
+        key = ""; render();
+      }
       if (t.id === "m-frame") { stage("FRAME_TYPE", Number(t.value)); key = ""; render(); }
-      if (t.classList && t.classList.contains("mselect")) assignMotor(Number(t.dataset.name.slice(3, 4)), Number(t.value));
+      if (t.classList && t.classList.contains("mselect")) assignMotor(Number(t.dataset.out), Number(t.value));
       if (t.classList && t.classList.contains("revbox")) {
         const bit = 1 << Number(t.dataset.bit);
         const cur = val("MOT_REV") || 0;
@@ -1213,7 +1389,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not

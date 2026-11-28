@@ -75,7 +75,8 @@ use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::telemetry::FlyStatus;
 use crate::telemetry::{
     AckOutcome, Command, CommandResult, ComponentParams, ComponentState, Event, EventKind,
-    FlightMode, FlightPhase, LinkState, ParamEntry, StatusText, TelemetryFrame, TelemetrySource,
+    FlightMode, FlightPhase, LinkState, MetadataRef, ParamEntry, StatusText, TelemetryFrame,
+    TelemetrySource,
 };
 use crate::traffic::{AdsbReport, AltDatum, OwnShip, TrafficTable};
 use crate::vehicle_logs::{LogClient, LogCommand, LogPhase, LogStatus};
@@ -458,6 +459,8 @@ pub struct MavlinkState {
     logs: LogClient,
     /// Air traffic from `ADSB_VEHICLE`.
     traffic: TrafficTable,
+    /// The vehicle's last `COMPONENT_METADATA`.
+    metadata: Option<MetadataRef>,
 }
 
 /// Most STATUSTEXT kinds remembered.
@@ -508,7 +511,13 @@ impl MavlinkState {
             preflight: Preflight::new(),
             logs: LogClient::default(),
             traffic: TrafficTable::new(),
+            metadata: None,
         }
+    }
+
+    /// The vehicle's last `COMPONENT_METADATA` (general file URI and CRC).
+    pub fn component_metadata(&self) -> Option<&MetadataRef> {
+        self.metadata.as_ref()
     }
 
     /// Air traffic received so far.
@@ -989,6 +998,27 @@ impl MavlinkState {
                     g.satellites_visible
                 };
             }
+            MavMessage::COMPONENT_METADATA(m) => {
+                let raw: [u8; 100] = m.uri.into();
+                let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+                let r = MetadataRef {
+                    file_crc: m.file_crc,
+                    uri: String::from_utf8_lossy(&raw[..end]).into_owned(),
+                    time_boot_ms: m.time_boot_ms,
+                };
+                if self.metadata.as_ref() != Some(&r) {
+                    self.push(
+                        now_us,
+                        EventKind::Link,
+                        format!(
+                            "Vehicle metadata: {} (CRC {:08x})",
+                            if r.uri.is_empty() { "no URI" } else { &r.uri },
+                            r.file_crc
+                        ),
+                    );
+                }
+                self.metadata = Some(r);
+            }
             MavMessage::LOG_ENTRY(e) => self.logs.on_entry(now_us, e),
             MavMessage::LOG_DATA(d) => self.logs.on_data(now_us, d),
             _ => {}
@@ -1383,6 +1413,17 @@ pub fn motor_test(target: (u8, u8), output: u8, percent: f32, timeout_s: f32) ->
         param5: 1.0,
         param6: 2.0,
         command: MavCmd::MAV_CMD_DO_MOTOR_TEST,
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
+/// `MAV_CMD_REQUEST_MESSAGE` for `COMPONENT_METADATA` (param1 397).
+pub fn request_component_metadata(target: (u8, u8)) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: 397.0,
+        command: MavCmd::MAV_CMD_REQUEST_MESSAGE,
         target_system: target.0,
         target_component: target.1,
         ..COMMAND_LONG_DATA::DEFAULT
@@ -2160,6 +2201,7 @@ fn command_label(cmd: &Command) -> String {
         Command::MotorTest {
             output, percent, ..
         } => format!("motor test M{output} {percent:.0} %"),
+        Command::RequestComponentMetadata => "read the component metadata".into(),
         Command::SetParam { name, value } => format!("set {name} = {value}"),
         Command::RequestComponentParams(c) => format!("read the parameters of component {c}"),
         Command::SetComponentParam {
@@ -2242,6 +2284,10 @@ impl TelemetrySource for MavlinkSource {
 
     fn params(&self) -> Vec<ParamEntry> {
         self.state.params()
+    }
+
+    fn component_metadata(&self) -> Option<MetadataRef> {
+        self.state.component_metadata().cloned()
     }
 
     fn component_params(&self, component: u8) -> Option<ComponentParams> {
@@ -2430,7 +2476,16 @@ impl TelemetrySource for MavlinkSource {
                 output,
                 percent,
                 timeout_s,
-            } => need().map(|t| motor_test(t, *output, *percent, *timeout_s)),
+            } => {
+                // Never spin a motor of an armed vehicle (ADR-0048 3.3 rule
+                // 4); the stop (0 %) always goes out.
+                if self.state.frame.armed && *percent > 0.0 {
+                    Err("motor test refused: the vehicle is armed".into())
+                } else {
+                    need().map(|t| motor_test(t, *output, *percent, *timeout_s))
+                }
+            }
+            Command::RequestComponentMetadata => need().map(request_component_metadata),
             Command::RequestParams => need().map(|(s, c)| {
                 MavMessage::PARAM_REQUEST_LIST(PARAM_REQUEST_LIST_DATA {
                     target_system: s,
