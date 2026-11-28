@@ -329,6 +329,20 @@ pub enum ComponentState {
     Complete,
 }
 
+/// What the vehicle's `COMPONENT_METADATA` (#397) said: the general
+/// metadata file's URI and CRC-32. The file itself is not served by the
+/// vehicle (Oxipilot ADR-0048 section 4): the ground station finds it by
+/// this CRC among the files it was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MetadataRef {
+    /// CRC-32 of the general file.
+    pub file_crc: u32,
+    /// Its URI (Oxipilot: `general.json`).
+    pub uri: String,
+    /// The vehicle's `time_boot_ms` in the message.
+    pub time_boot_ms: u32,
+}
+
 /// The parameters of one MAVLink component of the vehicle, kept apart from
 /// every other component's (indices are per component).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -475,6 +489,11 @@ pub enum Command {
         /// How long this command lasts, s (the vehicle caps it at 3 s).
         timeout_s: f32,
     },
+    /// Ask the autopilot for its `COMPONENT_METADATA` (#397) with
+    /// `MAV_CMD_REQUEST_MESSAGE` param1 397: the URI and CRC-32 of its
+    /// general metadata file (Oxipilot ADR-0048 AO1), which names the
+    /// `actuators.json` of its image.
+    RequestComponentMetadata,
     /// Change a parameter of the autopilot; the vehicle answers with the
     /// value in effect.
     SetParam {
@@ -551,6 +570,11 @@ pub trait TelemetrySource: Send {
     /// The parameters of another component of the vehicle (`None`: this
     /// source has no vehicle components).
     fn component_params(&self, _component: u8) -> Option<ComponentParams> {
+        None
+    }
+    /// The vehicle's last `COMPONENT_METADATA` answer (`None`: none yet, or
+    /// a source without a vehicle).
+    fn component_metadata(&self) -> Option<MetadataRef> {
         None
     }
     /// Ticket of the command the last successful [`command`](Self::command)

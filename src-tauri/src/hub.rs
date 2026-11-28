@@ -182,6 +182,11 @@ impl Hub {
         self.source.component_params(component)
     }
 
+    /// The vehicle's last `COMPONENT_METADATA` (general file URI and CRC).
+    pub fn component_metadata(&self) -> Option<crate::telemetry::MetadataRef> {
+        self.source.component_metadata()
+    }
+
     /// The vehicle's OSD settings (component 157), decoded.
     pub fn osd_layout(&self) -> crate::osd::Layout {
         crate::osd::layout(self.component_params(crate::osd::COMPONENT).as_ref())

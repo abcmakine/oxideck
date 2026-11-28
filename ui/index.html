@@ -20,7 +20,7 @@
     <nav id="tabs">
       <!-- In the order a pilot works: set the vehicle up, plan, fly, look
            back. FLY is the start view. -->
-      <button class="tab" data-tab="vehicle" title="Set the vehicle up: sensors, radio, flight modes, motors, safety, parameters">SETUP</button>
+      <button class="tab" data-tab="vehicle" title="Set the vehicle up: sensors, radio, flight modes, actuators, safety, parameters">SETUP</button>
       <button class="tab" data-tab="mission" title="Plan the flight: mission items and checks">PLAN</button>
       <button class="tab active" data-tab="flight" title="Fly and watch: arm, take off, modes, land">FLY</button>
       <button class="tab" data-tab="log" title="Look back: flight logs from a file or from the vehicle">ANALYZE</button>
@@ -427,6 +427,12 @@
             <button class="rbtn" id="btn-abbrev" title="What the short names on the screen stand for"><i class="ic ic-folder"></i><span>Abbreviations</span></button>
         </div>
       </section>
+      <section class="card setcard">
+        <div class="panel-head">DEVELOPER</div>
+        <div class="card-body setfields">
+            <label class="rfield" title="Shows tools for firmware development: on SETUP > Actuators, where the output metadata comes from, loading its files by hand and asking the vehicle again"><input type="checkbox" id="opt-dev"> Developer tools</label>
+        </div>
+      </section>
     </div>
   </main>
 
@@ -483,7 +489,7 @@
       <button data-sec="radio">Radio</button>
       <button data-sec="modes">Flight modes</button>
       <button data-sec="power" disabled title="Later: no battery page yet; the BAT_* parameters are in Parameters">Power (later)</button>
-      <button data-sec="motors">Motors</button>
+      <button data-sec="motors">Actuators</button>
       <button data-sec="ports">Ports</button>
       <button data-sec="safety">Safety</button>
       <button data-sec="tuning">Tuning</button>
@@ -590,7 +596,7 @@
     <div class="vsec" data-sec="motors" hidden>
       <div class="cards single">
         <section class="card" id="card-motors">
-          <div class="panel-head">MOTORS <span class="chip live">OUTn_FUNC / MOT_REV / DO_MOTOR_TEST</span></div>
+          <div class="panel-head">ACTUATORS <span class="chip live">COMPONENT_METADATA / OUTn_FUNC / MOT_REV / DO_MOTOR_TEST</span></div>
           <div class="card-body" id="vh-motors"></div>
         </section>
       </div>
@@ -788,6 +794,7 @@
 <script src="js/viewport.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/mission.js"></script>
+<script src="js/actuators.js"></script>
 <script src="js/vehicle.js"></script>
 <script src="js/boardalign.js"></script>
 <script src="js/osd.js"></script>

@@ -19,6 +19,7 @@ load in this order at the end of `<body>`, without modules:
 | 1b | `vendor/leaflet/leaflet.js` | `window.L` | Leaflet 1.9.4, UMD build (its CSS is linked in `<head>`) |
 | 1c | `js/parammeta.js` | `window.OxiParamMeta` | Parameter ranges, units and meanings (a snapshot of the Oxipilot definitions, the OSD table's too) |
 | 1d | `js/cardsave.js` | `window.OxiCardSave` | The card save's shared parts: range check, "changed" mark, Save / Revert bar, store row, the leave-dialog registry ([card save](#card-save-in-detail)) |
+| 1e | `js/actuators.js` | `window.OxiActuators` | Actuator metadata (Oxipilot ADR-0048): CRC-32, the files cached by CRC, `actuators.json` checked and turned into the Actuators card's model |
 | 2 | `js/bridge.js` | `window.OxiBridge` | The only door to the back end |
 | 3 | `js/viewport.js` | `window.OxiViewport.create(canvas, cubeCanvas, ui)` | 3D scene |
 | 4 | `js/charts.js` | `window.OxiCharts.create(canvas)` | Strip charts |
@@ -464,7 +465,7 @@ is written beside it in `traffic.rs` (`AlertSettings`).
 ### SETUP
 
 A menu (`#vnav button[data-sec]`), in the order a vehicle is set up:
-Summary, Sensors, Radio, Flight modes, Power (disabled, later), Motors,
+Summary, Sensors, Radio, Flight modes, Power (disabled, later), Actuators,
 Ports, Safety, Tuning, VTX, Video / OSD, Parameters. It shows one
 `.vsec[data-sec]` at a time
 (`showSection`, remembered in `localStorage` `oxideck.vehicle.section`).
@@ -532,31 +533,59 @@ from that copy is staged for the parameter (card save: sent by *Save*). It stops
 15 s, when the link drops, or when the vehicle arms; it is refused while
 armed.
 
-### Motors
+### Actuators
+
+Oxipilot ADR-0048 stage AO7. The section keeps its id `motors` and the
+card body `vh-motors`.
 
 | Card | Shows | Uses |
 |---|---|---|
-| MOTORS (`vh-motors`, `motors()`) | Propeller warning with the safety checkbox (`#m-props`), frame select (`#m-frame`), the frame picture (`frameSvg`: each position with its output(s), expected spin; clickable after a test), a warning when a position has not exactly one output, live output bars, test throttle slider (`#m-thr`, 1..100 %, default 5), one row per output: *Hold to spin* (`.spinbtn[data-out]`), motor position select (`.mselect`), *reversed* (`.revbox[data-bit]`) | Parameters `FRAME_TYPE`, `OUT1_FUNC..OUT8_FUNC`, `MOT_REV`; `frame.motor_out`; Tauri `motor_test`; **card save** |
+| ACTUATORS (`vh-motors`, `motors()`) | Metadata line (`metaBlock`): on the user page one neutral note (outputs from the vehicle, or from OxiDeck's own tables); with SETTINGS → DEVELOPER → *Developer tools* (`#opt-dev`, `localStorage` `oxideck.developer`, off by default) which `actuators.json` is in use or why none, *Load metadata files* `#m-meta-load` / `#m-meta-file`, *Ask the vehicle again* `#m-meta-ask`; propeller warning with the safety checkbox (`#m-props`), an armed warning, frame select (`#m-frame`), the frame picture (`frameSvg`: each position with its output(s), expected spin; clickable after a test), a warning when a position has not exactly one output, live output bars, test throttle slider (`#m-thr`, 1 .. limit, default 8 %) with its limit (`#m-cap`: 8, 15 or 25 %, default 8), then per timer group (with metadata) or flat (without): one row per output (`outRow`): OUTn and its board label, *Hold to spin* (`.spinbtn[data-out]`), function select (`.mselect[data-out]`), *reversed* (`.revbox[data-bit]`, OUT1..OUT8), a duplicate-motor note | Tauri `component_metadata`, `request_component_metadata`, `motor_test`; parameters `FRAME_TYPE`, `OUT1_FUNC..OUT16_FUNC`, `MOT_REV`; `frame.motor_out`; **card save** (*Save and reboot*) |
 
-- `FRAMES` is a copy of the vehicle's frame tables
-  (`core_vehicle::Frame::geometry`): per frame, motors in the vehicle's
-  order as `[name, forward, right, spin]`. A self-check at load
-  (`frameErrors`: unit arms, positions and spins summing to zero) disables
-  the card if a table is wrong.
-- `OUTn_FUNC` = -1 means the board file's motor order, which OxiDeck
-  cannot read: `defaultOut(k)` is its guess for the picture (quad X follows
-  Betaflight's numbering, others output n → motor n) and the card says so
-  while any output is -1. **Open:** with `OUTn_FUNC` -1 the picture cannot
-  know the board file's order (the Crazyflie's is 1, 4, 2, 3), so it can
-  show a wrong order until the outputs are set to explicit positions. *Reversed* (`MOT_REV`) only acts on outputs that
-  carry digital ESC commands; on brushed outputs it does nothing (the board
-  file states the spin), and the card says so.
-  `assignMotor(k, pos)` gives output k the position and gives the output
-  that had it k's old position, writing both explicitly.
-- Motor test: `startSpin(k)` sends `motorTest(k, throttle, 0.5)` at once
+- **Metadata.** While the section is shown and the link is up,
+  `pollMeta()` reads the vehicle's last `COMPONENT_METADATA` once a second
+  and, when there is none, asks once per link (`MAV_CMD_REQUEST_MESSAGE`
+  param1 397). The vehicle does not serve the files (ADR-0048 section 4):
+  the build writes `general.json` and `actuators.json` beside the
+  firmware, the user loads them once, and `OxiActuators` keeps them in
+  `localStorage` (`oxideck.metadata.v1`) by CRC-32. The general file is
+  found by the CRC the vehicle sent, `actuators.json` by the CRC the
+  general file names; a file whose CRC does not match is never used.
+  **MAVLink FTP hook:** when the files for the vehicle's CRC are not
+  cached, `pollMeta()` calls `OxiActuators.fetchFromVehicle(ref)` once per
+  CRC; it returns null today. When the firmware serves the files over
+  MAVLink FTP (as PX4 does), that function fetches them and the card
+  needs nothing else. Loading by hand is a developer tool only.
+  Without a match the card works as before ADR-0048: OxiDeck's own
+  `FRAMES`, outputs OUT1..OUT8, functions -1, 0 and the frame's motors.
+- With the metadata: the outputs and their labels come from `outputs_v1`
+  (one block per timer group with its protocol and what the timer can
+  run; the protocol is shown, not set: `OUT_TIMk` is ADR-0048 AO3), the
+  function list from `functions_v1`, the frames from `mixer_v1` (a rotor
+  in the same place as in `FRAMES` keeps that table's name). `FRAMES`
+  stays as the fallback, with its self-check (`frameErrors`).
+- `OUTn_FUNC` = -1 means the board file's motor order; the metadata does
+  not carry the board file's `positions`, so `defaultOut(k)` is a guess
+  for the picture (quad X: the k-th motor pin follows Betaflight's
+  numbering; other frames: motor pin n -> motor n; a servo pin: no motor)
+  and the card says so while any output is -1. `assignMotor(k, pos)`
+  gives output k the function and gives the output that had that motor
+  k's old one, writing both explicitly.
+- **Save.** `OUTn_FUNC` and `FRAME_TYPE` apply at the next boot (ADR-0048
+  3.3 rule 2), so the card is a reboot card: *Save and reboot* writes each
+  value, waits for its answer, then stores (`PREFLIGHT_STORAGE`) and the
+  vehicle restarts. Disabled while armed ("Disarm first").
+- **Motor test.** The first tick of the safety box in an OxiDeck session
+  opens a "PROPELLERS OFF?" dialog (`OxiDialog.confirm`, the confirm
+  button set apart, Enter never confirms); later ticks in the same session
+  do not ask again, and leaving the section always clears the box.
+  `startSpin(k)` sends `motorTest(k, throttle, 0.5)` (`MAV_CMD_DO_MOTOR_TEST`:
+  param1 output 1-based, param2 0, param3 percent, param4 0.5 s) at once
   and every 250 ms; `stopSpin()` (pointer up or cancel, window blur,
-  leaving the section, unticking the safety box, an error) sends throttle
-  0. Leaving the Motors section always resets the safety box.
+  leaving the section, unticking the box, an error, the vehicle arming,
+  the link dropping) sends 0 %. The buttons are disabled while armed or
+  without a link, and the back end refuses a non-zero test of an armed
+  vehicle (the stop always goes out).
 
 ### Tuning
 

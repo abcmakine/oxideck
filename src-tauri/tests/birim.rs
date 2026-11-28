@@ -241,6 +241,60 @@ mod mavlink_link {
     }
 
     #[test]
+    fn component_metadata_is_asked_for_with_request_message_397() {
+        let MavMessage::COMMAND_LONG(c) = request_component_metadata((1, 1)) else {
+            panic!("not a COMMAND_LONG");
+        };
+        assert_eq!(c.command, MavCmd::MAV_CMD_REQUEST_MESSAGE);
+        assert_eq!(c.param1, 397.0);
+        assert_eq!((c.target_system, c.target_component), (1, 1));
+    }
+
+    #[test]
+    fn the_vehicles_component_metadata_is_kept_with_its_uri_and_crc() {
+        use mavlink::dialects::common::COMPONENT_METADATA_DATA;
+        let mut st = MavlinkState::new();
+        let h = vehicle_header();
+        st.apply(0, &h, &armed_heartbeat(3));
+        assert!(st.component_metadata().is_none());
+        let m = MavMessage::COMPONENT_METADATA(COMPONENT_METADATA_DATA {
+            time_boot_ms: 1234,
+            file_crc: 0xDEAD_BEEF,
+            uri: "general.json".into(),
+        });
+        st.apply(1, &h, &m);
+        let r = st.component_metadata().expect("kept");
+        assert_eq!(r.uri, "general.json");
+        assert_eq!(r.file_crc, 0xDEAD_BEEF);
+        assert_eq!(r.time_boot_ms, 1234);
+    }
+
+    #[test]
+    fn a_motor_test_of_an_armed_vehicle_is_refused_but_its_stop_goes_out() {
+        let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+        let to = src.local_addr().unwrap();
+        vehicle
+            .send_to(&vehicle_frame(&armed_heartbeat(3)), to)
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let f = src.step(0.01);
+        assert!(f.armed);
+        let spin = src.command(Command::MotorTest {
+            output: 1,
+            percent: 8.0,
+            timeout_s: 0.5,
+        });
+        assert!(spin.unwrap_err().contains("armed"));
+        src.command(Command::MotorTest {
+            output: 1,
+            percent: 0.0,
+            timeout_s: 0.5,
+        })
+        .expect("the stop is always sent");
+    }
+
+    #[test]
     fn save_params_asks_the_vehicle_to_store_its_parameters() {
         match save_params((1, 1)) {
             MavMessage::COMMAND_LONG(c) => {
