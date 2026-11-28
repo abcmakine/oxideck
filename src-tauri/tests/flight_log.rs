@@ -9,6 +9,11 @@
 //! values below are what Oxipilot's own decoder (`logdec`, CSV output) reads
 //! from the same file.
 //!
+//! `data/schema28_bench_thin.oxl` is a real schema-28 log: log 45 of the
+//! GEPRC F405 on the bench (2026-11-28, Oxipilot after ADR-0048 AO2),
+//! downloaded by OxiDeck and thinned the same way: the header and every
+//! 40th `OUTPUTS` and `BLOCK` frame, copied unchanged.
+//!
 //! The schema-24 and unknown-schema cases are built here frame by frame
 //! from the documented layout, so the tests do not need an old firmware.
 
@@ -247,7 +252,14 @@ fn header(schema: u16) -> Vec<u8> {
     p.extend_from_slice(&0u16.to_le_bytes()); // no parameters
     p.push(0); // power-on
     p.push(4); // board outputs
-    p.extend_from_slice(&[0; 8]); // board positions
+    if schema >= 28 {
+        // Board functions, 16 x u16: motor pins 1..4 at positions 4, 1, 2, 3.
+        for f in [4u16, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] {
+            p.extend_from_slice(&f.to_le_bytes());
+        }
+    } else {
+        p.extend_from_slice(&[0; 8]); // board positions
+    }
     p.push(0); // no platform fault
     p
 }
@@ -333,12 +345,12 @@ fn steps_of_the_wrong_layout_are_skipped_not_misread() {
 
 #[test]
 fn an_unknown_schema_is_refused_with_its_number() {
-    for v in [23u16, 28, 0, 999] {
+    for v in [23u16, 29, 0, 999] {
         let err = FlightLog::from_bytes("x.oxl", &log_of(v, 25)).unwrap_err();
         assert_eq!(err, OpenError::UnknownSchema(v));
         let text = err.to_string();
         assert!(
-            text.contains(&v.to_string()) && text.contains("24, 25, 26 and 27"),
+            text.contains(&v.to_string()) && text.contains("24, 25, 26, 27 and 28"),
             "{text}"
         );
     }
@@ -387,7 +399,7 @@ fn a_second_header_of_another_known_schema_is_its_own_segment() {
 #[test]
 fn a_later_header_of_an_unknown_schema_is_not_guessed() {
     let mut b = log_of(25, 25);
-    b.extend(log_of(28, 25));
+    b.extend(log_of(29, 25));
     b.extend(log_of(25, 25));
     let log = FlightLog::from_bytes("three.oxl", &b).expect("the first part opens");
     let s = log.summary();
@@ -397,7 +409,7 @@ fn a_later_header_of_an_unknown_schema_is_not_guessed() {
     assert!(
         s.warnings
             .iter()
-            .any(|w| w.contains("segment 2 is not read") && w.contains("schema 28")),
+            .any(|w| w.contains("segment 2 is not read") && w.contains("schema 29")),
         "{:?}",
         s.warnings
     );
@@ -596,8 +608,8 @@ fn every_known_schema_has_a_layout_row() {
     for v in oxl::KNOWN_SCHEMAS {
         assert_eq!(oxl::layout(v).map(|l| l.schema), Some(v));
     }
-    assert_eq!(oxl::KNOWN_SCHEMAS, [24, 25, 26, 27]);
-    assert!(oxl::layout(28).is_none(), "anything newer is refused");
+    assert_eq!(oxl::KNOWN_SCHEMAS, [24, 25, 26, 27, 28]);
+    assert!(oxl::layout(29).is_none(), "anything newer is refused");
     assert!(oxl::layout(23).is_none(), "anything older is refused");
 }
 
@@ -1030,4 +1042,54 @@ fn the_escalation_and_stalled_return_events_are_named_in_27_and_refused_before()
         let s = FlightLog::from_bytes("x", &b).unwrap();
         assert_eq!(s.summary().stats.undecodable_frames, 1, "not in 26");
     }
+}
+
+// ------------------------------------------------------------- schema 28
+
+#[test]
+fn schema_28_reads_the_sixteen_board_functions_in_the_header() {
+    let log = FlightLog::from_bytes("v28.oxl", &log_of(28, 28)).expect("schema 28 opens");
+    let s = log.summary();
+    assert_eq!(s.header.schema, 28);
+    assert_eq!(s.header.board_outputs, 4);
+    assert!(!s.header.platform_fault);
+    assert_eq!(s.stats.steps, 10);
+    assert_eq!(s.stats.undecodable_frames, 0);
+}
+
+#[test]
+fn a_schema_28_header_with_the_old_eight_positions_does_not_decode() {
+    // The schema-27 header body under the number 28: 24 bytes short.
+    let mut p = header(27);
+    p[4..6].copy_from_slice(&28u16.to_le_bytes());
+    let err = FlightLog::from_bytes("short.oxl", &frame(oxl::kind::HEADER, &p)).unwrap_err();
+    assert!(err.to_string().contains("does not decode"), "{err}");
+}
+
+#[test]
+fn a_real_schema_28_log_from_the_bench_opens() {
+    const BENCH: &[u8] = include_bytes!("data/schema28_bench_thin.oxl");
+    let log = FlightLog::from_bytes("schema28_bench_thin.oxl", BENCH).expect("the bench log opens");
+    let s = log.summary();
+    assert_eq!(s.header.schema, 28);
+    assert_eq!(s.header.board_outputs, 4);
+    assert_eq!(s.stats.headers, 1);
+    // Every 40th of 8354 OUTPUTS and 10166 BLOCK frames; the log starts
+    // with one OUTPUTS frame before its header (counted, not read), as the
+    // whole log does.
+    assert_eq!(s.stats.output_frames, 208);
+    assert!(
+        s.warnings
+            .iter()
+            .any(|w| w.starts_with("1 frames before the first header")),
+        "{:?}",
+        s.warnings
+    );
+    assert_eq!(s.stats.block_frames, 255);
+    assert_eq!(s.stats.undecodable_frames, 0);
+    assert_eq!(s.stats.skipped_bytes, 0);
+    assert!(
+        s.header.param("OUT1_FUNC").is_some(),
+        "OUTn_FUNC in the table"
+    );
 }
