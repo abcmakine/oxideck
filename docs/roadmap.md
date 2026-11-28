@@ -61,7 +61,7 @@ Controller: **yes** / **partial** / **no** (Oxipilot package). OxiDeck:
 | Serial ports, motor outputs, frame, VTX | yes (ADR-0014/15/16) | parameters, DO_MOTOR_TEST | works (SETUP → Ports, Motors, VTX) |
 | Battery (B1) | yes (battery monitor, `BAT_*`) | SYS_STATUS voltage and battery bit (board; the MAVLink SITL has no battery model) | voltage in the status bar, the properties panel and the checklist's battery item, per cell when `BAT_CELLS` is set; not tried with a real pack |
 | Flight phase (landed, take-off) | yes internally | no (no EXTENDED_SYS_STATE) | removed from the status bar |
-| Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — (a file: ANALYZE → Logs on the vehicle, `logget`, SITL) | viewing works (ANALYZE → Flight log, own decoder, schema 24 to 27); replay stays in Oxipilot's `replay` |
+| Input-complete log (.oxl) and replay | yes (A6, GPL `oxi-log`) | — (a file: ANALYZE → Logs on the vehicle, `logget`, SITL) | viewing works (ANALYZE → Flight log, own decoder, schema 24 to 28); replay stays in Oxipilot's `replay` |
 | GCS log (.tlog + events) | — | — | works |
 | AI interface (MCP, read-only) | — | — | works |
 | Map (lat/lon tiles) | — | GLOBAL_POSITION_INT, HOME_POSITION | works: FLY → Map with provider list, tile cache and offline areas ([map.md](map.md)); terrain elevation: ground heights, AGL, mission clearance check ([map.md](map.md#terrain-elevation)) |
