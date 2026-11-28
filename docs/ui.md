@@ -540,7 +540,7 @@ card body `vh-motors`.
 
 | Card | Shows | Uses |
 |---|---|---|
-| ACTUATORS (`vh-motors`, `motors()`) | Metadata line (`metaBlock`: which `actuators.json` is in use, or why none; *Load metadata files* `#m-meta-load` / `#m-meta-file`, *Ask the vehicle again* `#m-meta-ask`), propeller warning with the safety checkbox (`#m-props`), an armed warning, frame select (`#m-frame`), the frame picture (`frameSvg`: each position with its output(s), expected spin; clickable after a test), a warning when a position has not exactly one output, live output bars, test throttle slider (`#m-thr`, 1 .. limit, default 8 %) with its limit (`#m-cap`: 8, 15 or 25 %, default 8), then per timer group (with metadata) or flat (without): one row per output (`outRow`): OUTn and its board label, *Hold to spin* (`.spinbtn[data-out]`), function select (`.mselect[data-out]`), *reversed* (`.revbox[data-bit]`, OUT1..OUT8), a duplicate-motor note | Tauri `component_metadata`, `request_component_metadata`, `motor_test`; parameters `FRAME_TYPE`, `OUT1_FUNC..OUT16_FUNC`, `MOT_REV`; `frame.motor_out`; **card save** (*Save and reboot*) |
+| ACTUATORS (`vh-motors`, `motors()`) | Metadata line (`metaBlock`): on the user page one neutral note (outputs from the vehicle, or from OxiDeck's own tables); with SETTINGS → DEVELOPER → *Developer tools* (`#opt-dev`, `localStorage` `oxideck.developer`, off by default) which `actuators.json` is in use or why none, *Load metadata files* `#m-meta-load` / `#m-meta-file`, *Ask the vehicle again* `#m-meta-ask`; propeller warning with the safety checkbox (`#m-props`), an armed warning, frame select (`#m-frame`), the frame picture (`frameSvg`: each position with its output(s), expected spin; clickable after a test), a warning when a position has not exactly one output, live output bars, test throttle slider (`#m-thr`, 1 .. limit, default 8 %) with its limit (`#m-cap`: 8, 15 or 25 %, default 8), then per timer group (with metadata) or flat (without): one row per output (`outRow`): OUTn and its board label, *Hold to spin* (`.spinbtn[data-out]`), function select (`.mselect[data-out]`), *reversed* (`.revbox[data-bit]`, OUT1..OUT8), a duplicate-motor note | Tauri `component_metadata`, `request_component_metadata`, `motor_test`; parameters `FRAME_TYPE`, `OUT1_FUNC..OUT16_FUNC`, `MOT_REV`; `frame.motor_out`; **card save** (*Save and reboot*) |
 
 - **Metadata.** While the section is shown and the link is up,
   `pollMeta()` reads the vehicle's last `COMPONENT_METADATA` once a second
@@ -551,6 +551,11 @@ card body `vh-motors`.
   `localStorage` (`oxideck.metadata.v1`) by CRC-32. The general file is
   found by the CRC the vehicle sent, `actuators.json` by the CRC the
   general file names; a file whose CRC does not match is never used.
+  **MAVLink FTP hook:** when the files for the vehicle's CRC are not
+  cached, `pollMeta()` calls `OxiActuators.fetchFromVehicle(ref)` once per
+  CRC; it returns null today. When the firmware serves the files over
+  MAVLink FTP (as PX4 does), that function fetches them and the card
+  needs nothing else. Loading by hand is a developer tool only.
   Without a match the card works as before ADR-0048: OxiDeck's own
   `FRAMES`, outputs OUT1..OUT8, functions -1, 0 and the frame's motors.
 - With the metadata: the outputs and their labels come from `outputs_v1`

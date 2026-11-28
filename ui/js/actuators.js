@@ -125,5 +125,24 @@ window.OxiActuators = (function () {
   const PROTO = { dshot600: "DShot600", dshot300: "DShot300", dshot150: "DShot150", oneshot125: "OneShot125", pwm: "PWM", brushed: "Brushed" };
   const protoName = (p) => PROTO[p] || p || "unknown";
 
-  return { crc32, hex, add, addFileList, resolve, parse, protoName };
+  // Developer tools (SETTINGS > DEVELOPER, off by default): where the
+  // metadata comes from and loading its files by hand. The user page never
+  // shows them; without metadata it quietly uses OxiDeck's own tables.
+  const DEV = "oxideck.developer";
+  const developer = () => { try { return localStorage.getItem(DEV) === "1"; } catch (e) { return false; } };
+  const setDeveloper = (on) => { try { localStorage.setItem(DEV, on ? "1" : "0"); } catch (e) { /* optional */ } };
+
+  // HOOK for MAVLink FTP (not built yet). Today the vehicle only names its
+  // files by URI and CRC (ADR-0048 section 4). When the firmware serves
+  // them over MAVLink FTP, as PX4 does ("mftp://..." URIs), this fetches
+  // the general file named by `ref` ({ file_crc, uri }) and the actuator
+  // file it names, and resolves with [{ name, text }] for add(); the
+  // caller (vehicle.js pollMeta) then resolves again. It is called once
+  // per general-file CRC whose files are not cached. Until then: null.
+  async function fetchFromVehicle(ref) {
+    void ref;
+    return null;
+  }
+
+  return { crc32, hex, add, addFileList, resolve, parse, protoName, developer, setDeveloper, fetchFromVehicle };
 })();

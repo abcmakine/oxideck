@@ -295,6 +295,7 @@ window.OxiVehicle = (function () {
     let metaWhy = "";         // why there is no model
     let metaMsg = "";         // outcome of the last load / ask
     let metaAsked = false;    // asked on this link
+    const metaFetched = new Set(); // general-file CRCs already tried over the link (fetchFromVehicle)
     function updateMeta(ref) {
       metaRef = ref || null;
       const r = OA.resolve(metaRef);
@@ -312,6 +313,13 @@ window.OxiVehicle = (function () {
       }
       const before = JSON.stringify([metaRef, metaCrc, metaWhy]);
       updateMeta(ref);
+      // Files not cached: fetch them from the vehicle once (the MAVLink FTP
+      // hook in js/actuators.js; returns null until the firmware serves them).
+      if (!meta && ref && OA.resolve(ref).missing && !metaFetched.has(ref.file_crc)) {
+        metaFetched.add(ref.file_crc);
+        const files = await OA.fetchFromVehicle(ref);
+        if (files && files.length) { OA.add(files); updateMeta(ref); }
+      }
       if (JSON.stringify([metaRef, metaCrc, metaWhy]) !== before) { key = ""; render(); }
     }
     setInterval(() => { if (section === "motors" && pageShown()) pollMeta(); }, 1000);
@@ -429,6 +437,11 @@ window.OxiVehicle = (function () {
 
     // Where the card's outputs and frames come from (ADR-0048 AO7).
     function metaBlock() {
+      // The user page: one neutral line, no warning, no buttons.
+      if (!OA.developer()) {
+        return '<div class="pnote">' + (meta ? "Outputs and frames from the vehicle (" + esc(meta.board.name || meta.board.uid || "its board") + ")."
+          : "Outputs and frames from OxiDeck's own tables.") + "</div>";
+      }
       let h = '<div class="mmeta"><span>Output metadata</span>';
       if (meta) {
         h += '<b class="good">actuators.json of ' + esc(meta.board.name || meta.board.uid || "the board") + " (CRC " + OA.hex(metaCrc) + ")</b>";
@@ -801,8 +814,11 @@ window.OxiVehicle = (function () {
         if (lbl) lbl.textContent = throttlePct + " %";
       }
     });
+    const devBox = document.getElementById("opt-dev");
+    if (devBox) devBox.checked = OA.developer();
     document.addEventListener("change", async (e) => {
       const t = e.target;
+      if (t.id === "opt-dev") { OA.setDeveloper(t.checked); key = ""; render(); return; }
       if (t.id === "m-props") {
         let on = t.checked;
         if (on && !propsConfirmed) {
@@ -1389,7 +1405,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
