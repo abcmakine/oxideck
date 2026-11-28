@@ -2,7 +2,7 @@
 // Parameter metadata (type, default, range, unit, one-line meaning) for the
 // SETUP -> Parameters editor. MAVLink carries only a parameter's name and
 // value, so this is a snapshot of the Oxipilot parameter definitions
-// (crates/*/src/**/params*.rs, commit ec14aeb), taken as data: a parameter
+// (crates/*/src/**/params*.rs, commit ec14aeb; AIRMODE and LAUNCH_CTL from oxipilot PR 125), taken as data: a parameter
 // the table does not know is shown without metadata and is not range-checked.
 "use strict";
 
@@ -17,7 +17,7 @@ window.OxiParamMeta = {
   ACRO_EXPO_Y: {"t": "f32", "d": 0.0, "lo": 0.0, "hi": 1.0, "m": "Manual mode: yaw stick expo"},
   ACRO_RATE: {"t": "f32", "d": 100.0, "lo": 30.0, "hi": 1000.0, "u": "deg/s", "m": "Manual mode: roll and pitch rate at full stick; nothing levels the vehicle"},
   ACRO_YAW_RATE: {"t": "f32", "d": 100.0, "lo": 30.0, "hi": 1000.0, "u": "deg/s", "m": "Manual mode: yaw rate at full stick"},
-  ALLOC_AIRMODE: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 2.0, "m": "How the collective thrust makes room for the torques when the motors saturate: 0 thrust is only lowered, roll/pitch gives way at low thrust; 1 thrust moves up o", "disarmed": 1},
+  AIRMODE: {"t": "i32", "d": 2.0, "lo": 0.0, "hi": 2.0, "m": "Airmode: how the thrust makes room for the torques at saturation; 0 thrust only lowered, 1 thrust moves for roll/pitch, 2 also for yaw (full authority at zero throttle)", "disarmed": 1},
   ALT_VEL_DOWN: {"t": "f32", "d": 1.5, "lo": 0.3, "hi": 5.0, "u": "m/s", "m": "AltHold: descent rate at full stick; also an automatic landing's descent above LAND_SLOW_ALT"},
   ALT_VEL_UP: {"t": "f32", "d": 3.0, "lo": 0.5, "hi": 8.0, "u": "m/s", "m": "AltHold: climb rate at full stick"},
   ARM_POS_REQ: {"t": "i32", "d": 1.0, "lo": 0.0, "hi": 2.0, "m": "Arming without a horizontal position"},
@@ -41,6 +41,7 @@ window.OxiParamMeta = {
   GYRO_LPF_HZ: {"t": "f32", "d": 40.0, "lo": 10.0, "hi": 200.0, "u": "Hz", "m": "Main gyro low-pass cutoff from the next boot", "disarmed": 1},
   LAND_FINAL_ALT: {"t": "f32", "d": 5.0, "lo": 0.0, "hi": 122.0, "u": "m", "m": "Automatic landing: height above home below which the descent is FS_DESCENT_VEL"},
   LAND_SLOW_ALT: {"t": "f32", "d": 10.0, "lo": 0.0, "hi": 122.0, "u": "m", "m": "Automatic landing: height above home below which the descent slows from ALT_VEL_DOWN, reaching FS_DESCENT_VEL at LAND_FINAL_ALT; read as at least LAND_FINAL_ALT"},
+  LAUNCH_CTL: {"t": "bool", "d": 1.0, "lo": 0, "hi": 1, "m": "Launch control: on the ground with a manual throttle the vehicle can yaw, hop or tilt to take off; the integrator is held at zero. Motors spin on a stick move", "disarmed": 1},
   LOG_DEST: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 3.0, "m": "Where the flight log goes from the next boot, among the destinations the board file declares: 0 the board's own default, 1 the board's SPI log flash, 2 a live s", "disarmed": 1},
   LOG_MODE: {"t": "i32", "d": 1.0, "lo": 0.0, "hi": 2.0, "m": "Flight log from the next boot: 0 off, 1 normal, 2 replay", "disarmed": 1},
   MAG_OFF_X: {"t": "f32", "d": 0.0, "lo": -1.5, "hi": 1.5, "u": "G", "m": "Compass hard-iron offset, body x: the reading is used as * scale", "disarmed": 1},
