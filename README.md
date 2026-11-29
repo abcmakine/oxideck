@@ -22,10 +22,7 @@ of the Oxipilot repository with `git subtree split`.
 simulated vehicle) and shows data only from a MAVLink source: Oxipilot
 firmware over USB/serial, or Oxipilot's SITL over UDP.
 
-![Screenshot (outdated: taken before the 2026-11 restructure, it shows the old FLIGHT / MISSION / VEHICLE / LOG tabs)](docs/ekran-goruntusu.png)
-
-*Screenshot outdated: it shows the tab names and the ribbon before the
-2026-11 restructure ([docs/restructure-2026-11.md](docs/restructure-2026-11.md)).*
+![The FLY tab with a GEPRC F405 on USB, disarmed (2026-11-29)](docs/ekran-goruntusu.png)
 
 ## Developer documentation
 
@@ -63,9 +60,9 @@ paragraph it rests on.
 | FLY: Details (side panel, closed by default) | The browser tree (Vehicle → Sensors, Mission → Home) and the properties of the selected item: attitude, position, velocity, battery, alerts; "not reported" where the vehicle sends nothing |
 | FLY: Timeline (closed by default) | Slider over the last 10 min; one **LIVE / PAUSED** toggle (closing the timeline returns to live) · **Event log** (click = go to that moment) · **Charts** (height, climb, roll/pitch, last 30 s) |
 | Every tab while armed | LAND, RETURN and STOP MOTORS at the same place, bottom right, above the status bar |
-| SETUP tab | A menu on the left, one page at a time (`ui/js/vehicle.js`, remembered between runs), in the order a vehicle is set up: **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, estimator, core events, compliance), **Sensors** (accelerometer and gyro calibration), **Radio**, **Flight modes**, **Power** (later), **Motors**, **Ports**, **Safety** (failsafe chain), **Tuning**, **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters** (the full list, search, save). Screenshots, outdated (old VEHICLE tab): `docs/screenshots/vehicle.png`, `docs/screenshots/preflight.png` |
-| PLAN tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. Screenshot, outdated (old MISSION tab): `docs/screenshots/mission.png` |
-| ANALYZE tab | A menu: **Flight log**, an Oxipilot `.oxl` flight log from a file (overview of modes, the armed part and events; chart groups over a window to zoom and pan; cursor read-out; event list; decoded in the back end, no link to Oxipilot code, [docs/log-viewer.md](docs/log-viewer.md)), and **Logs on the vehicle** (list, download to `.oxl`). No MAVLink inspector yet. Screenshots, outdated (old LOG tab and VEHICLE → Logs): `docs/screenshots/log-viewer.png`, `docs/screenshots/vehicle-logs.png` |
+| SETUP tab | A menu on the left, one page at a time (`ui/js/vehicle.js`, remembered between runs), in the order a vehicle is set up: **Summary** (board and firmware from STATUSTEXT, the **pre-flight checklist**, estimator, core events, compliance), **Sensors** (accelerometer and gyro calibration), **Radio**, **Flight modes**, **Power** (later), **Motors**, **Ports**, **Safety** (failsafe chain), **Tuning**, **VTX**, **Video / OSD** (arrange the analog OSD on a character grid), **Parameters** (the full list, search, save). Screenshot (Summary with the pre-flight checklist): `docs/screenshots/vehicle.png` |
+| PLAN tab (design) | Local plan on the NED grid, height profile, core-mission checks; upload not wired. Screenshot (the example plan): `docs/screenshots/mission.png` |
+| ANALYZE tab | A menu: **Flight log**, an Oxipilot `.oxl` flight log from a file (overview of modes, the armed part and events; chart groups over a window to zoom and pan; cursor read-out; event list; decoded in the back end, no link to Oxipilot code, [docs/log-viewer.md](docs/log-viewer.md)), and **Logs on the vehicle** (list, download to `.oxl`). No MAVLink inspector yet. Screenshots (Flight log, Logs on the vehicle): `docs/screenshots/log-viewer.png`, `docs/screenshots/vehicle-logs.png` |
 | SETTINGS tab | Its own page, one card per group: THEME (theme, contrast, accent); MAP: cache limit, refresh age, *Use the network*, cache usage, *Clear cache*, *Providers* (bundled open sources and your own), *Terrain* (the elevation provider, or off); TRAFFIC (ADS-B) distances; ALERTS (caution sound, volume, voice, tests); BATTERY and LIMITS cautions; *Abbreviations* |
 | Status bar | The one place for always-on state: link + source, mode, ARMED/DISARMED, battery, parameter download, source time, frame rate |
 
