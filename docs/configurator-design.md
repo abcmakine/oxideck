@@ -492,7 +492,7 @@ look harder than PX4's; a hobby user must find them as easy as Betaflight's.
 Two pages are redone. Mockups: [firmware](mockups/firmware.html),
 [actuators](mockups/actuators.html) (PNG renders in `mockups/png/`).
 
-### 8.1 Firmware (replaces "Firmware update" and the ribbon's firmware buttons)
+### 8.1 Firmware (replaces "Firmware update" and the ribbon's firmware buttons) — built
 
 - **One menu item, "Firmware"** (HARDWARE, first). The SETUP ribbon loses
   *Flash*, *OxiBoot* and *ROM loader*; *Reboot* becomes **Restart board**
