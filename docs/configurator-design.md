@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Configurator-style SETUP: design
 
-Status: **design for the owner's review** (2026-11-29). Nothing in `ui/` or
-`src-tauri/` changes until it is approved. Mockups: [`mockups/`](mockups/index.html).
+Status: **approved by the owner** (2026-11-29), with the decisions in
+section 7. Implementation follows the phases in section 6, one PR each. Mockups: [`mockups/`](mockups/index.html).
 
 Goal: a beginner who has used a hobby flight-controller configurator finds
 OxiDeck familiar. That means a rich page menu on the left, one task per
@@ -61,7 +61,10 @@ alert area, on every tab:
 | Armed (or last seen armed) | never switches | a tab change in flight would surprise (5.12.3.4.12.1) |
 
 SETTINGS → "Start view on connect" offers three choices: Automatic (the
-table above, the default), SETUP, and Stay. The "finished" state is kept
+table above, the default), SETUP, and Stay. When the Setup flow opens by
+itself it offers "Do not show again" for this vehicle; that choice is
+remembered and turns the automatic opening off for it (owner's decision 1;
+SETTINGS can turn it back on). The "finished" state is kept
 per vehicle in `localStorage`, keyed by the board identity: the board image
 name and the firmware stamp today, the `AUTOPILOT_VERSION` UID once it
 exists (gap F-2).
@@ -307,6 +310,7 @@ line (5.12.3.4.15.1).
   - **10-inch, 2 kg class:** the defaults.
 - **Not ready:** 3-inch and 7-inch show "no values yet" until Oxipilot
   publishes them.
+- **Label:** every preset is titled "starting point" (owner's decision).
 - **Chips:** SIMULATED, FLOWN or NOT YET, so a beginner sees how far each
   preset has been tested.
 - **Apply flow:** *Show changes* gives a diff of current against preset.
@@ -376,7 +380,7 @@ additions:
 | F-9 | RC failsafe is not flagged per frame | the receiver's failsafe flag (CRSF link loss, SBUS failsafe bit) | Radio, Setup flow step 4 |
 | F-10 | No reset to defaults | `PREFLIGHT_STORAGE` param1 2 (reset to defaults), per component | Presets, OSD layout, Terminal |
 | F-11 | Crash-guard trigger not structured | the disarm reason as STATUSTEXT with a fixed wording (or an event id) | Safety, alerts |
-| F-12 | Book disagreement | `AIRMODE` default: parameters.md says 2, first-flight-tuning.md says 0 | Safety ("vehicle default" mark) |
+| F-12 | Book disagreement (**resolved**) | `AIRMODE` default is 2 (Oxipilot PR 125); the coordinator fixes `first-flight-tuning.md` | Safety ("vehicle default" mark) |
 
 ## 5. MIL-STD-1472H check per page
 
@@ -430,17 +434,23 @@ hold-to-run row for Motor check.
 Phases P1–P4 need no firmware change. P2 graphs beyond gyro wait for F-1.
 P5 is complete without gaps (version shown as "awaiting" until F-2).
 
-## 7. Open questions for the owner
+## 7. Owner's decisions (2026-11-29)
 
-1. Start view on connect: should "Automatic" (open Setup flow when not
-   finished) be the default, or stay on FLY?
-2. Move Connect from the FLY ribbon to the title-bar link strip?
-3. Should Motor check be split from Frame and outputs (proposed), or stay
-   one Actuators page?
-4. Presets: may OxiDeck carry the book's three known value sets now, or
-   wait for an Oxipilot preset file (F-7)?
-5. Firmware update: ship the `oxiboot` alt (OxiBoot self-update) behind
-   Developer tools, or leave it out?
-6. Terminal: local OxiDeck commands only (proposed), or ask Oxipilot for a
-   `SERIAL_CONTROL` shell?
-7. `AIRMODE` default: 2 or 0 (F-12)?
+| # | Question | Decision |
+|---|---|---|
+| 1 | Start view on connect | Setup flow opens automatically while setup is not finished, with a "Do not show again" choice remembered per vehicle (section 1.3: Automatic stays the default) |
+| 2 | Connect | moves to the title-bar link strip |
+| 3 | Motor check | its own page, split from Frame and outputs |
+| 4 | Presets | ship the book's three known sets now (nano / Crazyflie 2.1, 5-inch, 10-inch defaults), labelled "starting point" |
+| 5 | OxiBoot self-update (alt 2) | only under Developer tools |
+| 6 | Terminal | local OxiDeck commands only; a firmware shell (`SERIAL_CONTROL`) is a later Oxipilot follow-up |
+| 7 | `AIRMODE` default | 2 (Oxipilot PR 125); F-12 resolved |
+
+**On hold:** the switch-position UI for kill and return (`RC_KILL_CH`,
+`RC_RTL_CH`, on Radio or Flight modes). The owner wants PX4's and
+Betaflight's behaviour studied first, and the firmware parameters may
+change. The card stays as it is today, and no range UI is designed for it
+yet. Setup flow step 5 shows today's card for these two switches.
+
+Pages that depend on a firmware gap (F-1..F-11) ship without that part
+and show `GAP F-n` in its place, as the mockups do.
