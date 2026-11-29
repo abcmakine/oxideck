@@ -63,6 +63,10 @@ comment and updates its row here.
 | 5.4.7.1 | Values read at 5.8 mrad | fixed | attitude digits at 24 px, gyro values at 18 px, RC values at 16 px mono |
 | 5.2.2.14.1.2 | The primary 3-D presentation is egocentric | meets | the Overview's attitude view starts behind the vehicle (nose away); *Zero yaw* keeps it so, and turns the drawing only |
 | 5.1.2.2.1, 5.2.2.10.4, 5.2.2.14.1.7 | Information grouped by task, headed, with little clutter | fixed | the Overview shows six cards in two rows (attitude, sensors; arming, board and firmware, setup steps); the full checklist and the board / estimator detail are pages of their own; rows that only said "not reported" or "awaiting" are one line naming the firmware gap (`gapRow`, `ui/js/vehicle.js`) |
+| 5.1.3.1.16 | Colour coding is redundant | fixed | kill and return bands: "■ ACTIVE" / "□ inactive" in words and a mark, the band hatched as well as tinted (`bandRow`, `ui/js/vehicle.js`) |
+| 5.1.3.11.1.5, 5.1.2.1.7.5 | Entries are checked for range and consistency before they are sent | fixed | band ends snap to 25 µs inside 900..2100 and stay 25 µs apart when dragged or moved with the arrow keys; a typed low end at or above the high end is listed and blocks Save (`bandErrors`) |
+| 5.2.4.2, 5.2.4.6.1 | The scale is shown, graduated in 1, 2, 5 steps | fixed | the band bar is labelled 900, 1000, 1500, 2000, 2100 µs, ticked at 1000 / 1500 / 2000 with the 1300 / 1700 switch thresholds dashed |
+| 5.1.3.1.17 | Targets large enough | fixed | band grips are 24 x 40 px; the values can also be typed or moved with the arrow keys |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems

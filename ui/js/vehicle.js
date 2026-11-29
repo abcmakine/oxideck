@@ -574,7 +574,7 @@ window.OxiVehicle = (function () {
     const CARD_PARAMS = {
       "vh-ports": (n) => /^SER\d_FUNC$/.test(n),
       "vh-rcproto": (n) => n === "RC_PROTO",
-      "vh-modes": (n) => /^RC_(ARM|MODE|RTL|KILL)_CH$|^RC_MAP_|^RC_MODE\d$/.test(n),
+      "vh-modes": (n) => /^RC_(ARM|MODE|RTL|KILL)_CH$|^RC_MAP_|^RC_MODE\d$|^RC_(RTL|KILL)_(LO|HI)$/.test(n),
       "vh-rates": (n) => /^ACRO_/.test(n),
       "vh-tuning": (n) => TUNING_FIELDS.some(([f]) => f === n),
       "vh-motors": (n) => /^(FRAME_TYPE|MOT_REV|OUT\d+_FUNC)$/.test(n),
@@ -592,7 +592,8 @@ window.OxiVehicle = (function () {
       delete results[name];
     }
     const cardPending = (id) => Object.keys(pending).filter((n) => CARD_PARAMS[id](n));
-    const cardErrors = (id) => cardPending(id).map((n) => paramRangeError(n, Number(pending[n]))).filter(Boolean);
+    const cardErrors = (id) => cardPending(id).map((n) => paramRangeError(n, Number(pending[n]))).filter(Boolean)
+      .concat(id === "vh-modes" ? bandErrors() : []);
     // After a field's label: "changed" in words (not only colour,
     // 5.1.3.1.16), the reason a value cannot be saved, the vehicle's answer.
     // (markup shared with boardalign.js and osd.js: js/cardsave.js).
@@ -875,8 +876,8 @@ window.OxiVehicle = (function () {
     const SWITCHES = [
       ["RC_ARM_CH", "Arm", "low to high arms (throttle at the bottom); low disarms on the ground"],
       ["RC_MODE_CH", "Flight mode", "six slots, below"],
-      ["RC_RTL_CH", "Return", "high starts Return; low gives the mode switch back"],
-      ["RC_KILL_CH", "Kill", "high stops the motors at once, also in the air"],
+      ["RC_RTL_CH", "Return", "in its band starts Return; out of it gives the mode switch back"],
+      ["RC_KILL_CH", "Kill", "in its band stops the motors at once, also in the air"],
     ];
     const STICKS = [["RC_MAP_ROLL", "Roll"], ["RC_MAP_PITCH", "Pitch"], ["RC_MAP_THR", "Throttle"], ["RC_MAP_YAW", "Yaw"]];
     // Detect: remember the channels when the button is pressed; the first
@@ -898,6 +899,15 @@ window.OxiVehicle = (function () {
         const us = frame.rc_channels[i], was = detect.base[i];
         if (us !== 65535 && was !== 65535 && Math.abs(us - was) > 300) {
           stage(detect.name, i + 1);
+          const fn = detect.name === "RC_KILL_CH" ? "KILL" : detect.name === "RC_RTL_CH" ? "RTL" : "";
+          if (fn && ("RC_" + fn + "_LO") in params) {
+            // The switch was just moved to the position that should act:
+            // the band of the three common positions it is in.
+            const [lo, hi] = us >= 1700 ? [1700, 2100] : us < 1300 ? [900, 1300] : [1300, 1700];
+            stage("RC_" + fn + "_LO", lo);
+            stage("RC_" + fn + "_HI", hi);
+            detectMsg = "Channel " + (i + 1) + " found; band " + lo + " to " + hi + " µs proposed around the switch position (" + us + " µs). Check it below, then Save.";
+          }
           detect = null;
           key = "";
           return;
@@ -920,6 +930,105 @@ window.OxiVehicle = (function () {
         "<span>" + state + "</span></div>";
     }
 
+    // Kill and return switch bands (Oxipilot PR 129, DL357; owner's decision,
+    // configurator-design.md 7). A function is on while LO <= pulse < HI;
+    // HI 2100 also takes pulses at and above 2100. LO >= HI refuses arming.
+    // The bar spans 900..2100 µs: the band shaded, its two ends dragged in
+    // 25 µs steps (or typed), the live pulse as a cursor, the state in words.
+    const BAND_MIN = 900, BAND_MAX = 2100, BAND_STEP = 25;
+    const BANDS = [["KILL", "Kill", "stops the motors at once, also in the air"], ["RTL", "Return", "starts Return; out of it the mode switch decides"]];
+    const bandPct = (us) => ((Math.max(BAND_MIN, Math.min(BAND_MAX, us)) - BAND_MIN) / (BAND_MAX - BAND_MIN)) * 100;
+    const bandOn = (us, lo, hi) => us !== null && (lo <= us && (us < hi || (hi >= BAND_MAX && us >= BAND_MAX)));
+    let bandDrag = null;      // { fn, end, lo, hi } while a band end is dragged
+    function bandErrors() {
+      const e = [];
+      for (const [fn, label] of BANDS) {
+        const lo = Number(val("RC_" + fn + "_LO")), hi = Number(val("RC_" + fn + "_HI"));
+        if (("RC_" + fn + "_LO") in params && lo >= hi) e.push(label + " band: the low end must be below the high end (the vehicle refuses arming)");
+      }
+      return e;
+    }
+    function bandRow(fn, label, what, liveUs) {
+      const loN = "RC_" + fn + "_LO", hiN = "RC_" + fn + "_HI", ch = Number(params["RC_" + fn + "_CH"]) || 0;
+      const lo = Number(val(loN)), hi = Number(val(hiN));
+      const us = ch > 0 ? liveUs(ch) : null;
+      const on = bandOn(us, lo, hi);
+      const state = ch === 0 ? '<span class="bstate">no channel: set one above</span>'
+        : us === null ? '<span class="bstate">inactive · no signal (on RC loss both are inactive)</span>'
+          : on ? '<span class="bstate on">&#9632; ACTIVE · ' + us + " µs</span>" : '<span class="bstate">&#9633; inactive · ' + us + " µs</span>";
+      const ticks = [1000, 1300, 1500, 1700, 2000].map((u) => '<span class="btk' + (u === 1300 || u === 1700 ? " th" : "") + '" style="left:' + bandPct(u).toFixed(2) + '%"></span>').join("");
+      const lbls = [900, 1000, 1500, 2000, 2100].map((u) => '<span class="blb" style="left:' + bandPct(u).toFixed(2) + '%">' + u + "</span>").join("");
+      let h = '<div class="bandrow"><div class="bandhead"><b>' + label + " band" + mark(loN) + mark(hiN) + "</b><span>" + what + "</span>" + state + "</div>";
+      h += '<div class="bandbar" data-fn="' + fn + '">' + ticks +
+        '<span class="bband' + (on ? " on" : "") + '" style="left:' + bandPct(lo).toFixed(2) + "%;width:" + Math.max(0, bandPct(hi) - bandPct(lo)).toFixed(2) + '%"></span>' +
+        (us !== null ? '<span class="bcur" style="left:' + bandPct(us).toFixed(2) + '%" title="Live pulse"></span>' : "") +
+        '<button class="bh" data-fn="' + fn + '" data-end="lo" style="left:' + bandPct(lo).toFixed(2) + '%" aria-label="' + label + ' band low end, ' + lo + ' µs"' + (frame && frame.armed ? " disabled" : "") + "></button>" +
+        '<button class="bh" data-fn="' + fn + '" data-end="hi" style="left:' + bandPct(hi).toFixed(2) + '%" aria-label="' + label + ' band high end, ' + hi + ' µs"' + (frame && frame.armed ? " disabled" : "") + "></button>" +
+        "</div><div class=\"bandlbl\">" + lbls + "</div>";
+      h += '<div class="bandnums"><label>From <input type="number" class="livenum" data-name="' + loN + '" min="900" max="2100" step="25" value="' + lo + '"> µs (on)</label>' +
+        '<label>below <input type="number" class="livenum" data-name="' + hiN + '" min="900" max="2100" step="25" value="' + hi + '"> µs' + (hi >= BAND_MAX ? " (2100 takes every pulse above too)" : "") + "</label></div></div>";
+      return h;
+    }
+    // Drag a band end: snapped to 25 µs, kept 25 µs inside the other end;
+    // drawn on the spot and staged on release (the card is not redrawn
+    // under the pointer). Arrow keys on a focused end move it by 25 µs.
+    function bandFromX(bar, x) {
+      const r = bar.getBoundingClientRect();
+      const us = BAND_MIN + ((x - r.left) / r.width) * (BAND_MAX - BAND_MIN);
+      return Math.round(us / BAND_STEP) * BAND_STEP;
+    }
+    function bandMove(d, us) {
+      if (d.end === "lo") d.lo = Math.max(BAND_MIN, Math.min(d.hi - BAND_STEP, us));
+      else d.hi = Math.min(BAND_MAX, Math.max(d.lo + BAND_STEP, us));
+    }
+    function bandDrawDrag(d) {
+      const bar = document.querySelector('.bandbar[data-fn="' + d.fn + '"]');
+      if (!bar) return;
+      bar.querySelector('.bh[data-end="lo"]').style.left = bandPct(d.lo) + "%";
+      bar.querySelector('.bh[data-end="hi"]').style.left = bandPct(d.hi) + "%";
+      const b = bar.querySelector(".bband");
+      b.style.left = bandPct(d.lo) + "%"; b.style.width = (bandPct(d.hi) - bandPct(d.lo)) + "%";
+      const row = bar.closest(".bandrow");
+      row.querySelector('input[data-name="RC_' + d.fn + '_LO"]').value = d.lo;
+      row.querySelector('input[data-name="RC_' + d.fn + '_HI"]').value = d.hi;
+    }
+    function bandStage(d) {
+      stage("RC_" + d.fn + "_LO", d.lo);
+      stage("RC_" + d.fn + "_HI", d.hi);
+    }
+    document.addEventListener("pointerdown", (e) => {
+      const h = e.target.closest && e.target.closest(".bh");
+      if (!h || h.disabled) return;
+      try { h.setPointerCapture(e.pointerId); } catch (x) { /* synthetic event */ }
+      bandDrag = { fn: h.dataset.fn, end: h.dataset.end, lo: Number(val("RC_" + h.dataset.fn + "_LO")), hi: Number(val("RC_" + h.dataset.fn + "_HI")) };
+      e.preventDefault();
+    });
+    document.addEventListener("pointermove", (e) => {
+      if (!bandDrag) return;
+      const bar = document.querySelector('.bandbar[data-fn="' + bandDrag.fn + '"]');
+      if (!bar) return;
+      bandMove(bandDrag, bandFromX(bar, e.clientX));
+      bandDrawDrag(bandDrag);
+    });
+    document.addEventListener("pointerup", () => {
+      if (!bandDrag) return;
+      bandStage(bandDrag);
+      bandDrag = null;
+      shownHtml["vh-modes"] = null; key = ""; render();
+    });
+    document.addEventListener("keydown", (e) => {
+      const h = e.target.classList && e.target.classList.contains("bh") ? e.target : null;
+      if (!h || h.disabled || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      const d = { fn: h.dataset.fn, end: h.dataset.end, lo: Number(val("RC_" + h.dataset.fn + "_LO")), hi: Number(val("RC_" + h.dataset.fn + "_HI")) };
+      const up = e.key === "ArrowRight" || e.key === "ArrowUp";
+      bandMove(d, (d.end === "lo" ? d.lo : d.hi) + (up ? BAND_STEP : -BAND_STEP));
+      bandStage(d);
+      shownHtml["vh-modes"] = null; key = ""; render();
+      const again = document.querySelector('.bh[data-fn="' + d.fn + '"][data-end="' + d.end + '"]');
+      if (again) again.focus();
+    });
+
     function modes() {
       if (!("RC_ARM_CH" in params)) return row("Switches", NA("no RC_ARM_CH from the vehicle (yet)"));
       const live = linked() && frame.rc_count > 0;
@@ -933,9 +1042,21 @@ window.OxiVehicle = (function () {
       if (!linked()) h += '<div class="pnote">No link to the vehicle: Detect needs live channels.</div>';
       else if (!live) h += '<div class="pnote">The transmitter is not connected: Detect needs live channels.</div>';
       h += head("SWITCHES");
+      const banded = (name) => (name === "RC_KILL_CH" || name === "RC_RTL_CH") && (name.replace("_CH", "_LO") in params);
       for (const [name, label] of SWITCHES) {
         if (!(name in params)) continue;
-        h += switchRow(name, label, params[name] > 0 ? hl(us(params[name])) : "");
+        let st = params[name] > 0 ? hl(us(params[name])) : "";
+        if (banded(name) && params[name] > 0) {
+          const fn = name === "RC_KILL_CH" ? "KILL" : "RTL", v = us(params[name]);
+          st = v === null ? '<i class="na">no signal</i>' : (bandOn(v, Number(val("RC_" + fn + "_LO")), Number(val("RC_" + fn + "_HI"))) ? "<b>ACTIVE</b> · " : "inactive · ") + v;
+        }
+        h += switchRow(name, label, st);
+      }
+      if (BANDS.some(([fn]) => ("RC_" + fn + "_LO") in params)) {
+        h += head("KILL AND RETURN BANDS");
+        for (const [fn, label, what] of BANDS) if (("RC_" + fn + "_LO") in params) h += bandRow(fn, label, what, us);
+        for (const e of bandErrors()) h += '<div class="mbad">' + esc(e) + ".</div>";
+        h += '<div class="pnote">The function is on while the pulse is in the shaded band (from the low end, below the high end). Drag an end (25 µs steps), use the arrow keys on it, or type the value. Settable only while disarmed; the vehicle refuses arming while the low end is not below the high end.</div>';
       }
       h += head("FLIGHT MODE SLOTS");
       const modeUs = us(params.RC_MODE_CH);
@@ -1537,6 +1658,7 @@ window.OxiVehicle = (function () {
       // rebuild (and close) a select the user has open in another card.
       const put = (id, html) => {
         if (shownHtml[id] === html) return;
+        if (id === "vh-modes" && bandDrag) return;
         shownHtml[id] = html;
         $(id).innerHTML = html.split("<b></b>").join(naHtml());
       };

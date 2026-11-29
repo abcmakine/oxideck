@@ -588,6 +588,37 @@ in `vehicle.js` through `leaveOk`).
 |---|---|---|
 | SWITCHES AND FLIGHT MODES (`vh-modes`, `modes()`) | Switch rows (`SWITCHES`: `RC_ARM_CH`, `RC_MODE_CH`, `RC_RTL_CH`, `RC_KILL_CH`; 0 = not used) with live position (low < 1300, high ≥ 1700), six mode slots `RC_MODE1..6` (options `MODES`: 1 Manual .. 6 Return) with pulse bands from `SLOT_EDGES` (1230, 1360, 1490, 1620, 1750) and the live slot highlighted, stick rows (`STICKS`: `RC_MAP_ROLL`, `RC_MAP_PITCH`, `RC_MAP_THR`, `RC_MAP_YAW`), a clash warning when two functions share a channel; *Detect* buttons | Parameters above; `frame.rc_channels`, `frame.rc_count`, `frame.armed`; **card save** (`.livesel`, `.detect`) |
 
+**Kill and return bands** (the "KILL AND RETURN BANDS" group of the same
+card; Oxipilot PR 129, DL357; [configurator-design.md](configurator-design.md)
+7). Shown when the vehicle reports `RC_KILL_LO` / `RC_RTL_LO`. For each
+function (`bandRow`):
+
+- A bar over 900..2100 µs (`.bandbar`), ticks at 1000 / 1500 / 2000 and
+  dashed ones at the 1300 / 1700 switch thresholds, the band from LO to HI
+  shaded and hatched, the live pulse of the function's channel as a
+  cursor (`.bcur`).
+- The state in words and a mark: "■ ACTIVE · n µs" (amber), "□ inactive ·
+  n µs", "inactive · no signal (on RC loss both are inactive)" or "no
+  channel: set one above". The switch rows above say ACTIVE / inactive for
+  these two as well. Active means LO <= pulse < HI, and HI 2100 also takes
+  pulses at and above 2100 (`bandOn`), as the vehicle decides.
+- Two grips (`.bh`, 24 x 40 px) for the ends: dragged in 25 µs steps
+  (`bandFromX`), each kept 25 µs inside the other (`bandMove`); the card is
+  not redrawn under the pointer (`bandDrag`), the values are staged on
+  release. Arrow keys on a focused grip move it by 25 µs. Two number
+  fields (`.livenum`, step 25) take typed values.
+- LO >= HI (only possible by typing) is listed under the bars and blocks
+  the card's Save (`bandErrors`, part of `cardErrors("vh-modes")`): the
+  vehicle refuses arming with it. The grips are disabled while armed; the
+  vehicle takes these values only disarmed.
+- **Detect** on the Return or Kill row: once the channel is found, the
+  band of the position the switch was moved to is proposed and staged
+  (high: 1700..2100, middle: 1300..1700, low: 900..1300), with a line
+  saying so.
+
+`CARD_PARAMS["vh-modes"]` takes `RC_(KILL|RTL)_(LO|HI)` too, so the
+card's Save writes them with the switches and slots.
+
 ### Safety
 
 | Card | Shows | Uses |

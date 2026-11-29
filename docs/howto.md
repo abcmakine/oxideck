@@ -342,7 +342,7 @@ window.__TAURI__ = (function () {
   const P = (name, value) => ({ name, value, index: 0, count: 0, updates: 1 });
   const params = [
     P("RC_TIMEOUT_T", 0.5), P("FS_HOLD_T", 5), P("RTL_RETURN_ALT", 10),
-    P("RC_ARM_CH", 5), P("RC_MODE_CH", 6), P("RC_RTL_CH", 0), P("RC_KILL_CH", 0),
+    P("RC_ARM_CH", 5), P("RC_MODE_CH", 6), P("RC_RTL_CH", 7), P("RC_KILL_CH", 11), P("RC_KILL_LO", 1700), P("RC_KILL_HI", 2100), P("RC_RTL_LO", 1700), P("RC_RTL_HI", 2100),
     P("RC_MAP_ROLL", 1), P("RC_MAP_PITCH", 2), P("RC_MAP_THR", 3), P("RC_MAP_YAW", 4),
     P("RC_MODE1", 2), P("RC_MODE2", 3), P("RC_MODE3", 4), P("RC_MODE4", 1), P("RC_MODE5", 5), P("RC_MODE6", 6),
     P("ACRO_RATE", 200), P("ACRO_EXPO", 0.3), P("FRAME_TYPE", 0), P("MOT_REV", 0),
