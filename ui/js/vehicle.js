@@ -1258,9 +1258,12 @@ window.OxiVehicle = (function () {
         }
         h += '<div class="prow"><span>Power when armed' + star("VTX_LEVEL") + '</span><select class="livesel" data-name="VTX_LEVEL">' + po + "</select></div>";
       }
+      // The transmitter's own levels when it reported them ("vtx levels"),
+      // else the common list: a fixed list offers powers this VTX lacks.
       const cur = val("VTX_POWER");
+      const choices = levels.length ? levels : VTX_MW;
       let opts = "";
-      for (const mw of VTX_MW.includes(cur) ? VTX_MW : [cur].concat(VTX_MW).sort((a, b) => a - b)) {
+      for (const mw of choices.includes(cur) ? choices : [cur].concat(choices).sort((a, b) => a - b)) {
         opts += '<option value="' + mw + '"' + (cur === mw ? " selected" : "") + ">" + mw + " mW</option>";
       }
       h += '<div class="prow"><span>Power limit (by power)' + star("VTX_POWER") + '</span><select class="livesel" data-name="VTX_POWER"' +
