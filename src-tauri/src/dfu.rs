@@ -84,24 +84,24 @@ pub fn status_text(code: u8) -> &'static str {
     match code {
         0 => "OK",
         1 => {
-            "errTARGET: the board refused the image (another chip, another layout, another region's image, or too large); nothing was erased"
+            "The board refused the file: it is not for this board (another chip or flash layout, or too large); nothing was changed [errTARGET]"
         }
-        2 => "errFILE: the board found the file damaged",
-        3 => "errWRITE: the board could not write its flash",
-        4 => "errERASE: the board could not erase its flash",
-        5 => "errCHECK_ERASED: the flash did not read back erased",
-        6 => "errPROG: programming the flash failed",
+        2 => "The board found the file damaged [errFILE]",
+        3 => "The board could not write its flash [errWRITE]",
+        4 => "The board could not erase its flash [errERASE]",
+        5 => "The flash did not read back erased [errCHECK_ERASED]",
+        6 => "Programming the flash failed [errPROG]",
         7 => {
-            "errVERIFY: the image did not check out after writing (the slot has no valid image; OxiBoot stays on USB for a new download)"
+            "The written firmware did not check out; the board has no firmware now and its bootloader keeps waiting for a new write [errVERIFY]"
         }
-        8 => "errADDRESS: the image is not for this address",
-        9 => "errNOTDONE: the download ended early",
-        10 => "errFIRMWARE: the board's firmware is not valid",
-        11 => "errVENDOR: a board-specific error",
-        12 => "errUSBR: an unexpected USB reset",
-        13 => "errPOR: an unexpected power-on reset",
-        14 => "errUNKNOWN: an unknown error",
-        15 => "errSTALLEDPKT: the board stalled an unexpected request",
+        8 => "The image is not for this address [errADDRESS]",
+        9 => "The download ended early [errNOTDONE]",
+        10 => "The board's firmware is not valid [errFIRMWARE]",
+        11 => "A board-specific error [errVENDOR]",
+        12 => "An unexpected USB reset [errUSBR]",
+        13 => "An unexpected power-on reset [errPOR]",
+        14 => "An unknown error [errUNKNOWN]",
+        15 => "The board stalled an unexpected request [errSTALLEDPKT]",
         _ => "an error code outside DFU 1.1",
     }
 }

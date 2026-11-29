@@ -46,7 +46,7 @@
   const osd = window.OxiOsd.create();
   const boardAlign = window.OxiBoardAlign.create();
   // SETUP -> Firmware update; it reads the arm state and link from the frames.
-  const firmware = window.OxiFirmware.create(() => (document.getElementById("vehicle-view").hidden ? "" : vehicle.section()));
+  const firmware = window.OxiFirmware.create(() => (document.getElementById("vehicle-view").hidden ? "" : vehicle.section()), () => vehicle.identity());
   const logview = window.OxiLogView.create();
   logview.onWantShow = () => { selectTab("log"); showAnalyze("flight-log"); };
   // The map (FLY -> Map, key 4) shares Follow and Clear trail with the
@@ -770,27 +770,15 @@
     addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: vehicle armed (land and disarm first)" }]);
     return true;
   };
-  // The ribbon's Flash opens SETUP -> Firmware update (asks first when a card has staged edits).
-  $("btn-flash").addEventListener("click", async () => {
-    if (vehicle.section() !== "firmware" && !(await vehicle.leaveOk())) return;
-    vehicle.show("firmware");
-  });
-  $("btn-oxiboot").addEventListener("click", () => {
-    if (restartRefused("Restart into OxiBoot")) return;
-    if (confirm("Restart into OxiBoot (firmware update)?\n\n" +
-      "The flight software stops; the board stays in OxiBoot on USB DFU (regions firmware, board, oxiboot) " +
-      "until written with dfu-util or power-cycled. A board still on its shipped bootloader stays in that one instead.")) {
-      send({ kind: "reboot_oxiboot" }, $("btn-oxiboot"), "Restart into OxiBoot");
-    }
-  });
-  $("btn-romloader").addEventListener("click", () => {
-    if (restartRefused("Restart into the ROM loader")) return;
-    if (confirm("Restart into the chip's ROM loader?\n\n" +
-      "Only to install or recover OxiBoot itself. For a firmware update use OxiBoot instead. " +
-      "The ROM loader can overwrite OxiBoot: after a wrong write the firmware does not start until OxiBoot is written again " +
-      "(the ROM loader itself stays reachable with the board's BOOT button).")) {
-      send({ kind: "reboot_rom_loader" }, $("btn-romloader"), "Restart into the ROM loader");
-    }
+  // Restart board (the ribbon's BOARD group): asks first, refused while
+  // armed (MIL-STD-1472H 5.7.19.3.1, 5.7.19.5.4.1). Restarts into the
+  // bootloader or the chip's loader are on SETUP -> Firmware -> Recovery.
+  $("btn-reboot").addEventListener("click", async () => {
+    if (restartRefused("Restart board")) return;
+    const ok = await window.OxiDialog.confirm({ title: "RESTART THE BOARD", danger: true, confirm: "Restart",
+      text: "The flight software stops and starts again; the link drops for a few seconds and comes back by itself. Settings that apply at start take effect.",
+      rows: stateRows() });
+    if (ok) send({ kind: "reboot" }, $("btn-reboot"), "Restart board");
   });
   // Stabilize leaves height and position to the pilot's sticks: chosen
   // while the vehicle is (or was last seen) armed, it asks first

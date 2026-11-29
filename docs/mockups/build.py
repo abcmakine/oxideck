@@ -95,8 +95,7 @@ TABS = ["SETUP", "PLAN", "FLY", "ANALYZE", "SETTINGS"]
 
 NAV = [
     ("START", [("Overview", "overview", "done"), ("Setup flow", "setup-flow", "att")]),
-    ("HARDWARE", [("Firmware update", "firmware", ""), ("Frame and outputs", None, "done"),
-                  ("Motor check", "motor-check", "att"), ("Sensors and calibration", "sensors", "done"),
+    ("HARDWARE", [("Firmware", "firmware", ""), ("Actuators", "actuators", "att"), ("Sensors and calibration", "sensors", "done"),
                   ("Serial ports", None, "done"), ("Battery", None, "later")]),
     ("CONTROL", [("Radio", "radio", "done"), ("Flight modes", None, "done"), ("Safety", "safety", "att")]),
     ("TUNE", [("Frame presets", "presets", ""), ("Tuning", None, "")]),
@@ -135,9 +134,8 @@ def shell(sel, title, purpose, chip, body, rc="ok"):
 <div class="title-right"><span class="badge">No alerts</span>
 <button class="btn" onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='light'?'dark':'light'">Theme</button></div></header>
 <section id="ribbon">
-<div class="rgroup"><div class="rbtns"><button class="rbtn">OxiBoot</button><button class="rbtn">Update</button></div><div class="rlabel">FIRMWARE</div></div>
 <div class="rgroup"><div class="rbtns"><button class="rbtn">Save</button><button class="rbtn">Reload</button></div><div class="rlabel">PARAMETERS</div></div>
-<div class="rgroup"><div class="rbtns"><button class="rbtn">Reboot</button></div><div class="rlabel">VEHICLE</div></div>
+<div class="rgroup"><div class="rbtns"><button class="rbtn">Restart board</button></div><div class="rlabel">BOARD</div></div>
 <div class="rgroup"><div class="rbtns"><button class="rbtn">Continue (4 of 8)</button></div><div class="rlabel">SETUP FLOW</div></div>
 </section>
 <div id="main"><nav id="vnav">{nav(sel)}</nav>
@@ -283,17 +281,6 @@ def motorcol(n, pct, held=False):
             f'<span class="note">{"direction: as drawn?" if held else "&nbsp;"}</span></div>')
 
 
-PAGES["motor-check"] = ("Motor check", "Spin each motor alone to check order and direction.", '<span class="chip live">SERVO_OUTPUT_RAW</span>', f"""
-<div class="cards"><section class="card full"><header>MOTORS</header><div class="cb">
-<label class="warning" style="display:flex;gap:10px;align-items:center;font-size:var(--fs-alert)"><input type="checkbox" checked style="width:28px;height:28px"> PROPELLERS ARE OFF</label>
-<p class="note">Ticking opens a confirmation the first time in a session; leaving this page, arming or losing the link clears it.</p>
-<div style="display:flex;gap:10px;align-items:center;margin:10px 0"><span>Test limit</span><select class="btn"><option>8 %</option><option selected>15 %</option><option>25 %</option></select>
-<span class="note">Sliders set the level only. A motor turns only while its button is held, one at a time.</span></div>
-<div style="display:flex;gap:10px;flex-wrap:wrap">{motorcol(1, 6)}{motorcol(2, 10, True)}{motorcol(3, 6)}{motorcol(4, 6)}</div>
-<div style="display:flex;gap:12px;align-items:center;margin-top:12px"><button class="btn stop">STOP ALL</button>
-<button class="btn" disabled>Run all motors</button><span class="note">The vehicle tests one output at a time</span><span class="chip gap">GAP F-5</span></div></div>
-<div class="cardbar"><span class="mono">MOT_REV: M2 reversed &middot; changed</span><span style="flex:1"></span><button class="btn">Save and reboot (1)</button><button class="btn">Revert</button></div></section></div>""")
-
 PAGES["sensors"] = ("Sensors and calibration", "Live readings and the calibrations, in the order they are done.", '<span class="chip live">LIVE</span>', f"""
 <div class="cards"><section class="card span2"><header>LIVE READINGS<span class="chip">10 s window</span></header><div class="cb">
 {graph("var(--c-2)", 0.3, "Gyro roll rate", "deg/s")}{graph("var(--c-3)", 1.4, "Gyro pitch rate", "deg/s")}
@@ -308,27 +295,77 @@ PAGES["sensors"] = ("Sensors and calibration", "Live readings and the calibratio
 <p>3 of 6. Now: <b>nose down</b>, hold still.</p><button class="btn primary">Start calibration</button></div></section>
 <section class="card"><header>COMPASS</header><div class="cb"><p class="dim">&#8211; No compass on this board image.</p></div></section></div>""")
 
-PAGES["firmware"] = ("Firmware update", "Write firmware or a board image through OxiBoot (USB DFU).", '<span class="chip">OxiBoot DFU</span>', """
-<div class="cards"><section class="card"><header>1 &middot; IMAGE</header><div class="cb">
-<button class="btn">Open file&hellip;</button> <span class="mono">oxipilot-0.9.2-geprc-f405-hd.img</span>
-<div class="row"><span>Kind</span><b>Firmware &rarr; DFU alt 0 <span class="mono">firmware</span></b></div>
-<div class="row"><span>Size</span><b class="mono">412 KB of 576 KB</b></div>
-<div class="row"><span>SHA-256</span><span class="mono note">9f3c&hellip;e1a0</span></div>
-<div class="row"><span>Other kinds</span><span class="note">Board image (.oxb) &rarr; alt 1 &middot; OxiBoot &rarr; alt 2 (Developer tools only)</span></div></div></section>
-<section class="card"><header>2 &middot; IDENTITY CHECK</header><div class="cb"><table>
-<tr><th>Item</th><th>Image</th><th>Board</th><th></th></tr>
-<tr><td>Device id</td><td class="mono">413</td><td class="mono">413</td><td class="ok">&#10003;</td></tr>
-<tr><td>Layout</td><td class="mono">L1-570b8902</td><td class="mono">L1-570b8902</td><td class="ok">&#10003;</td></tr>
-<tr><td>Board</td><td class="mono">geprc-f405-hd</td><td class="mono">geprc-f405-hd</td><td class="ok">&#10003;</td></tr>
-<tr><td>Min. OxiBoot</td><td class="mono">0.1.0</td><td class="mono">0.1.0</td><td class="ok">&#10003;</td></tr></table>
-<p class="note">Board identity from the vehicle now; checked again from OxiBoot's product string before writing.</p></div></section>
-<section class="card span2"><header>3 &middot; UPDATE</header><div class="cb">
-<p>The board restarts into OxiBoot, the image is written and checked, then the new firmware starts. <b>Do not unplug.</b> About 25 s.</p>
-<button class="btn primary" style="min-height:60px;min-width:220px">Update firmware&hellip;</button> <span class="note">asks first &middot; refused while armed</span>
-<div style="margin-top:14px"><div class="note">Example during the write:</div>
-<div class="row"><span>Writing</span><div class="bar"><i style="width:62%"></i></div><span class="mono">256 / 412 KB &middot; about 9 s left</span><button class="btn">Cancel</button></div>
-<div class="row"><span>Result</span><span class="ok">&#10003; Updated. The vehicle says: firmware crc ok; L1 slot A</span><button class="btn">Reconnect</button></div>
-<div class="row"><span>Refusal example</span><span class="bad">&#10007; Not written: the image is for layout L1-0000aaaa, this board is L1-570b8902. Choose the image for geprc-f405-hd.</span></div></div></div></section></div>""")
+PAGES["firmware"] = ("Firmware", "Load a firmware file and flash it. The board is found by itself.", "", """
+<div class="cards"><section class="card full"><header>BOARD</header><div class="cb">
+<div class="row"><span>Connected board</span><b>Oxipilot firmware, running</b><span class="chip ok">&#10003; firmware check OK</span></div>
+<div class="row"><span>Board name</span><span class="dim">read from its bootloader when you flash</span></div></div></section>
+<section class="card full"><header>1 &middot; LOAD FIRMWARE</header><div class="cb">
+<button class="btn primary" style="min-height:48px">Load firmware file&hellip;</button>
+<span class="mono" style="margin-left:10px">oxipilot-0.9.2-geprc-f405-hd.img</span>
+<div class="row" style="margin-top:10px"><span>Firmware</span><b>Oxipilot 0.9.2 for STM32F405 boards &middot; 412 KB</b><span class="chip ok">&#10003; file OK</span></div>
+<details style="margin-top:6px"><summary class="note">Details</summary><div class="note mono" style="padding:6px 0">layout 0x570b8902 &middot; min bootloader 0.1.0 &middot; CRC-32 5a1e09c3 &#10003; &middot; SHA-256 9f3c&hellip; &#10003;</div></details></div></section>
+<section class="card full"><header>2 &middot; FLASH</header><div class="cb">
+<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><button class="btn primary" style="min-height:60px;min-width:240px;font-size:18px">Flash firmware</button>
+<span class="note">Keeps your settings. Do not unplug until it says Done.</span></div>
+<div style="margin-top:16px"><div class="row" style="border:0"><span>Writing the firmware&hellip;</span><b class="mono">63 % &middot; about 9 s left</b></div>
+<div class="bar" style="height:26px"><i style="width:63%"></i></div>
+<div class="note" style="margin-top:6px">&#10003; Restart board &nbsp;&#10003; Find bootloader &nbsp;&#10003; Check file fits board &nbsp;<b>&#9679; Write</b> &nbsp;&ndash; Start new firmware</div></div>
+<div class="row" style="margin-top:10px"><span>Example error</span><span class="bad">&#10007; This file is for a different board (STM32H743). Nothing was changed. Load the file made for your board.</span></div></div></section>
+<section class="card full"><header>&#9656; RECOVERY: BOARD WON'T START OR WON'T CONNECT?</header><div class="cb">
+<p class="note">Collapsed by default. Opened:</p>
+<div class="row"><span>1. Flash again</span><span>After a failed write the bootloader waits on USB: press <b>Flash firmware</b>, it is found by itself.</span></div>
+<div class="row"><span>2. Unplug and plug in</span><span>If nothing is found: unplug USB, plug it in again, press Flash.</span></div>
+<div class="row"><span>3. Chip's built-in loader</span><span>Last resort, guided: restart into it (or hold BOOT while plugging in), then reinstall the bootloader. <span class="chip gap">later in OxiDeck</span></span></div>
+<details><summary class="note">For developers: board image, bootloader update, Cube Orange (.apj)</summary><div class="note">Kept out of the main flow.</div></details></div></section></div>""")
+
+
+
+def motor_rows():
+    rows = ""
+    for out, (m, pos, spin, rev) in enumerate([(1, "Front right", "CCW", False), (2, "Rear left", "CCW", False), (3, "Front left", "CW", False), (4, "Rear right", "CW", True)], 1):
+        rows += (f'<div class="row"><span style="min-width:80px"><b>OUT{out}</b> <span class="note">PA{7+out}</span></span>'
+                 f'<select class="btn"><option>Motor {m}</option></select><span class="note" style="flex:1">{pos} &middot; {spin}</span></div>')
+    return rows
+
+
+def test_cols():
+    h = ""
+    for m, dirn in [(1, "Normal"), (2, "Normal"), (3, "Normal"), (4, "Reversed")]:
+        held = m == 2
+        h += (f'<div style="display:flex;flex-direction:column;align-items:center;gap:6px;width:150px;padding:8px;border:1px solid var(--line);border-radius:4px">'
+              f'<b>Motor {m}</b><span class="val">{10 if held else 6} %</span>'
+              f'<input type="range" min="1" max="15" value="{10 if held else 6}" style="width:120px">'
+              f'<button class="btn{" primary" if held else ""}" style="min-height:52px;width:130px">{"RUNNING" if held else "HOLD TO SPIN"}</button>'
+              f'<label class="note">Spin: <select class="btn"><option>{dirn}</option><option>{"Reversed" if dirn == "Normal" else "Normal"}</option></select></label></div>')
+    return h
+
+
+PAGES["actuators"] = ("Actuators", "Frame, which output drives which motor, and testing, on one page.", '<span class="chip live">OUTn_FUNC / OUT_TIMn / MOT_REV / MOT_IDLE</span>', f"""
+<div class="cards"><section class="card full"><header>GEOMETRY</header><div class="cb" style="display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap">
+<div><div class="row"><span>Frame</span><select class="btn"><option>Quadrotor X</option></select></div>
+<svg viewBox="0 0 260 230" width="260" height="230"><path d="M50 50L210 190M210 50L50 190" stroke="var(--text)" stroke-width="7"/><rect x="105" y="95" width="50" height="40" rx="4" fill="var(--bg-2)" stroke="var(--text)" stroke-width="2"/>
+<path d="M130 80l-10 12h20z" fill="var(--accent)"/>
+<g fill="var(--bg-1)" stroke="var(--text-dim)" stroke-width="2"><circle cx="50" cy="50" r="30"/><circle cx="210" cy="50" r="30"/><circle cx="50" cy="190" r="30"/><circle cx="210" cy="190" r="30"/></g>
+<g font-size="15" fill="var(--text)" text-anchor="middle" font-family="Segoe UI"><text x="210" y="47">1</text><text x="210" y="64" font-size="11">CCW &#8634;</text><text x="50" y="187">2</text><text x="50" y="204" font-size="11">CCW &#8634;</text><text x="50" y="47">3</text><text x="50" y="64" font-size="11">CW &#8635;</text><text x="210" y="187">4</text><text x="210" y="204" font-size="11">CW &#8635;</text></g>
+<text x="130" y="16" text-anchor="middle" font-size="13" fill="var(--text-dim)" font-family="Segoe UI">FRONT</text></svg></div>
+<div style="flex:1;min-width:260px"><button class="btn primary" style="min-height:52px">Identify &amp; assign motors&hellip;</button>
+<p class="note">Props off. Hold to spin each output in turn, then click the motor that turned on the picture. The outputs are assigned for you.</p></div></div></section>
+<section class="card full"><header>ACTUATOR OUTPUTS</header><div class="cb">
+<div style="display:flex;gap:4px;margin-bottom:8px"><span class="chip live" style="padding:4px 12px">Group 1 &middot; OUT1&ndash;3</span><span class="chip" style="padding:4px 12px">Group 2 &middot; OUT4</span></div>
+<div class="row"><span>Protocol (group 1)</span><select class="btn"><option>DShot600</option></select><span class="note">all outputs of a group share it</span></div>
+{motor_rows()}
+<details><summary class="note">Advanced: disarmed / min / max values</summary><div class="note">Not in this firmware yet (see the list at the bottom).</div></details></div></section>
+<section class="card full"><header>ACTUATOR TESTING</header><div class="cb">
+<label class="warning" style="display:flex;gap:10px;align-items:center"><input type="checkbox" checked style="width:24px;height:24px"> PROPELLERS ARE OFF &middot; enable testing</label>
+<div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0">{test_cols()}</div>
+<div class="row"><span>Motor idle</span><b class="mono">5.5 %</b><button class="btn">HOLD: spin a motor at idle</button><span class="note">too low: a motor can stop in a fast descent; too high: it won't come down</span></div>
+<div style="margin-top:8px"><button class="btn stop">STOP ALL</button> <span class="note">Release stops a motor. Disabled while armed.</span></div></div></section>
+<section class="card full"><header>NOT IN THIS FIRMWARE YET</header><div class="cb note">
+<div class="row"><span>Spin all motors together</span><span class="chip gap">GAP F-5</span></div>
+<div class="row"><span>Servo functions, min / max / disarmed</span><span class="chip gap">GAP F-14</span></div>
+<div class="row"><span>Servo test slider</span><span class="chip gap">GAP F-15</span></div>
+<div class="row"><span>Dynamic idle</span><span class="chip gap">GAP F-17</span></div></div></section>
+<section class="card full"><div class="cardbar"><button class="btn primary">Save and reboot (2)</button><button class="btn">Revert</button><span class="note">OUT2: Motor 1 &rarr; Motor 2 &middot; Motor 4 spin: reversed</span></div></section></div>""")
 
 PAGES["terminal"] = ("Terminal", "Typed commands over MAVLink: read, set, dump and restore parameters.", '<span class="chip">LOCAL COMMANDS</span>', """
 <div class="cards"><section class="card span2"><header>TERMINAL</header>
@@ -448,9 +485,9 @@ PAGES["safety"] = ("Safety", "What the vehicle does when something goes wrong, a
 INDEX = [("overview", "Overview", "3D attitude, sensors, checklist, setup progress"),
          ("setup-flow", "Setup flow", "wizard; step 3 motor order and direction shown"),
          ("radio", "Radio", "16 live channel bars, sticks, mapping"),
-         ("motor-check", "Motor check", "propellers-off acknowledgement, per-motor sliders, hold to run, STOP ALL"),
+         ("actuators", "Actuators", "geometry with Identify & assign, outputs by group, testing with idle (redesign 2026-11-29)"),
          ("sensors", "Sensors and calibration", "live graphs (gyro now, others gap F-1), calibrations"),
-         ("firmware", "Firmware update", "OxiBoot DFU, image identity check, progress and result"),
+         ("firmware", "Firmware", "load file, one Flash with one progress bar, Recovery collapsed (redesign 2026-11-29)"),
          ("terminal", "Terminal", "commands, diff, dump, restore with a diff table"),
          ("presets", "Frame presets", "by frame size, with the changes table"),
          ("osd-layout", "OSD layout", "grid over a sample background, element palette, NTSC rows"),

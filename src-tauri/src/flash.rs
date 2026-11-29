@@ -195,7 +195,7 @@ impl Session {
         }
         let parsed = fwimage::parse(&image).map_err(|e| e.to_string())?;
         if parsed.kind != "image" {
-            return Err("this file is a bare firmware: OxiBoot takes a packed image (.img, made with fwstamp pack)".into());
+            return Err("this file is not a firmware image the bootloader takes (a bare firmware: pack it into an .img first)".into());
         }
         if vehicle.armed() {
             return Err("not sent: the vehicle is armed. Land and disarm first".into());
@@ -250,20 +250,20 @@ pub fn run(
             s.phase = Phase::Cancelled;
             s.can_cancel = false;
             s.seconds_left = None;
-            s.message = "Cancelled before anything was written; the board keeps its firmware (restart it, or press Flash again).".into();
+            s.message = "Stopped before anything was written; the board keeps its firmware (restart it, or press Flash again).".into();
         });
     };
     // 1. Restart into OxiBoot, unless it is waiting already.
     let already = matches!(usb.find(), Ok(Some(_)));
     if already {
         set(status, |s| {
-            s.message = "OxiBoot is already on USB: no restart needed.".into()
+            s.message = "The bootloader is already waiting: no restart needed.".into()
         });
     } else {
         if !vehicle.linked() {
             return fail(
                 status,
-                "No link to the vehicle and no OxiBoot on USB. Connect the board (or start it in OxiBoot), then press Flash again.",
+                "No board connected and no bootloader waiting. Connect the board (Connect in the title bar), then press Flash again.",
             );
         }
         if vehicle.armed() {
@@ -273,13 +273,13 @@ pub fn run(
             );
         }
         set(status, |s| {
-            s.message = "Asking the vehicle to restart into OxiBoot...".into()
+            s.message = "Restarting the board into its bootloader...".into()
         });
         if let Err(e) = vehicle.reboot_to_oxiboot() {
             return fail(
                 status,
                 format!(
-                    "The vehicle did not take the restart into OxiBoot: {e}. Nothing was written."
+                    "The board did not restart into its bootloader ({e}). Nothing was changed."
                 ),
             );
         }
@@ -287,7 +287,7 @@ pub fn run(
     // 2. Find OxiBoot.
     set(status, |s| {
         s.phase = Phase::Finding;
-        s.message = "Waiting for OxiBoot on USB (1209:0001)...".into();
+        s.message = "Waiting for the bootloader...".into();
     });
     let t0 = Instant::now();
     let found = loop {
@@ -310,7 +310,7 @@ pub fn run(
             return fail(
                 status,
                 format!(
-                    "OxiBoot did not appear on USB within {FIND_S} s ({seen}). Check the USB cable (data, not charge-only); on Windows, OxiBoot needs no driver. The board may be in OxiBoot already: unplug and plug it in, then press Flash again."
+                    "The bootloader did not appear within {FIND_S} s. Check the USB cable (a data cable, not charge-only), unplug and plug in the board, then press Flash again. Details: {seen}"
                 ),
             );
         }
@@ -327,7 +327,7 @@ pub fn run(
         return fail(
             status,
             format!(
-                "The USB device 1209:0001 is not OxiBoot (it says \"{}\"). Nothing was written.",
+                "The USB device found is not the bootloader (it says \"{}\"). Nothing was changed.",
                 found.product
             ),
         );
@@ -342,7 +342,7 @@ pub fn run(
         return fail(
             status,
             format!(
-                "This image does not fit the board ({}). Nothing was written; OxiBoot stays on USB. Choose the image built for {}.",
+                "This file is not for this board ({} do not match). Nothing was changed; the bootloader keeps waiting. Load the file made for {}.",
                 bad.join(", "),
                 if boot.board.is_empty() {
                     "this board"
@@ -367,7 +367,7 @@ pub fn run(
             return fail(
                 status,
                 format!(
-                    "OxiBoot's DFU interface could not be opened: {e}. Close any other program using it (dfu-util), then press Flash again."
+                    "The bootloader could not be opened ({e}). Close any other program that uses it, then press Flash again."
                 ),
             );
         }
@@ -400,7 +400,7 @@ pub fn run(
                 s.phase = Phase::Cancelled;
                 s.can_cancel = false;
                 s.seconds_left = None;
-                s.message = "Cancelled during the write: the firmware slot has no valid image now, so OxiBoot stays on USB. Press Flash again to write an image.".into();
+                s.message = "Stopped during writing: the board has no firmware now, so its bootloader keeps waiting. Press Flash again to write the file.".into();
             });
             return;
         }
@@ -408,7 +408,7 @@ pub fn run(
             return fail(
                 status,
                 format!(
-                    "The write failed: {e}. OxiBoot stays on USB; press Flash again (with the right image)."
+                    "Writing failed: {e}. The bootloader keeps waiting; press Flash again with the right file."
                 ),
             );
         }
@@ -417,7 +417,7 @@ pub fn run(
     set(status, |s| {
         s.phase = Phase::Reconnecting;
         s.can_cancel = false;
-        s.message = "Written and checked by OxiBoot. The board restarts into the new firmware; waiting for the link...".into();
+        s.message = "Written and checked. The board starts the new firmware...".into();
     });
     let r0 = Instant::now();
     // The old link drops first; give it a moment before reading "linked".
@@ -427,7 +427,7 @@ pub fn run(
             set(status, |s| {
                 s.phase = Phase::Done;
                 s.seconds_left = None;
-                s.message = "Done: the new firmware runs and the link is back. Check SETUP → Overview (firmware stamp) and the parameters.".into();
+                s.message = "Done: the new firmware runs and your settings are kept.".into();
             });
             return;
         }

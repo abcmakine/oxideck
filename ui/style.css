@@ -1679,3 +1679,26 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .mcol .mspin { background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 2px 4px; }
 .actadv { margin: var(--sp-2) var(--sp-3); }
 .actadv > summary { cursor: pointer; color: var(--text-dim); padding: var(--sp-1) 0; }
+/* Firmware, redesigned (configurator-design.md 8.1). */
+.fwgo .fwbtn:not(:disabled) { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.fwpick .fwload { min-height: 48px; }
+.fwprog { padding: var(--sp-2) var(--sp-3); }
+.fwlabel { font-size: var(--fs-3); font-weight: var(--w-label); margin-bottom: var(--sp-1); }
+.fwlabel.good { color: var(--ok-fg); }
+.fwlabel.bad { color: var(--bad-fg); }
+.fwprog .fwbar { height: 26px; }
+.fwmarks { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin-top: var(--sp-2); font-size: var(--fs-1); color: var(--text-dim); }
+.fwmarks .good { color: var(--ok-fg); }
+.fwmarks .now { color: var(--accent); font-weight: var(--w-strong); }
+.fwmarks .bad { color: var(--bad-fg); font-weight: var(--w-strong); }
+.fwdetails { margin: var(--sp-1) var(--sp-3) var(--sp-2); }
+.fwdetails > summary { cursor: pointer; color: var(--text-dim); padding: var(--sp-1) 0; }
+.fwdetails[open] > summary { color: var(--text); }
+details.card > summary.panel-head { cursor: pointer; list-style: none; }
+details.card > summary.panel-head::before { content: "▸ "; }
+details.card[open] > summary.panel-head::before { content: "▾ "; }
+.fwrec { margin: var(--sp-2) var(--sp-3); padding-left: var(--sp-4); }
+.fwrec li { margin-bottom: var(--sp-2); line-height: 1.45; }
+.fwdev { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0; border-bottom: var(--rule) solid var(--line-soft); }
+.fwdev span { flex: 1 1 260px; }
+.fwdev code { font-family: var(--mono); font-size: var(--fs-1); color: var(--text-dim); }

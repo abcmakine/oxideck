@@ -87,6 +87,9 @@ comment and updates its row here.
 | 5.1.3.11.4.5 | A control with no function now is greyed, with the reason | fixed | Firmware update: Flash disabled with the reason beside it (no image, not an image, CRC mismatch, armed) |
 | 5.1.2.2.1, 5.1.2.2.1.1, 5.1.2.1.1 | Related controls grouped in order of use; control and display together | fixed | Actuators: geometry, outputs and testing as three headed sections in the order of setup; each motor's spin direction sits beside its test, the idle with its test; the firmware gaps in one list at the bottom (`motors`, `ui/js/vehicle.js`) |
 | 5.7.19.3.1, 5.7.19.2.1 | Two actions for a hazard; release to a safe state | fixed | Actuators → Identify & assign: needs the propellers-off switch, and each output turns only while its button is held |
+| 5.4.6.1, 5.4.6.6, 5.1.2.1.6.14 | Short plain wording, no unexplained jargon in feedback | fixed | Firmware (redesign): "bootloader", plain step names and errors; chip ids, layout, CRC and DFU codes only under Details, Recovery and For developers (`js/firmware.js`, `flash.rs`, `dfu.rs`) |
+| 5.1.3.12.2.3, 5.1.2.2.1.1 | Only the controls needed now, in order of use | fixed | Firmware: the main path is Load firmware → Flash firmware; restarts into the bootloader or the chip's loader are in the collapsed Recovery; the ribbon keeps only Restart board |
+| 5.7.19.3.1, 5.7.19.5.4.1 | Restart is a two-action command, refused when armed | fixed | Restart board (ribbon) and the Recovery restarts open the critical dialog and are refused while the vehicle is or was last seen armed |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems

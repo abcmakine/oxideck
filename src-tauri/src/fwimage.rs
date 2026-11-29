@@ -402,7 +402,7 @@ pub fn check(img: &FwImage, boot: &BootIdentity) -> Vec<Check> {
     let hex = |v: Option<u32>| v.map_or("-".to_string(), |v| format!("{v:#x}"));
     let mut rows = vec![
         Check {
-            item: "Kind",
+            item: "File type",
             image: img.kind.into(),
             board: "a packed image".into(),
             ok: img.kind == "image",
@@ -434,7 +434,7 @@ pub fn check(img: &FwImage, boot: &BootIdentity) -> Vec<Check> {
         (Some(_), None) => false,
     };
     rows.push(Check {
-        item: "OxiBoot version",
+        item: "Bootloader version",
         image: format!("at least {need}"),
         board: boot.version.clone(),
         ok: fits,
