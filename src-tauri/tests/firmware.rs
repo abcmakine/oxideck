@@ -105,7 +105,7 @@ fn a_bare_stamped_firmware_is_shown_as_stamped_and_fails_the_kind_check() {
         fwimage::boot_identity("OxiBoot 0.1.0 dev=413 layout=L1-570b8902 board=geprc-f405-hd")
             .unwrap();
     let rows = fwimage::check(&i, &boot);
-    assert!(!rows.iter().find(|r| r.item == "Kind").unwrap().ok);
+    assert!(!rows.iter().find(|r| r.item == "File type").unwrap().ok);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn oxiboots_product_string_is_read_and_checked_against_the_image() {
     assert!(
         !fwimage::check(&new, &boot)
             .iter()
-            .find(|r| r.item == "OxiBoot version")
+            .find(|r| r.item == "Bootloader version")
             .unwrap()
             .ok
     );
@@ -440,7 +440,7 @@ mod flash_sequence {
         let s = go(u, v, &img);
         assert_eq!(s.phase, Phase::Failed);
         assert!(
-            s.error.contains("Chip") && s.error.contains("Nothing was written"),
+            s.error.contains("Chip") && s.error.contains("Nothing was changed"),
             "{}",
             s.error
         );
@@ -461,7 +461,7 @@ mod flash_sequence {
         let (v, _) = veh(false);
         let s = go(u, v, &img);
         assert_eq!(s.phase, Phase::Failed);
-        assert!(s.error.contains("not OxiBoot"));
+        assert!(s.error.contains("not the bootloader"));
         assert!(got.lock().unwrap().is_empty());
     }
 

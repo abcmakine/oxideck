@@ -81,6 +81,9 @@ comment and updates its row here.
 | 5.1.2.1.6.6, 5.1.2.1.6.8.2, 5.1.2.1.6.7 | A long process is announced, shows progress and time left, and can be aborted | fixed | Firmware update: the image's size before Flash; five steps marked in words; the write as a bar with bytes, percent and the time left; the waits with their seconds left; Cancel while it is safe to stop (`js/firmware.js`) |
 | 5.1.2.1.6.11, 5.1.2.1.6.13, 5.1.2.1.6.14 | Refusals and outcomes say why and what next, in words | fixed | Firmware update: a misfit image lists each row that does not fit and says nothing was written; DFU status codes in words (`dfu::status_text`); the end says the link is back or what to check |
 | 5.1.3.11.4.5 | A control with no function now is greyed, with the reason | fixed | Firmware update: Flash disabled with the reason beside it (no image, not an image, CRC mismatch, armed) |
+| 5.4.6.1, 5.4.6.6, 5.1.2.1.6.14 | Short plain wording, no unexplained jargon in feedback | fixed | Firmware (redesign): "bootloader", plain step names and errors; chip ids, layout, CRC and DFU codes only under Details, Recovery and For developers (`js/firmware.js`, `flash.rs`, `dfu.rs`) |
+| 5.1.3.12.2.3, 5.1.2.2.1.1 | Only the controls needed now, in order of use | fixed | Firmware: the main path is Load firmware → Flash firmware; restarts into the bootloader or the chip's loader are in the collapsed Recovery; the ribbon keeps only Restart board |
+| 5.7.19.3.1, 5.7.19.5.4.1 | Restart is a two-action command, refused when armed | fixed | Restart board (ribbon) and the Recovery restarts open the critical dialog and are refused while the vehicle is or was last seen armed |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems

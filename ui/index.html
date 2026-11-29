@@ -136,23 +136,17 @@
     <div class="ribbon-page" data-page="vehicle">
       <div class="rgroup">
         <div class="rbtns">
-          <button class="rbtn" id="btn-flash" title="SETUP → Firmware update: choose an image and write it through OxiBoot"><i class="ic ic-upload"></i><span>Flash</span></button>
-          <button class="rbtn" id="btn-oxiboot" title="Restart into OxiBoot (firmware update): the board restarts into its own bootloader and stays on USB DFU (MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, param1 = 3); write the firmware or board image with dfu-util, then power-cycle. Refused while armed"><i class="ic ic-chip"></i><span>OxiBoot</span></button>
-          <button class="rbtn minor" id="btn-romloader" title="Restart into the chip's ROM loader (param1 = 97): only to install or recover OxiBoot itself; the ROM loader can overwrite OxiBoot. Asks first"><span>ROM loader</span></button>
-        </div>
-        <div class="rlabel">FIRMWARE</div>
-      </div>
-      <div class="rgroup">
-        <div class="rbtns">
           <button class="rbtn" id="btn-save-params" title="Store the parameters in the vehicle's flash (MAV_CMD_PREFLIGHT_STORAGE, param1 = 1); Oxipilot restarts to write them, refused while armed"><i class="ic ic-download"></i><span>Save params</span></button>
         </div>
         <div class="rlabel">PARAMETERS</div>
       </div>
-      <div class="rgroup planned">
+      <!-- Firmware, bootloader and recovery live on SETUP -> Firmware
+           (owner's redesign, 2026-11-29); the ribbon keeps a plain restart. -->
+      <div class="rgroup">
         <div class="rbtns">
-          <button class="rbtn" disabled title="Not wired: MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN param1 = 1 (a deliberate restart clears the unexpected-reset arming block, F15d)"><i class="ic ic-power"></i><span>Reboot</span></button>
+          <button class="rbtn" id="btn-reboot" title="Restart the board (MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, param1 = 1): what it reads at start applies, and a deliberate restart clears an unexpected-reset arming block. Asks first; refused while armed"><i class="ic ic-power"></i><span>Restart board</span></button>
         </div>
-        <div class="rlabel">BOARD <span class="chip plan">NOT WIRED</span></div>
+        <div class="rlabel">BOARD</div>
       </div>
       <div class="rnote">Read-only status from the vehicle's own messages. Cards say where each value comes from; anything the controller does not send yet is marked.</div>
     </div>
@@ -508,7 +502,7 @@
       <button data-sec="summary" class="active">Overview<span class="mk" data-mk="summary"></span></button>
       <button data-sec="checklist">Pre-flight checklist<span class="mk" data-mk="checklist"></span></button>
       <div class="vnav-head">HARDWARE</div>
-      <button data-sec="firmware">Firmware update</button>
+      <button data-sec="firmware">Firmware</button>
       <button data-sec="motors">Frame and outputs</button>
       <button data-sec="motorcheck">Motor check</button>
       <button data-sec="sensors">Sensors and calibration<span class="mk" data-mk="sensors"></span></button>
@@ -714,20 +708,25 @@
     </div>
     <!-- Firmware update (js/firmware.js; src-tauri flash.rs, fwimage.rs, dfu.rs). -->
     <div class="vsec" data-sec="firmware" hidden>
-      <div class="phead"><h2>Firmware update</h2><p>Choose an Oxipilot image and write it to the board through OxiBoot, in one press.</p></div>
+      <div class="phead"><h2>Firmware</h2><p>Load a firmware file and flash it. The board is found by itself; your settings are kept.</p></div>
       <div class="cards single">
+        <section class="card" id="card-fwboard">
+          <div class="panel-head">BOARD</div>
+          <div class="card-body" id="fw-board"></div>
+        </section>
         <section class="card" id="card-fwimage">
-          <div class="panel-head">1 · IMAGE <span class="chip live">.img (fwstamp pack)</span></div>
+          <div class="panel-head">1 · LOAD FIRMWARE</div>
           <div class="card-body" id="fw-image"></div>
         </section>
         <section class="card" id="card-fwflash">
-          <div class="panel-head">2 · FLASH <span class="chip live">OxiBoot USB DFU</span></div>
+          <div class="panel-head">2 · FLASH</div>
           <div class="card-body" id="fw-flash"></div>
         </section>
-        <section class="card" id="card-fwlater">
-          <div class="panel-head">NOT ON THIS PAGE YET</div>
-          <div class="card-body" id="fw-later"></div>
-        </section>
+        <!-- Recovery, collapsed (owner's redesign): plain words, a guided path. -->
+        <details class="card fwrecovery" id="card-fwrecovery">
+          <summary class="panel-head">RECOVERY: BOARD WON'T START OR WON'T CONNECT?</summary>
+          <div class="card-body" id="fw-recovery"></div>
+        </details>
       </div>
     </div>
     <div class="vsec" data-sec="motors" hidden>

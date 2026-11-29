@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
-<title>OxiDeck mockup: Firmware update</title><style>
+<title>OxiDeck mockup: Firmware</title><style>
 :root{--bg-0:#0B0F14;--bg-1:#141A21;--bg-2:#1F2A36;--bg-3:#232E3B;--line:#253041;--line-soft:#1C2530;--rule:1px;
 --text:#E6EDF3;--text-dim:#A3AFBE;--accent:#3DD6F5;--on-accent:#0B0F14;--accent-soft:rgba(61,214,245,.14);
 --ok:#2FBF71;--ok-fg:#3CCB7E;--ok-bg:#0F2E20;--warn:#F5A524;--warn-fg:#F5A524;--warn-bg:#3A2A0A;
@@ -86,33 +86,33 @@ th{font-size:var(--fs-1);color:var(--text-dim);font-weight:var(--w-label);letter
 <div class="title-right"><span class="badge">No alerts</span>
 <button class="btn" onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='light'?'dark':'light'">Theme</button></div></header>
 <section id="ribbon">
-<div class="rgroup"><div class="rbtns"><button class="rbtn">OxiBoot</button><button class="rbtn">Update</button></div><div class="rlabel">FIRMWARE</div></div>
 <div class="rgroup"><div class="rbtns"><button class="rbtn">Save</button><button class="rbtn">Reload</button></div><div class="rlabel">PARAMETERS</div></div>
-<div class="rgroup"><div class="rbtns"><button class="rbtn">Reboot</button></div><div class="rlabel">VEHICLE</div></div>
+<div class="rgroup"><div class="rbtns"><button class="rbtn">Restart board</button></div><div class="rlabel">BOARD</div></div>
 <div class="rgroup"><div class="rbtns"><button class="rbtn">Continue (4 of 8)</button></div><div class="rlabel">SETUP FLOW</div></div>
 </section>
-<div id="main"><nav id="vnav"><h4>START</h4><a class="" href="overview.html">Overview<span class="mk done">&#10003;</span></a><a class="" href="setup-flow.html">Setup flow<span class="mk att">! check</span></a><h4>HARDWARE</h4><a class="sel" href="firmware.html">Firmware update</a><a class="" href="#">Frame and outputs<span class="mk done">&#10003;</span></a><a class="" href="motor-check.html">Motor check<span class="mk att">! check</span></a><a class="" href="sensors.html">Sensors and calibration<span class="mk done">&#10003;</span></a><a class="" href="#">Serial ports<span class="mk done">&#10003;</span></a><a class="later" href="#">Battery<span class="mk">(later)</span></a><h4>CONTROL</h4><a class="" href="radio.html">Radio<span class="mk done">&#10003;</span></a><a class="" href="#">Flight modes<span class="mk done">&#10003;</span></a><a class="" href="safety.html">Safety<span class="mk att">! check</span></a><h4>TUNE</h4><a class="" href="presets.html">Frame presets</a><a class="" href="#">Tuning</a><h4>VIDEO</h4><a class="" href="#">VTX</a><a class="" href="osd-layout.html">OSD layout</a><h4>ADVANCED</h4><a class="" href="#">Parameters</a><a class="" href="terminal.html">Terminal</a></nav>
-<div id="page"><div class="phead"><h1>Firmware update</h1><p>Write firmware or a board image through OxiBoot (USB DFU).</p><span class="chip">OxiBoot DFU</span></div>
-<div class="cards"><section class="card"><header>1 &middot; IMAGE</header><div class="cb">
-<button class="btn">Open file&hellip;</button> <span class="mono">oxipilot-0.9.2-geprc-f405-hd.img</span>
-<div class="row"><span>Kind</span><b>Firmware &rarr; DFU alt 0 <span class="mono">firmware</span></b></div>
-<div class="row"><span>Size</span><b class="mono">412 KB of 576 KB</b></div>
-<div class="row"><span>SHA-256</span><span class="mono note">9f3c&hellip;e1a0</span></div>
-<div class="row"><span>Other kinds</span><span class="note">Board image (.oxb) &rarr; alt 1 &middot; OxiBoot &rarr; alt 2 (Developer tools only)</span></div></div></section>
-<section class="card"><header>2 &middot; IDENTITY CHECK</header><div class="cb"><table>
-<tr><th>Item</th><th>Image</th><th>Board</th><th></th></tr>
-<tr><td>Device id</td><td class="mono">413</td><td class="mono">413</td><td class="ok">&#10003;</td></tr>
-<tr><td>Layout</td><td class="mono">L1-570b8902</td><td class="mono">L1-570b8902</td><td class="ok">&#10003;</td></tr>
-<tr><td>Board</td><td class="mono">geprc-f405-hd</td><td class="mono">geprc-f405-hd</td><td class="ok">&#10003;</td></tr>
-<tr><td>Min. OxiBoot</td><td class="mono">0.1.0</td><td class="mono">0.1.0</td><td class="ok">&#10003;</td></tr></table>
-<p class="note">Board identity from the vehicle now; checked again from OxiBoot's product string before writing.</p></div></section>
-<section class="card span2"><header>3 &middot; UPDATE</header><div class="cb">
-<p>The board restarts into OxiBoot, the image is written and checked, then the new firmware starts. <b>Do not unplug.</b> About 25 s.</p>
-<button class="btn primary" style="min-height:60px;min-width:220px">Update firmware&hellip;</button> <span class="note">asks first &middot; refused while armed</span>
-<div style="margin-top:14px"><div class="note">Example during the write:</div>
-<div class="row"><span>Writing</span><div class="bar"><i style="width:62%"></i></div><span class="mono">256 / 412 KB &middot; about 9 s left</span><button class="btn">Cancel</button></div>
-<div class="row"><span>Result</span><span class="ok">&#10003; Updated. The vehicle says: firmware crc ok; L1 slot A</span><button class="btn">Reconnect</button></div>
-<div class="row"><span>Refusal example</span><span class="bad">&#10007; Not written: the image is for layout L1-0000aaaa, this board is L1-570b8902. Choose the image for geprc-f405-hd.</span></div></div></div></section></div></div></div>
+<div id="main"><nav id="vnav"><h4>START</h4><a class="" href="overview.html">Overview<span class="mk done">&#10003;</span></a><a class="" href="setup-flow.html">Setup flow<span class="mk att">! check</span></a><h4>HARDWARE</h4><a class="sel" href="firmware.html">Firmware</a><a class="" href="actuators.html">Actuators<span class="mk att">! check</span></a><a class="" href="sensors.html">Sensors and calibration<span class="mk done">&#10003;</span></a><a class="" href="#">Serial ports<span class="mk done">&#10003;</span></a><a class="later" href="#">Battery<span class="mk">(later)</span></a><h4>CONTROL</h4><a class="" href="radio.html">Radio<span class="mk done">&#10003;</span></a><a class="" href="#">Flight modes<span class="mk done">&#10003;</span></a><a class="" href="safety.html">Safety<span class="mk att">! check</span></a><h4>TUNE</h4><a class="" href="presets.html">Frame presets</a><a class="" href="#">Tuning</a><h4>VIDEO</h4><a class="" href="#">VTX</a><a class="" href="osd-layout.html">OSD layout</a><h4>ADVANCED</h4><a class="" href="#">Parameters</a><a class="" href="terminal.html">Terminal</a></nav>
+<div id="page"><div class="phead"><h1>Firmware</h1><p>Load a firmware file and flash it. The board is found by itself.</p></div>
+<div class="cards"><section class="card full"><header>BOARD</header><div class="cb">
+<div class="row"><span>Connected board</span><b>Oxipilot firmware, running</b><span class="chip ok">&#10003; firmware check OK</span></div>
+<div class="row"><span>Board name</span><span class="dim">read from its bootloader when you flash</span></div></div></section>
+<section class="card full"><header>1 &middot; LOAD FIRMWARE</header><div class="cb">
+<button class="btn primary" style="min-height:48px">Load firmware file&hellip;</button>
+<span class="mono" style="margin-left:10px">oxipilot-0.9.2-geprc-f405-hd.img</span>
+<div class="row" style="margin-top:10px"><span>Firmware</span><b>Oxipilot 0.9.2 for STM32F405 boards &middot; 412 KB</b><span class="chip ok">&#10003; file OK</span></div>
+<details style="margin-top:6px"><summary class="note">Details</summary><div class="note mono" style="padding:6px 0">layout 0x570b8902 &middot; min bootloader 0.1.0 &middot; CRC-32 5a1e09c3 &#10003; &middot; SHA-256 9f3c&hellip; &#10003;</div></details></div></section>
+<section class="card full"><header>2 &middot; FLASH</header><div class="cb">
+<div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><button class="btn primary" style="min-height:60px;min-width:240px;font-size:18px">Flash firmware</button>
+<span class="note">Keeps your settings. Do not unplug until it says Done.</span></div>
+<div style="margin-top:16px"><div class="row" style="border:0"><span>Writing the firmware&hellip;</span><b class="mono">63 % &middot; about 9 s left</b></div>
+<div class="bar" style="height:26px"><i style="width:63%"></i></div>
+<div class="note" style="margin-top:6px">&#10003; Restart board &nbsp;&#10003; Find bootloader &nbsp;&#10003; Check file fits board &nbsp;<b>&#9679; Write</b> &nbsp;&ndash; Start new firmware</div></div>
+<div class="row" style="margin-top:10px"><span>Example error</span><span class="bad">&#10007; This file is for a different board (STM32H743). Nothing was changed. Load the file made for your board.</span></div></div></section>
+<section class="card full"><header>&#9656; RECOVERY: BOARD WON'T START OR WON'T CONNECT?</header><div class="cb">
+<p class="note">Collapsed by default. Opened:</p>
+<div class="row"><span>1. Flash again</span><span>After a failed write the bootloader waits on USB: press <b>Flash firmware</b>, it is found by itself.</span></div>
+<div class="row"><span>2. Unplug and plug in</span><span>If nothing is found: unplug USB, plug it in again, press Flash.</span></div>
+<div class="row"><span>3. Chip's built-in loader</span><span>Last resort, guided: restart into it (or hold BOOT while plugging in), then reinstall the bootloader. <span class="chip gap">later in OxiDeck</span></span></div>
+<details><summary class="note">For developers: board image, bootloader update, Cube Orange (.apj)</summary><div class="note">Kept out of the main flow.</div></details></div></section></div></div></div>
 <footer id="statusbar"><span><span class="linkdot"></span> USB COM5</span><span>Mode: <b>Stabilize</b></span><span><b>DISARMED</b></span>
 <span>Battery: <b>15.9 V</b> (3.97 V/cell)</span><span>Params: <b>184/184</b></span><span style="flex:1"></span><span class="dim">57 Hz</span></footer>
 </div><div class="mockflag">Static mockup &middot; values are examples</div></body></html>
