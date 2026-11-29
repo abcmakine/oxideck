@@ -659,17 +659,47 @@ card body `vh-motors`.
   3.3 rule 2), so the card is a reboot card: *Save and reboot* writes each
   value, waits for its answer, then stores (`PREFLIGHT_STORAGE`) and the
   vehicle restarts. Disabled while armed ("Disarm first").
-- **Motor test.** The first tick of the safety box in an OxiDeck session
-  opens a "PROPELLERS OFF?" dialog (`OxiDialog.confirm`, the confirm
-  button set apart, Enter never confirms); later ticks in the same session
-  do not ask again, and leaving the section always clears the box.
-  `startSpin(k)` sends `motorTest(k, throttle, 0.5)` (`MAV_CMD_DO_MOTOR_TEST`:
-  param1 output 1-based, param2 0, param3 percent, param4 0.5 s) at once
-  and every 250 ms; `stopSpin()` (pointer up or cancel, window blur,
-  leaving the section, unticking the box, an error, the vehicle arming,
-  the link dropping) sends 0 %. The buttons are disabled while armed or
-  without a link, and the back end refuses a non-zero test of an armed
-  vehicle (the stop always goes out).
+- **Motor test:** on its own page since P3, [Motor check](#motor-check).
+  Frame and outputs keeps the frame, the picture, each output's function
+  and *reversed*; its steps point to Motor check (`data-goto`).
+
+### Motor check
+
+Section `motorcheck` (HARDWARE, after Frame and outputs; configurator
+P3, [configurator-design.md](configurator-design.md) 3.4). Card body
+`vh-motorcheck`, `motorCheck()` in `vehicle.js`; a reboot card
+(`CARD_PARAMS`: `MOT_REV`, `OUTn_FUNC`, shared with Frame and outputs).
+
+- **Acknowledgement** (`#m-props`, `.mprops`, at the alert size in a red
+  frame): everything below is disabled until it is ticked. The first tick
+  in an OxiDeck session opens "PROPELLERS OFF?" (`OxiDialog.confirm`, the
+  confirm button set apart, Enter never confirms); later ticks in the same
+  session do not ask again. Leaving the section, unticking, the vehicle
+  arming or the link dropping clears it.
+- **Test limit** (`#m-cap`): 8, 15 or 25 %, the top of every slider.
+- **One column per motor output** (`.mcol`, in motor order M1, M2 ...):
+  the motor and its output and position, the level in digits, a vertical
+  level slider (`.mlevel`, up is more; it only sets `levels[k]`, never
+  runs a motor; not redrawn while dragged, `levelDrag`), the output's live
+  bar and µs from `SERVO_OUTPUT_RAW`, and **HOLD TO RUN Mn**
+  (`.spinbtn.mhold`, 60 px high; amber and "RUNNING Mn" while held).
+- **Hold to run:** `startSpin(k)` sends `motorTest(k, levels[k], 0.5)`
+  (`MAV_CMD_DO_MOTOR_TEST`: param1 output 1-based, param2 0, param3
+  percent, param4 0.5 s) at once and every 250 ms; `stopSpin()` sends 0 %
+  on pointer up or cancel, Escape or Space, window blur, leaving the
+  section, unticking the box, an error, the vehicle arming or the link
+  dropping. One output at a time (`spinning`). The back end refuses a
+  non-zero test of an armed vehicle (the stop always goes out).
+- **STOP ALL** (`#m-stopall`, red, 60 px): stops the held motor and sends
+  0 % to every motor output; enabled whenever the box is ticked and the
+  link is up.
+- **Run all motors:** disabled, "the vehicle tests one output at a time",
+  `GAP F-5`.
+- **After a run** (`lastSpun`): "OUTn just ran. Did it turn as the arrow
+  shows?" *As drawn* (no change) or *Opposite* (flips the output's
+  `MOT_REV` bit, staged), and the frame picture, whose motors are buttons:
+  clicking the one that turned assigns the output to it (`assignMotor`).
+  *Save and reboot* writes, stores and restarts, as on Frame and outputs.
 
 ### Tuning
 
