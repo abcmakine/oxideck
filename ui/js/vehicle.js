@@ -1378,6 +1378,54 @@ window.OxiVehicle = (function () {
       return i < 4 ? "" : "AUX" + (i - 3);
     }
 
+    // Two stick squares from the mapped channels (configurator-design.md
+    // 3.3), drawn as on a mode 2 transmitter: throttle and yaw left, pitch
+    // and roll right. Up is more throttle and nose down (pitch stick forward).
+    function sticksCard() {
+      if (!linked()) return row("Sticks", NA("no link to the vehicle"));
+      if (!frame.reported || !frame.reported.rc || frame.rc_count === 0) return row("Sticks", NA("no channel frames from the receiver"));
+      const ch = (n) => { const c = params[n]; const u = c >= 1 && c <= 16 ? frame.rc_channels[c - 1] : 65535; return u === 65535 ? null : u; };
+      const nx = (u) => (u === null ? null : Math.max(-1, Math.min(1, (u - 1500) / 500)));
+      const pad = (x, y, label, xl, yl) => {
+        const ok = x !== null && y !== null;
+        const cx = ok ? 75 + x * 60 : 75, cy = ok ? 75 - y * 60 : 75;
+        return '<figure class="stick"><svg viewBox="0 0 150 150" width="150" height="150" role="img" aria-label="' + label + '">' +
+          '<rect x="1" y="1" width="148" height="148" rx="6" class="st-frame"/><path d="M75 12V138M12 75H138" class="st-axis"/>' +
+          (ok ? '<circle cx="' + cx.toFixed(1) + '" cy="' + cy.toFixed(1) + '" r="9" class="st-dot"/>' : "") + "</svg>" +
+          "<figcaption>" + label + "<br><span>" + xl + " · " + yl + "</span></figcaption></figure>";
+      };
+      const thr = ch("RC_MAP_THR"), yaw = ch("RC_MAP_YAW"), roll = ch("RC_MAP_ROLL"), pitch = ch("RC_MAP_PITCH");
+      const n = (u) => (u === null ? "-" : u + " µs");
+      // Throttle 1000..2000 bottom to top; the others centred at 1500.
+      const t = thr === null ? null : Math.max(-1, Math.min(1, (thr - 1500) / 500));
+      let h = '<div class="sticks">' + pad(nx(yaw), t, "Left stick", "Yaw " + n(yaw), "Throttle " + n(thr)) +
+        pad(nx(roll), nx(pitch), "Right stick", "Roll " + n(roll), "Pitch " + n(pitch)) + "</div>";
+      h += '<div class="pnote">Drawn as a mode 2 transmitter (throttle on the left). The channels come from RC_MAP_*; set them with Detect on the Flight modes page.</div>';
+      return h;
+    }
+
+    // Overview: the vehicle's sensors from SYS_STATUS, in words
+    // (configurator-design.md 3.1); the same codes as the title bar lamps.
+    const TILES = [["Gyro", 0x1], ["Accelerometer", 0x2], ["Compass", 0x4], ["Barometer", 0x8], ["GNSS", 0x20], ["Receiver", 0x10000], ["Battery", 0x2000000]];
+    function sensorTiles() {
+      if (!linked()) return row("Sensors", NA("no link to the vehicle"));
+      if (!frame.reported || !frame.reported.sensors) return row("Sensors", NA("the vehicle has sent no SYS_STATUS yet"));
+      if (frame.time_us - frame.sensors_us > 3e6) return row("Sensors", NA("no SYS_STATUS for more than 3 s"));
+      const s = frame.sensors;
+      let h = "";
+      for (const [name, bit] of TILES) {
+        let extra = "";
+        if (bit === 0x20 && frame.reported.gnss) extra = ", " + frame.gnss_sats + " satellites";
+        if (bit === 0x10000 && frame.reported.rc) extra = frame.rc_count ? ", " + frame.rc_count + " ch" + (frame.rc_lq_pct !== 255 ? ", link " + frame.rc_lq_pct + " %" : "") : ", no frames";
+        if (bit === 0x2000000 && frame.reported.battery) extra = ", " + frame.battery_v.toFixed(1) + " V";
+        if (!(s.present & bit)) h += row(name, "– not present" + extra, "");
+        else if ((s.health & bit) && (s.enabled & bit)) h += row(name, "✓ healthy" + extra, "good");
+        else h += row(name, "! " + (s.enabled & bit ? "not healthy" : "not enabled") + extra, "warn");
+      }
+      h += src("From SYS_STATUS (present, enabled, healthy), once a second.");
+      return h;
+    }
+
     function rcInput() {
       if (!linked()) return row("Receiver", NA("no link to the vehicle"));
       if (!frame.reported || !frame.reported.rc) {
@@ -1391,16 +1439,27 @@ window.OxiVehicle = (function () {
         h += row("Receiver", frame.rc_count + " channels");
         h += row("Link quality", frame.rc_lq_pct === 255 ? "" : frame.rc_lq_pct + " %");
       }
-      h += '<div class="rcbars">';
+      // One bar per channel, 900..2100 us so the ends of a CRSF range show
+      // (configurator-design.md 3.3): ticks at 1000, 1500, 2000 and the
+      // switch thresholds 1300 / 1700 (dashed); the value in digits and, for
+      // a switch or AUX channel, its position in words (low / mid / high;
+      // the mode switch: its slot).
+      const SPAN = (us) => Math.max(0, Math.min(100, (us - 900) / 12));
+      const ticks = [1000, 1500, 2000].map((u) => '<span class="tk" style="left:' + SPAN(u).toFixed(2) + '%"></span>').join("") +
+        [1300, 1700].map((u) => '<span class="tk th" style="left:' + SPAN(u).toFixed(2) + '%"></span>').join("");
+      const sticks = STICKS.map(([n]) => params[n]);
+      h += '<div class="rcbars rcwide">';
       for (let i = 0; i < 16; i++) {
         const us = frame.rc_channels[i];
         const live = frame.rc_count > 0 && us !== 65535;
-        // 1000..2000 us shown as 0..100 %, clamped (CRSF spans ~988..2012).
-        const pct = live ? Math.max(0, Math.min(100, (us - 1000) / 10)) : 0;
         const name = rcName(i);
-        h += '<div class="rcbar' + (live ? "" : " off") + '"><span class="rcn">CH' + (i + 1) +
-          " " + esc(name) + '</span><span class="rct"><i style="width:' + pct.toFixed(0) +
-          '%"></i></span><b>' + (live ? us : "-") + "</b></div>";
+        let pos = "";
+        if (live && !sticks.includes(i + 1)) {
+          pos = params.RC_MODE_CH === i + 1 ? "slot " + (modePos(us) + 1) : us < 1300 ? "low" : us >= 1700 ? "high" : "mid";
+        }
+        h += '<div class="rcbar' + (live ? "" : " off") + '"><span class="rcn">CH' + (i + 1) + " " + esc(name) +
+          '</span><span class="rct">' + ticks + (live ? '<i style="left:' + SPAN(us).toFixed(2) + '%"></i>' : "") +
+          "</span><b>" + (live ? us + " µs" : "-") + '</b><span class="rcp">' + esc(pos) + "</span></div>";
       }
       h += "</div>";
       h += '<div class="pnote">Shown as the vehicle receives them. The core flies on them: sticks by RC_MAP_*, arm, mode, Return and kill switches by RC_*_CH (Switches section, ADR-0017); RC loss starts the failsafe after RC_TIMEOUT_T.</div>';
@@ -1408,7 +1467,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct]]);
+      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -1422,6 +1481,8 @@ window.OxiVehicle = (function () {
       put("vh-ports", ports());
       put("vh-rcproto", rcProtocol());
       put("vh-rc", rcInput());
+      put("vh-sticks", sticksCard());
+      put("vh-sensortiles", sensorTiles());
       put("vh-modes", modes());
       put("vh-rates", rates());
       put("vh-tuning", tuning());

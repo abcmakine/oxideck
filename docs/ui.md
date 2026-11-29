@@ -22,6 +22,7 @@ load in this order at the end of `<body>`, without modules:
 | 1e | `js/actuators.js` | `window.OxiActuators` | Actuator metadata (Oxipilot ADR-0048): CRC-32, the files cached by CRC, `actuators.json` checked and turned into the Actuators card's model |
 | 2 | `js/bridge.js` | `window.OxiBridge` | The only door to the back end |
 | 3 | `js/viewport.js` | `window.OxiViewport.create(canvas, cubeCanvas, ui)` | 3D scene |
+| 3a | `js/live.js` | `window.OxiLive.create(isShown)` | SETUP live views: 3D attitude (Overview), gyro graph (Sensors) |
 | 4 | `js/charts.js` | `window.OxiCharts.create(canvas)` | Strip charts |
 | 5 | `js/mission.js` | `window.OxiMission.create()` | PLAN tab |
 | 6 | `js/vehicle.js` | `window.OxiVehicle.create()` | SETUP tab, and the vehicle-logs card in ANALYZE |
@@ -225,8 +226,10 @@ the full parameter list and the vehicle's firmware line
 START VIEW (`#opt-startview`, `localStorage` `oxideck.startView`):
 
 - *Automatic* (default): asks `preflight`; when the checklist is not
-  ready, opens SETUP → Overview (unless SETUP is already shown) and a
-  sticky message with *Do not show again*, which adds the vehicle's key
+  ready, opens SETUP → Overview (unless SETUP is already shown) and shows
+  the notice in the Overview's page head (`#startview-note`, since P2; as a
+  message over the ribbon it covered the Reboot button) with *Dismiss* and
+  *Do not show again*, which adds the vehicle's key
   (its firmware stamp line, or "unknown vehicle") to
   `oxideck.startView.hidden` (last 50 kept). *Show again for every vehicle*
   (`#startview-reset`) empties that list.
@@ -552,6 +555,8 @@ flow of every editing card, described in
 
 | Card (body id, function) | Shows | Uses |
 |---|---|---|
+| ATTITUDE (`card-attitude`, `js/live.js` `attitude`) | The FLY view's quad model (`OxiViewport.buildQuad`) turned by roll, pitch and yaw (three.js Euler order YXZ), seen from behind and above, over a level ring; roll, pitch and yaw as 24 px digits; *Zero yaw (view only)* turns the drawing so the nose points away now (the vehicle is not changed). Dimmed with a sentence when ATTITUDE is older than 1 s; without WebGL only the digits | `frame.roll_rad`, `pitch_rad`, `yaw_rad`, `attitude_us`; drawn only while Overview is shown |
+| SENSORS (`vh-sensortiles`, `sensorTiles()`) | Gyro, accelerometer, compass, barometer, GNSS (+ satellites), receiver (+ channels, link quality), battery (+ volts): "✓ healthy", "! not healthy" / "! not enabled" or "– not present", the title bar lamps' codes in words; "not reported" before the first SYS_STATUS or when it is older than 3 s | `frame.sensors`, `sensors_us`, `reported`, `gnss_sats`, `rc_count`, `rc_lq_pct`, `battery_v` |
 | BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, where the firmware runs (*Runs from*: `L1 slot A` under OxiBoot; `slot A, interim` or `at 0x...` flagged), version and board identity ("awaiting"), baro, serial ports result, parameter storage result (and *Stored values not applied* when the firmware says some were), control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
 | PRE-FLIGHT CHECKLIST (`vh-preflight`, `preflightCard()`) | A summary bar (READY green / NOT READY red / NOT CONFIRMED amber, with counts), under it the vehicle's own refusal reason while its `prearm:` lines arrive ("Vehicle would refuse to arm: ...", `Checklist::prearm`), and one row per item: dot, label, state (ready / not ready / unknown), the reason under it; the card border turns green only when the list is ready. The items and how each is derived: [contract.md](contract.md#pre-flight-checklist) | Tauri `preflight` (the back end's `preflight::Checklist`), polled every 500 ms while the Summary section is shown; `checklist` is in the render key |
 | ESTIMATOR AND SENSORS (`vh-est`, `estimator()`) | StateFlags rows (all "not reported"), IMU ("answered at boot" if the boot line starts with `Oxipilot `), baro line, GNSS satellites, mag | Lines `boot`, `baro`; `frame.reported.gnss`, `frame.gnss_sats` |
@@ -585,7 +590,7 @@ flow of every editing card, described in
 |---|---|---|
 | RECEIVER (`vh-rcproto`, `rcProtocol()`) | `RC_PROTO`: board default, then the protocols (`RC_PROTOS`: 1 CRSF / ExpressLRS, 2 SBUS) the RC-role port can carry (all ports' bits while no port has the RC role), plus the current value | Parameters `RC_PROTO`, `SERn_ALLOW`, `SERn_FUNC` (staged values count); **card save** with *Save and reboot* |
 | RATES AND EXPO (`vh-rates`, `rates()`) | Roll/pitch and yaw curves `rate = max * ((1 - e) x + e x^3)` with the live stick as a dot, number fields | Parameters `ACRO_RATE`, `ACRO_EXPO`, `ACRO_YAW_RATE`, `ACRO_EXPO_Y`, `RC_MAP_ROLL`, `RC_MAP_YAW`; `frame.rc_channels`; **card save** (`.livenum`) |
-| RC INPUT (`vh-rc`, `rcInput()`) | Channel count, link quality, 16 bars (1000..2000 µs as 0..100 %); each channel named by the function mapped to it (`rcName`) or `AUXn` | `frame.reported.rc`, `rc_count`, `rc_lq_pct`, `rc_channels`; parameters `RC_MAP_*`, `RC_*_CH` |
+| RC INPUT (`vh-rc`, `rcInput()`) | Channel count, link quality, 16 bars in one column over 900..2100 µs with the value as a marker, ticks at 1000 / 1500 / 2000 and dashed switch thresholds at 1300 / 1700; the value in µs; for a channel that is not a stick its position in words (low < 1300, mid, high ≥ 1700; the mode switch: "slot n"); each channel named by the function mapped to it (`rcName`) or `AUXn` | `frame.reported.rc`, `rc_count`, `rc_lq_pct`, `rc_channels`; parameters `RC_MAP_*`, `RC_*_CH` |
 
 **Detect** (`detectStep`, run on every frame): pressing *Detect* stores a
 copy of the channels; the first channel that then moves more than 300 µs
@@ -664,6 +669,7 @@ learned before height hold or a commanded take-off. The note disappears once `TH
 | Card | Shows | Uses |
 |---|---|---|
 | ACCELEROMETER CALIBRATION (`vh-accel`, `accel()`) | Six side tiles (`ACC_SIDES`: level, upside down, nose up, nose down, left, right) ticked from the vehicle's flags, *Start calibration* (`.accelcal`), offsets and scales, a "not calibrated" note when they are 0 / 1 | Parameters `ACC_OFF_X/Y/Z`, `ACC_SCALE_X/Y/Z`; lines `accside`, `acccal`; Tauri `calibrate_accel`, then `request_params` |
+| LIVE READINGS (`card-livegyro`, `js/live.js` `gyroGraph`) | Gyro roll, pitch and yaw rates (deg/s) over the last 10 s, roll solid, pitch dotted, yaw dashed (line style as well as colour), the latest values as digits, *Scale* ±10 / ±100 / ±1000 deg/s (fixed, default ±100), *Pause* / *Resume*; dimmed with a sentence when ATTITUDE is older than 1 s or there is no link. Accelerometer and barometer rows say "Not sent by this firmware" with `GAP F-1` | `frame.rate_rps`, `frame.attitude_us` (one point per new ATTITUDE); drawn only while the section is shown |
 | GYRO CALIBRATION (`vh-gyro`, `gyro()`) | Live body rates (±5 deg/s bars), *Calibrate gyro* (`.gyrocal`), the vehicle's answer | `frame.rate_rps`; line `gyrocal`; Tauri `calibrate_gyro` |
 | BOARD ALIGNMENT (`vh-align`, `boardalign.js`, its own render and key) | By hand: `BRD_ROT` as a named list, the three offsets (-180..180 deg), each staged with its mark, then the card bar *Save and restart (n)* / *Revert*. Two poses: *Start* (level), progress of the still second, *Measure pose 2* (nose up) or *Level only*, the found values beside the current ones, a nose-direction checkbox when the forward moves over 45 degrees, *Use these values* (behind that checkbox) stages them in the form. Then the write: Save, each answer per parameter, store only when all are confirmed, *Restart now* / *Later*, the level check and the "repeat the calibrations" reminder after a change of `BRD_ROT` | Parameters `BRD_*`, `MAG_ROT`; `frame.roll_rad`, `pitch_rad`; Tauri `board_mounting_check`, `align_start`, `align_pose2`, `align_level_only`, `align_cancel`, `align_status` (polled every 200 ms while shown), `set_param`, `save_params`, `reboot`; **card save** with *Save and restart* |
 

@@ -41,6 +41,8 @@
   const charts = window.OxiCharts.create($("charts"));
   const mission = window.OxiMission.create();
   const vehicle = window.OxiVehicle.create();
+  // SETUP's live views (3D attitude, gyro graph), drawn while their page is shown.
+  const liveViews = window.OxiLive.create(() => (document.getElementById("vehicle-view").hidden ? "" : vehicle.section()));
   const osd = window.OxiOsd.create();
   const boardAlign = window.OxiBoardAlign.create();
   const logview = window.OxiLogView.create();
@@ -509,6 +511,7 @@
     if (history.length > HISTORY_MAX) { history.shift(); if (cursor > 0) cursor--; }
     rateCount++;
     vehicle.update(f);
+    liveViews.update(f);
     osd.update(f);
     boardAlign.update(f);
     mission.update(f);
@@ -530,7 +533,7 @@
     if (name === "settings") mapSettings.refresh();
     document.querySelectorAll("main.view").forEach((m) => { m.hidden = m.dataset.view !== v; });
     if (v === "mission") mission.shown();
-    if (v === "vehicle") { vehicle.shown(); osd.shown(); boardAlign.shown(); }
+    if (v === "vehicle") { vehicle.shown(); osd.shown(); boardAlign.shown(); liveViews.shown(); }
     // ANALYZE shows the log viewer or the vehicle's logs (its own menu).
     if (v === "log" && !$("lv-main").hidden) logview.shown(); else logview.hidden();
     if (v === "log" && $("lv-main").hidden) vehicle.shown();
@@ -579,16 +582,19 @@
     if (tok !== startToken || armedLatch) return;   // the operator chose a tab meanwhile
     if ($("app").dataset.view !== "vehicle") { selectTab("vehicle"); vehicle.show("summary"); }
     if (mode !== "auto") return;
-    toast("SETUP opened: the pre-flight checklist is not ready", "", {
-      sticky: true, key: "start-view",
-      actions: [["Do not show again", () => {
-        const list = hiddenVehicles();
-        if (!list.includes(key)) list.push(key);
-        store(HIDE_KEY, JSON.stringify(list.slice(-50)));
-        toast("SETUP will not open by itself for this vehicle; SETTINGS → START VIEW turns it back on", "");
-      }, "Remembered for this vehicle (its firmware stamp)"]],
-    });
+    startKey = key;
+    $("startview-note").hidden = false;
   }
+  // The notice sits in the Overview's page head (covers no control).
+  let startKey = "";
+  $("startview-ok").addEventListener("click", () => { $("startview-note").hidden = true; });
+  $("startview-hide").addEventListener("click", () => {
+    const list = hiddenVehicles();
+    if (startKey && !list.includes(startKey)) list.push(startKey);
+    store(HIDE_KEY, JSON.stringify(list.slice(-50)));
+    $("startview-note").hidden = true;
+    toast("SETUP will not open by itself for this vehicle; SETTINGS → START VIEW turns it back on", "");
+  });
   const optStart = $("opt-startview");
   optStart.value = startMode();
   optStart.addEventListener("change", () => { store(START_KEY, optStart.value); $("startview-msg").textContent = "saved"; });
@@ -707,17 +713,7 @@
       x.textContent = "Dismiss";
       x.title = "Dismiss this message (the event log keeps it)";
       x.addEventListener("click", () => t.remove());
-      t.append(span);
-      // Extra choices on a sticky message: [[label, onClick, title]].
-      for (const [label, fn, title] of o.actions || []) {
-        const b = document.createElement("button");
-        b.className = "toast-x";
-        b.textContent = label;
-        if (title) b.title = title;
-        b.addEventListener("click", () => { t.remove(); fn(); });
-        t.append(b);
-      }
-      t.append(x);
+      t.append(span, x);
     } else {
       t.textContent = text;
       setTimeout(() => t.remove(), TOAST_MS);

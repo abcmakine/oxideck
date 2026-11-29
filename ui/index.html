@@ -524,8 +524,29 @@
       <button data-sec="params">Parameters</button>
     </nav>
     <div class="vsec" data-sec="summary">
-      <div class="phead"><h2>Overview</h2><p>The vehicle at a glance: board and firmware, what still blocks arming.</p></div>
+      <div class="phead"><h2>Overview</h2><p>The vehicle at a glance: board and firmware, what still blocks arming.</p>
+        <!-- Start-view notice (app.js startView): here in the page head, so
+             it covers no control (P2; it was a message over the ribbon). -->
+        <div id="startview-note" class="phead-note" role="status" hidden>
+          <span>SETUP opened by itself: the pre-flight checklist is not ready.</span>
+          <button class="btn" id="startview-hide" title="Remembered for this vehicle (its firmware stamp); SETTINGS → START VIEW turns it back on">Do not show again</button>
+          <button class="btn" id="startview-ok">Dismiss</button>
+        </div>
+      </div>
       <div class="cards">
+        <!-- 3D attitude (js/live.js, configurator-design.md 3.1). -->
+        <section class="card live-card" id="card-attitude">
+          <div class="panel-head">ATTITUDE <span class="chip live">ATTITUDE</span></div>
+          <div class="att-wrap"><canvas id="att-canvas"></canvas><div class="live-note" id="att-note" aria-live="polite"></div></div>
+          <div class="att-vals">
+            <span>Roll <b id="att-roll">--</b></span><span>Pitch <b id="att-pitch">--</b></span><span>Yaw <b id="att-yaw">---</b></span>
+            <button class="btn" id="att-zero" title="Turns the drawing so the nose points away from you now; the vehicle is not changed">Zero yaw (view only)</button>
+          </div>
+        </section>
+        <section class="card" id="card-sensortiles">
+          <div class="panel-head">SENSORS <span class="chip live">SYS_STATUS</span></div>
+          <div class="card-body" id="vh-sensortiles"></div>
+        </section>
         <section class="card" id="card-board">
           <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
           <div class="card-body" id="vh-board"></div>
@@ -564,13 +585,17 @@
           <div class="panel-head">RECEIVER <span class="chip live">RC_PROTO</span></div>
           <div class="card-body" id="vh-rcproto"></div>
         </section>
-        <section class="card" id="card-rates">
-          <div class="panel-head">RATES AND EXPO (MANUAL MODE) <span class="chip live">ACRO_*</span></div>
-          <div class="card-body" id="vh-rates"></div>
-        </section>
         <section class="card" id="card-rc">
           <div class="panel-head">RC INPUT <span class="chip live">RC_CHANNELS</span></div>
           <div class="card-body" id="vh-rc"></div>
+        </section>
+        <section class="card" id="card-sticks">
+          <div class="panel-head">STICKS <span class="chip live">RC_CHANNELS / RC_MAP_*</span></div>
+          <div class="card-body" id="vh-sticks"></div>
+        </section>
+        <section class="card" id="card-rates">
+          <div class="panel-head">RATES AND EXPO (MANUAL MODE) <span class="chip live">ACRO_*</span></div>
+          <div class="card-body" id="vh-rates"></div>
         </section>
       </div>
     </div>
@@ -595,6 +620,19 @@
     <div class="vsec" data-sec="sensors" hidden>
       <div class="phead"><h2>Sensors and calibration</h2><p>Calibrate the gyro and accelerometer, and set the board alignment.</p></div>
       <div class="cards single">
+        <!-- Live readings (js/live.js, configurator-design.md 3.5). -->
+        <section class="card live-card" id="card-livegyro">
+          <div class="panel-head">LIVE READINGS <span class="chip live">ATTITUDE rates</span></div>
+          <div class="gyro-legend">
+            <span class="lg-roll">Roll <b id="gyro-v0">-</b></span><span class="lg-pitch">Pitch <b id="gyro-v1">-</b></span><span class="lg-yaw">Yaw <b id="gyro-v2">-</b></span><span class="dim">deg/s</span>
+            <label class="rfield">Scale <select id="gyro-scale"><option value="10">±10 deg/s</option><option value="100" selected>±100 deg/s</option><option value="1000">±1000 deg/s</option></select></label>
+            <button class="btn" id="gyro-pause" aria-pressed="false">Pause</button>
+          </div>
+          <div class="gyro-wrap"><canvas id="gyro-canvas"></canvas><div class="live-note" id="gyro-note" aria-live="polite"></div></div>
+          <div class="gap-row"><span>Accelerometer x, y, z (m/s²)</span><span>Not sent by this firmware</span><span class="chip gap" title="Needs SCALED_IMU from the vehicle">GAP F-1</span></div>
+          <div class="gap-row"><span>Barometer pressure, altitude</span><span>Not sent by this firmware</span><span class="chip gap" title="Needs SCALED_PRESSURE from the vehicle">GAP F-1</span></div>
+          <div class="pnote">Gyro: the body rates the vehicle reports (roll solid, pitch dotted, yaw dashed). At rest they read near zero.</div>
+        </section>
         <section class="card" id="card-accel">
           <div class="panel-head">ACCELEROMETER CALIBRATION <span class="chip live">ACC_OFF_* / ACC_SCALE_* / PREFLIGHT_CALIBRATION</span></div>
           <div class="card-body" id="vh-accel"></div>
@@ -831,6 +869,7 @@
 <script src="js/cardsave.js"></script>
 <script src="js/bridge.js"></script>
 <script src="js/viewport.js"></script>
+<script src="js/live.js"></script>
 <script src="js/charts.js"></script>
 <script src="js/mission.js"></script>
 <script src="js/actuators.js"></script>
