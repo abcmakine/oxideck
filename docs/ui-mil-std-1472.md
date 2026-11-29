@@ -63,6 +63,12 @@ comment and updates its row here.
 | 5.4.7.1 | Values read at 5.8 mrad | fixed | attitude digits at 24 px, gyro values at 18 px, RC values at 16 px mono |
 | 5.2.2.14.1.2 | The primary 3-D presentation is egocentric | meets | the Overview's attitude view starts behind the vehicle (nose away); *Zero yaw* keeps it so, and turns the drawing only |
 | 5.1.2.2.1, 5.2.2.10.4, 5.2.2.14.1.7 | Information grouped by task, headed, with little clutter | fixed | the Overview shows six cards in two rows (attitude, sensors; arming, board and firmware, setup steps); the full checklist and the board / estimator detail are pages of their own; rows that only said "not reported" or "awaiting" are one line naming the firmware gap (`gapRow`, `ui/js/vehicle.js`) |
+| 5.7.19.3.1, 5.1.1 | A hazardous function needs two distinct actions; a critical control cannot be used by accident | fixed | Motor check: the propellers-off acknowledgement (its first tick in a session asks first, Enter never confirms), then a held HOLD TO RUN button; a level slider never runs a motor (`motorCheck`, `ui/js/vehicle.js`, P3) |
+| 5.7.19.2.1 | One action brings the system to a safe state | fixed | Motor check: releasing HOLD TO RUN, Escape, Space or window blur sends 0 %; STOP ALL sends 0 % to every output |
+| 5.1.2.2.3.11, 5.1.2.2.3.12 | Emergency controls are visible and reachable at once | fixed | Motor check: STOP ALL in the same place under the motor columns, enabled whenever the acknowledgement is ticked and the link is up |
+| 5.7.19.7 | Safety-critical timing is the computer's | meets | the test limit (8 / 15 / 25 %), the 250 ms repeat and the 0.5 s test length are fixed in OxiDeck |
+| 5.1.3.1.17 | Touch targets are large enough and separated | fixed | HOLD TO RUN and STOP ALL are 60 px high, the columns 150 px wide with a gap |
+| 5.1.2.3.2 | Up increases a value | fixed | Motor check level sliders are vertical, up is more |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems
