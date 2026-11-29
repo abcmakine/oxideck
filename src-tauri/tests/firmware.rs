@@ -497,3 +497,90 @@ mod flash_sequence {
         assert_eq!(sess.status().phase, Phase::Idle);
     }
 }
+
+mod usb_matching {
+    use oxideck::dfu_usb::{Verdict, choose, dfu_interface};
+
+    const CDC: [(u8, u8, u8); 2] = [(0, 0x02, 0x02), (1, 0x0A, 0x00)];
+
+    #[test]
+    fn a_device_bound_straight_to_winusb_is_recognised_from_its_configuration() {
+        // nusb 0.1 on Windows lists no interfaces for a non-composite device:
+        // the configuration descriptor decides (GEPRC bench, 2026-11-29).
+        assert_eq!(
+            dfu_interface(&[], || Ok(vec![(0, 0xFE, 0x01)])),
+            Ok(Some(0))
+        );
+        // Linux and macOS list it: decided without opening.
+        assert_eq!(
+            dfu_interface(&[(0, 0xFE, 0x01)], || panic!("must not open")),
+            Ok(Some(0))
+        );
+    }
+
+    #[test]
+    fn a_composite_cdc_device_is_never_opened_and_is_not_oxiboot() {
+        assert_eq!(
+            dfu_interface(&CDC, || panic!("must not open a composite device")),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn of_two_1209_0001_devices_the_one_with_a_dfu_interface_is_taken() {
+        // The Cube's composite (CDC on COM12) listed first, OxiBoot (WinUSB,
+        // nothing listed) second: the bench's situation.
+        struct Dev {
+            name: &'static str,
+            listed: Vec<(u8, u8, u8)>,
+            config: Vec<(u8, u8, u8)>,
+        }
+        let devs = vec![
+            Dev {
+                name: "cube",
+                listed: CDC.to_vec(),
+                config: CDC.to_vec(),
+            },
+            Dev {
+                name: "oxiboot",
+                listed: vec![],
+                config: vec![(0, 0xFE, 0x01)],
+            },
+        ];
+        let (found, verdicts) = choose(devs, |d| d.listed.clone(), |d| Ok(d.config.clone()));
+        let (dev, n) = found.expect("OxiBoot found");
+        assert_eq!((dev.name, n), ("oxiboot", 0));
+        assert_eq!(verdicts, vec![Verdict::NotDfu, Verdict::Dfu(0)]);
+
+        // Reversed order: still OxiBoot, and the Cube is not looked at.
+        let devs = vec![
+            Dev {
+                name: "oxiboot",
+                listed: vec![],
+                config: vec![(0, 0xFE, 0x01)],
+            },
+            Dev {
+                name: "cube",
+                listed: CDC.to_vec(),
+                config: CDC.to_vec(),
+            },
+        ];
+        let (found, verdicts) = choose(devs, |d| d.listed.clone(), |d| Ok(d.config.clone()));
+        assert_eq!(found.map(|(d, _)| d.name), Some("oxiboot"));
+        assert_eq!(verdicts.len(), 1);
+    }
+
+    #[test]
+    fn an_unreadable_device_is_reported_and_the_search_goes_on() {
+        let devs = vec![
+            (vec![], Err("busy".to_string())),
+            (vec![], Ok(vec![(0u8, 0xFEu8, 0x01u8)])),
+        ];
+        let (found, verdicts) = choose(devs, |d| d.0.clone(), |d| d.1.clone());
+        assert!(found.is_some());
+        assert_eq!(
+            verdicts,
+            vec![Verdict::Unreadable("busy".into()), Verdict::Dfu(0)]
+        );
+    }
+}

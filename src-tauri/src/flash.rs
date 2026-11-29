@@ -61,6 +61,11 @@ pub trait DfuUsb: Send {
     /// # Errors
     /// The device could not be opened or claimed.
     fn open(&mut self, alt: u8) -> Result<Box<dyn DfuIo + Send>, String>;
+    /// The candidates the last [`DfuUsb::find`] saw, one line each, with why
+    /// each was or was not taken (shown when OxiBoot is not found).
+    fn report(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// The vehicle side, from the hub.
@@ -296,10 +301,16 @@ pub fn run(
         }
         let el = t0.elapsed().as_secs();
         if el >= FIND_S {
+            let seen = usb.report();
+            let seen = if seen.is_empty() {
+                "no 1209:0001 device was listed".to_string()
+            } else {
+                format!("1209:0001 devices seen: {}", seen.join("; "))
+            };
             return fail(
                 status,
                 format!(
-                    "OxiBoot did not appear on USB within {FIND_S} s. Check the USB cable (data, not charge-only); on Windows, OxiBoot needs no driver. The board may be in OxiBoot already: unplug and plug it in, then press Flash again."
+                    "OxiBoot did not appear on USB within {FIND_S} s ({seen}). Check the USB cable (data, not charge-only); on Windows, OxiBoot needs no driver. The board may be in OxiBoot already: unplug and plug it in, then press Flash again."
                 ),
             );
         }

@@ -916,6 +916,16 @@ opens it. The owner's bench path it replaces: *OxiBoot*, then
   A failure says why and what to do (a sticky box); OxiBoot's DFU status
   codes are in words (`dfu::status_text`, e.g. `errTARGET`: the board
   refused an image for another chip; nothing was erased).
+- **Show USB devices** (`firmware_usb_list`, `dfu_usb::report`): every
+  device `nusb` lists (VID:PID, product string, driver, the interfaces
+  the platform lists) and, for each `1209:0001`, whether it is OxiBoot
+  (its DFU interface) or why not. When OxiBoot is not found in step 2,
+  the error lists the `1209:0001` devices seen the same way. On Windows
+  `nusb` 0.1 lists interfaces only for composite devices; OxiBoot (one
+  interface, bound straight to WinUSB) is recognised from its
+  configuration descriptor (`dfu_usb::dfu_interface`), and a composite
+  device (the firmware's CDC, a Cube on the same VID:PID) is never
+  opened for this.
 - **Not on this page yet** (LATER lines): the board image (DFU alt 1), OxiBoot
   itself (alt 2, Developer tools only when it comes), the Cube Orange's
   shipped bootloader (`.apj` through `tools/bench/cube-flash.sh`).

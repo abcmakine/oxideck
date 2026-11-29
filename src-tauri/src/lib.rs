@@ -507,6 +507,13 @@ fn firmware_flash(
     )
 }
 
+/// Every USB device as `nusb` lists it, and for each `1209:0001` whether it
+/// is OxiBoot (the Firmware page's "Show USB devices", for the bench).
+#[tauri::command(async)]
+fn firmware_usb_list() -> Vec<String> {
+    dfu_usb::report()
+}
+
 /// The running (or last) flash.
 #[tauri::command]
 fn firmware_status(fw: tauri::State<'_, FirmwareState>) -> flash::Status {
@@ -1577,6 +1584,7 @@ pub fn run() {
             firmware_open,
             firmware_flash,
             firmware_status,
+            firmware_usb_list,
             firmware_cancel,
             reboot_rom_loader,
             reboot,

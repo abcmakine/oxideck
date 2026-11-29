@@ -256,6 +256,11 @@ window.OxiBridge = (function () {
       if (!hasTauri) return null;
       try { return await tauri.core.invoke("firmware_status"); } catch (e) { return null; }
     },
+    // Every USB device the back end sees (for the bench).
+    async firmwareUsbList() {
+      if (!hasTauri) return ["needs the OxiDeck app"];
+      try { return await tauri.core.invoke("firmware_usb_list"); } catch (e) { return [String(e)]; }
+    },
     async firmwareCancel() {
       if (!hasTauri) return;
       try { await tauri.core.invoke("firmware_cancel"); } catch (e) { /* nothing running */ }

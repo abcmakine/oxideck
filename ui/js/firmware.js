@@ -26,6 +26,7 @@ window.OxiFirmware = (function () {
     let st = null;            // the back end's flash status
     let frame = null, armedSeen = false;
     let msg = "";             // a refusal before anything was sent
+    let usbList = null;       // "Show USB devices": the back end's lines, or null (closed)
     let shownKey = "";
 
     const linked = () => !!frame && frame.source !== "none" && frame.link === "Connected";
@@ -108,6 +109,9 @@ window.OxiFirmware = (function () {
       h += "</ol>";
       if (st && st.message && st.phase !== "Idle") h += '<div class="pnote' + (st.phase === "Done" ? " fwdone" : "") + '">' + esc(st.message) + "</div>";
       if (st && st.phase === "Failed" && st.error) h += '<div class="mbad" role="alert"><b>Not finished.</b> ' + esc(st.error) + "</div>";
+      h += '<div class="fwusb"><button class="btn" id="fw-usb" aria-expanded="' + (usbList ? "true" : "false") + '">' + (usbList ? "Hide USB devices" : "Show USB devices") + "</button>" +
+        (usbList ? '<button class="btn" id="fw-usb-again">List again</button>' : "") + "<span>what OxiDeck sees on USB; each 1209:0001 device says whether it is OxiBoot</span></div>";
+      if (usbList) h += '<pre class="fwusblist mono">' + esc(usbList.join("\n")) + "</pre>";
       h += '<div class="pnote">The board\'s parameters are kept. OxiBoot checks the image twice: its identity before erasing anything, its hash after writing; a cut-off write leaves OxiBoot on USB for a new one, never a half-written firmware.</div>';
       return h;
     }
@@ -122,7 +126,7 @@ window.OxiFirmware = (function () {
 
     function render() {
       if (sectionShown() !== "firmware") return;
-      const k = JSON.stringify([file, st, msg, blocked(), running()]);
+      const k = JSON.stringify([file, st, msg, blocked(), running(), usbList]);
       if (k === shownKey) return;
       shownKey = k;
       $("fw-image").innerHTML = imageCard();
@@ -146,6 +150,13 @@ window.OxiFirmware = (function () {
         else if (window.OxiBridge.kind !== "tauri") msg = "Choosing a file needs the OxiDeck app.";
         render();
       }
+      if (t.id === "fw-usb") {
+        usbList = usbList ? null : await window.OxiBridge.firmwareUsbList();
+        render();
+        const b = document.getElementById("fw-usb");
+        if (b) b.focus();
+      }
+      if (t.id === "fw-usb-again") { usbList = await window.OxiBridge.firmwareUsbList(); render(); }
       if (t.id === "fw-cancel") { await window.OxiBridge.firmwareCancel(); poll(); }
       if (t.id === "fw-flash") {
         const why = blocked();
