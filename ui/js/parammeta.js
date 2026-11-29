@@ -2,7 +2,7 @@
 // Parameter metadata (type, default, range, unit, one-line meaning) for the
 // SETUP -> Parameters editor. MAVLink carries only a parameter's name and
 // value, so this is a snapshot of the Oxipilot parameter definitions
-// (crates/*/src/**/params*.rs, commit ec14aeb; AIRMODE and LAUNCH_CTL from oxipilot PR 125), taken as data: a parameter
+// (crates/*/src/**/params*.rs, commit ec14aeb; AIRMODE and LAUNCH_CTL from oxipilot PR 125; CRASH_AIR and CRASH_GND from the oxipilot crash guards), taken as data: a parameter
 // the table does not know is shown without metadata and is not range-checked.
 "use strict";
 
@@ -32,6 +32,8 @@ window.OxiParamMeta = {
   BRD_ROLL_OFF: {"t": "f32", "d": 0.0, "lo": -180.0, "hi": 180.0, "u": "deg", "m": "Board roll in the vehicle after BRD_ROT, from the next boot; set by the ground station's alignment tool or by hand", "disarmed": 1},
   BRD_ROT: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 7.0, "m": "Board mounting in the vehicle from the next boot: 0 cw0, 1 cw90, 2 cw180, 3 cw270, 4 cw0_flip, 5 cw90_flip, 6 cw180_flip, 7 cw270_flip, turned in the vehicle's ", "disarmed": 1},
   BRD_YAW_OFF: {"t": "f32", "d": 0.0, "lo": -180.0, "hi": 180.0, "u": "deg", "m": "Board yaw in the vehicle after BRD_ROT, from the next boot; set by the ground station's two-pose alignment or by hand", "disarmed": 1},
+  CRASH_AIR: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 3.0, "m": "The tilt cut-off in the air (a tilt beyond 60 degrees, or STAB_TILT_MAX + 20, for 0.3 s disarms). 0 (default, as Betaflight): off. 1: from arming until 4 s after the take-off, in the self-levelling modes (PX4's attitude failure disarm in its first seconds). 2: the whole flight in the self-levelling modes. 3: as 2, and in Manual (rate) too from arming until 4 s after the take-off", "disarmed": 1},
+  CRASH_GND: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 3.0, "m": "Guards on the ground. 0 (default, as Betaflight): none. 1: disarm when no take-off follows within 10 s of arming (PX4 COM_DISARM_PRFLT). 2: as 1, and an impact (a sharp accelerometer jerk with the throttle stick at the bottom and the other sticks centred, after the take-off) latches landed at once and clears the rate integrator; lying upside down (tilt beyond 90 degrees, still, at 1 g, throttle stick at the bottom) for 1 s disarms, in every mode. 3: as 2, but an impact disarms instead of latching landed", "disarmed": 1},
   DISARM_IDLE_T: {"t": "f32", "d": 2.0, "lo": 1.0, "hi": 60.0, "u": "s", "m": "Disarm after idling on the ground"},
   EKF_DRAG: {"t": "f32", "d": 0.0, "lo": 0.0, "hi": 1.0, "u": "1/s", "m": "Drag fusion of the estimator from the next boot: the horizontal specific force a multirotor's drag makes per m/s of airspeed", "disarmed": 1},
   FRAME_TYPE: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 5.0, "m": "Multirotor frame from the next boot: 0 quad X, 1 quad +, 2 hexa X, 3 hexa +, 4 octo X, 5 octo +", "disarmed": 1},

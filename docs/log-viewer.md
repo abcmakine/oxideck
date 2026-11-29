@@ -48,10 +48,10 @@ lists), `NOTE` 4 (logger: inputs off, frames dropped).
 
 **Schema versions.** The header payload starts with `OXIL` and the schema
 version. `oxl::LAYOUTS` holds one row per version this reader knows
-(`oxl::KNOWN_SCHEMAS` is made from it): **24, 25, 26, 27 and 28**.
+(`oxl::KNOWN_SCHEMAS` is made from it): **24, 25, 26, 27, 28 and 29**.
 Any other version is refused before a single record is read, with the
-version named: *log schema 29 is not supported (this OxiDeck reads schema
-24, 25, 26, 27 and 28); it is not shown rather than read wrongly; it is newer than
+version named: *log schema 30 is not supported (this OxiDeck reads schema
+24, 25, 26, 27, 28 and 29); it is not shown rather than read wrongly; it is newer than
 this OxiDeck reads: use an OxiDeck that knows it* (an older one points to
 Oxipilot's `logdec` of the version that wrote it). What differs:
 
@@ -64,6 +64,7 @@ Oxipilot's `logdec` of the version that wrote it). What differs:
 | 26 | `ARM_POS_REQ` at the end of the header's parameter table | none: the table is read by name |
 | 27 | events `GeofenceEscalated` (36: zone, then whether the descent is level; *Geofence escalated (zone 0): forced landing*) and `ReturnStalled` (37: whether the climb stalled; *Return stalled (no progress toward home): landing here*), both failsafe events. Nothing else changes | `last_event` |
 | 28 | the header ends with `board_functions: [u16; 16]` (the board file's default function of each output, ADR-0048 AO2, Oxipilot DL340) in place of `board_positions: [u8; 8]`; `OUT1_FUNC`..`OUT16_FUNC` in the parameter table. Nothing else changes | `header_board_functions` |
+| 29 | the crash guards (Oxipilot DL355): events `RunawayTakeoff` (38: the axis, 0 roll, 1 pitch, 2 yaw; *Runaway take-off (roll): disarmed*, failsafe), `NoTakeoff` (39, *No take-off after arming: disarmed*, information), `Impact` (40: `jerk_gps u16`, then whether it disarmed; *Impact (300 g/s): landed*, warning) and `UpsideDown` (41, *Upside down: disarmed*, warning); `CRASH_AIR` and `CRASH_GND` in the parameter table. Nothing else changes | `last_event` |
 
 A flag a record does not carry is unknown, not "not clipped": schema-25
 `BLOCK` items have no gyro flag, so such a log shows no clipping series.
