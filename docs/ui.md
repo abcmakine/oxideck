@@ -414,6 +414,11 @@ sideways scrolling:
   the count, so none is shown),
   parameter download (`params_received` / `params_total`, with ", about
   N s left" once it has run 2 s: `paramsLeft()`, also in the advisory),
+  the board and its firmware while a source is open (`showBoard`,
+  `#sb-board`: "GEPRC F405 HD · Oxipilot 0.1.0" from `OxiBoardId`, the
+  friendly name for a known board image uid and the uid itself
+  otherwise; "board and version not reported" once the parameters are in
+  and older firmware said nothing; the last one dimmed after a lost link),
   source time,
   frames per second.
 - **3D view, HUD, compass, horizon:** `redraw()`; values are blanked
@@ -564,7 +569,7 @@ in `vehicle.js` through `leaveOk`).
 | ATTITUDE (`card-attitude`, `js/live.js` `attitude`) | The FLY view's quad model (`OxiViewport.buildQuad`) turned by roll, pitch and yaw (three.js Euler order YXZ), seen from behind and above, over a level ring; roll, pitch and yaw as 24 px digits; *Zero yaw (view only)* turns the drawing so the nose points away now (the vehicle is not changed). Dimmed with a sentence when ATTITUDE is older than 1 s; without WebGL only the digits | `frame.roll_rad`, `pitch_rad`, `yaw_rad`, `attitude_us`; drawn only while Overview is shown |
 | SENSORS (`vh-sensortiles`, `sensorTiles()`) | Gyro, accelerometer, compass, barometer, GNSS (+ satellites), receiver (+ channels, link quality), battery (+ volts): "✓ healthy", "! not healthy" / "! not enabled" or "– not present", the title bar lamps' codes in words; "not reported" before the first SYS_STATUS or when it is older than 3 s | `frame.sensors`, `sensors_us`, `reported`, `gnss_sats`, `rc_count`, `rc_lq_pct`, `battery_v` |
 | ARMING (`vh-ovcheck`, `ovCheck()`) | The verdict (READY / NOT READY / NOT CONFIRMED), the vehicle's own pre-arm reason, only the items not ready with their reason, then "n ready · m not confirmed" and *Open full checklist* | the same `checklist` as the full card |
-| BOARD AND FIRMWARE (`vh-ovboard`, `ovBoard()`) | Four rows: boot status, reset cause (WATCHDOG / BROWNOUT flagged, with the arming note), firmware stamp and where it runs, "Version: not sent by the firmware" with `GAP F-2`; *Vehicle details* | lines `boot`, `firmware` |
+| BOARD AND FIRMWARE (`vh-ovboard`, `ovBoard()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged, with the arming note), then Board (friendly name), Version ("Oxipilot 0.1.0") and Commit from the board's identity (`idRows`), and Firmware check (stamp and where it runs). Older firmware that does not report it keeps one "Version: not sent by this firmware" row with `GAP F-2`; *Vehicle details* | lines `boot`, `firmware`; `board_identity` (`OxiBoardId`) |
 | SETUP STEPS (`vh-ovsteps`, `ovSteps()`) | Sensors and calibration, Radio, Pre-flight checklist: "✓ done", "! check" or "not known yet", each with *Open*; the guided Setup flow replaces it (P5) | `markState()` (the menu marks) |
 
 ### Pre-flight checklist (section `checklist`)
@@ -577,7 +582,7 @@ in `vehicle.js` through `leaveOk`).
 
 | Card (body id, function) | Shows | Uses |
 |---|---|---|
-| BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, where the firmware runs (*Runs from*: `L1 slot A` under OxiBoot; `slot A, interim` or `at 0x...` flagged), one "Version, board, UID: not sent by the firmware" line with `GAP F-2` (it was two "awaiting" rows), baro, serial ports result, parameter storage result (and *Stored values not applied* when the firmware says some were), control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
+| BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, where the firmware runs (*Runs from*: `L1 slot A` under OxiBoot; `slot A, interim` or `at 0x...` flagged), Board (friendly name and image uid), Version with its release kind ("development build"), Commit (and "built with local changes"), chip unique id and vendor / product id from the board's identity, or with older firmware one "Version, board, UID: not sent by this firmware" line with `GAP F-2`, baro, serial ports result, parameter storage result (and *Stored values not applied* when the firmware says some were), control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
 | ESTIMATOR AND SENSORS (`vh-est`, `estimator()`) | One "Estimator flags: not reported by the firmware" line with `GAP F-13` (it was six "not reported" rows), IMU ("answered at boot" if the boot line starts with `Oxipilot `), baro line, GNSS satellites, compass from SYS_STATUS | Lines `boot`, `baro`; `frame.reported.gnss`, `frame.gnss_sats`, `frame.sensors` |
 | CORE EVENTS (`vh-events`, `coreEvents()`) | Static: the core's event categories | nothing |
 | COMPLIANCE (`vh-compliance`, `compliance()`) | Static placeholder: geofence defaults, Remote ID, national UAS compliance (planned, plan Phase 3) | nothing |
@@ -880,16 +885,26 @@ Redesigned after the bench to be as plain as a hobby flasher
 ([configurator-design.md](configurator-design.md) 8.1); the back end is
 the bench-proven one.
 
-- **Board**: what is connected in plain words ("Oxipilot firmware,
-  running", the firmware check from the board's report), and the board's
-  name once its bootloader has said it during a flash.
+- **Board**: what is connected in plain words ("GEPRC F405 HD · Oxipilot
+  0.1.0, running" from the board's identity, or "Oxipilot firmware,
+  running" from older firmware), the firmware check from the board's
+  report, and otherwise the board's name once its bootloader has said it
+  during a flash.
 - **1 · Load firmware**: *Load firmware file…* (`firmware_open`, `.img`)
   and one line: "Oxipilot 0.9.2 for STM32F405/407 boards · 403 KB" and
   "✓ file OK" (the stamp's CRC-32 and the SHA-256 both recomputed; a
   damaged or bare file says so). Chip id, flash layout, board class,
   minimum bootloader, CRC, SHA-256 and the path sit under **Details**.
+  **Version** (`versus()`): "On the board: Oxipilot 0.1.0 · In the file:
+  Oxipilot 0.1.1 — the file is newer" (or older, or the same version;
+  the build after "+" is not compared). Without a board version (no link,
+  older firmware) or a file that does not say its version (0.0.0) it says
+  that instead and compares nothing.
 - **2 · Flash**: **Flash firmware** (60 px; disabled with the reason; a
-  critical dialog), then one progress bar over the whole run, with the
+  critical dialog listing the file's and the board's version; for an
+  older file it is titled *Flash an older version?* and its button reads
+  *Flash the older version*, for the same version *Flash the same version
+  again?* / *Flash it again*: asked plainly, never refused), then one progress bar over the whole run, with the
   step in plain words above it and the five steps as small marks under it
   (✓ done, ● now, ✗ stopped there). The bar's shares: restart 5 %, find
   10 %, check 5 %, write 75 %, reconnect 5 %. *Stop* while it is safe.

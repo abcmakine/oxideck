@@ -41,16 +41,38 @@ window.OxiFirmware = (function () {
       return '<div class="prow"><span>' + esc(k) + '</span><b class="' + (cls || "") + '">' + v + "</b></div>";
     }
 
+    // What the connected board reports about itself (null: not linked, or
+    // firmware older than version reporting).
+    const BI = window.OxiBoardId;
+    const onBoard = () => (linked() ? BI.get() : null);
+    // The file against the board, in words: { cmp, text } (cmp null when
+    // either version is not known).
+    function versus() {
+      const i = file && file.image;
+      if (!i) return null;
+      const fv = BI.plain(i.version);
+      const b = onBoard();
+      const fileText = fv && fv !== "0.0.0" ? "Oxipilot " + fv : "a file that does not say its version";
+      if (!b || !b.version) {
+        return { cmp: null, text: "In the file: " + fileText + " · on the board: " + (linked() ? "its firmware does not report a version" : "not known (no link)") };
+      }
+      const cmp = fv && fv !== "0.0.0" ? BI.compare(fv, b.version) : null;
+      const word = cmp == null ? "" : cmp > 0 ? " — the file is newer" : cmp < 0 ? " — the file is older" : " — the same version";
+      return { cmp, text: "On the board: Oxipilot " + b.version + " · In the file: " + fileText + word };
+    }
+
     function boardCard() {
       const fw = firmwareLine() || "";
+      const b = onBoard();
       let h;
       if (linked()) {
-        h = row("Connected board", "Oxipilot firmware, running", "good");
+        h = row("Connected board", b && BI.label(b) ? esc(BI.label(b)) + ", running" : "Oxipilot firmware, running", "good");
         h += row("Firmware check", !fw ? "waiting for the board's report" : /MISMATCH/i.test(fw) ? "✗ failed: flash the firmware again" : /crc ok/i.test(fw) ? "✓ OK" : esc(fw.replace(/^firmware /i, "")), /MISMATCH/i.test(fw) ? "bad" : "good");
       } else {
         h = row("Connected board", running() ? "restarting for the update" : "none: connect the board (title bar) to flash it", running() ? "" : "warn");
       }
-      h += row("Board name", st && st.board ? esc(st.board) : "read from its bootloader when you flash");
+      // Said above when the board names itself.
+      if (!(b && b.board)) h += row("Board name", st && st.board ? esc(BI.boardName(st.board)) : "read from its bootloader when you flash");
       return h;
     }
 
@@ -62,7 +84,9 @@ window.OxiFirmware = (function () {
       const i = file.image;
       const ok = i.kind === "image" && i.stamp_ok && i.sha_ok;
       const kb = Math.round(i.file_len / 1024);
-      h += row("Firmware", "Oxipilot " + esc(i.version.replace(/\+0$/, "")) + " for " + esc(i.mcu) + " boards · " + kb + " KB", "");
+      h += row("Firmware", "Oxipilot " + esc(BI.plain(i.version) || i.version) + " for " + esc(i.mcu) + " boards · " + kb + " KB", "");
+      const vs = versus();
+      if (vs) h += row("Version", esc(vs.text), vs.cmp == null ? "" : vs.cmp > 0 ? "good" : "warn");
       h += row("File check", ok ? "✓ file OK" : i.kind !== "image" ? "✗ not a flashable image (a bare firmware)" : "✗ the file is damaged: download it again", ok ? "good" : "bad");
       h += '<details class="fwdetails"><summary>Details</summary>' +
         row("Chip", esc(i.mcu) + " (" + hex(i.dev_id) + ")") + row("Flash layout", hex(i.layout_id)) +
@@ -151,7 +175,7 @@ window.OxiFirmware = (function () {
 
     function render() {
       if (sectionShown() !== "firmware") return;
-      const k = JSON.stringify([file, st, msg, blocked(), running(), usbList, linked(), armed(), firmwareLine()]);
+      const k = JSON.stringify([file, st, msg, blocked(), running(), usbList, linked(), armed(), firmwareLine(), BI.get()]);
       if (k === shownKey) return;
       shownKey = k;
       $("fw-board").innerHTML = boardCard();
@@ -206,10 +230,19 @@ window.OxiFirmware = (function () {
         const why = blocked();
         if (why) { msg = "Not sent: " + why + "."; render(); return; }
         const i = file.image;
+        // An older or the same version is asked about plainly, not refused.
+        const vs = versus() || { cmp: null };
+        const b = onBoard();
+        const down = vs.cmp != null && vs.cmp < 0, same = vs.cmp === 0;
         const ok = window.OxiDialog && await window.OxiDialog.confirm({
-          title: "FLASH THE FIRMWARE", danger: true, confirm: "Flash",
-          text: "The board restarts, the new firmware is written and checked, then it starts. Your settings are kept. Do not unplug the board until it says Done.",
-          rows: [["Firmware", "Oxipilot " + i.version + " for " + i.mcu + " boards"], ["Vehicle", linked() ? "disarmed, connected" : "no link (a waiting bootloader is found by itself)", linked() ? "" : "warn"]],
+          title: down ? "FLASH AN OLDER VERSION?" : same ? "FLASH THE SAME VERSION AGAIN?" : "FLASH THE FIRMWARE", danger: true,
+          confirm: down ? "Flash the older version" : same ? "Flash it again" : "Flash",
+          text: (down ? "The file is older than the firmware on the board (Oxipilot " + b.version + "). Flash it only if you mean to go back to it. "
+            : same ? "The board already runs this version (Oxipilot " + b.version + "). Flashing it again is only needed to repair it. " : "") +
+            "The board restarts, the new firmware is written and checked, then it starts. Your settings are kept. Do not unplug the board until it says Done.",
+          rows: [["In the file", "Oxipilot " + (BI.plain(i.version) || i.version) + " for " + i.mcu + " boards"],
+            ["On the board", b && b.version ? "Oxipilot " + b.version : "not known", down || same ? "warn" : ""],
+            ["Vehicle", linked() ? "disarmed, connected" : "no link (a waiting bootloader is found by itself)", linked() ? "" : "warn"]],
         });
         if (!ok) return;
         msg = await window.OxiBridge.firmwareFlash();

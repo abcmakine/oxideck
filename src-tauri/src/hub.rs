@@ -182,6 +182,11 @@ impl Hub {
         self.source.component_params(component)
     }
 
+    /// Which board the vehicle is and what it runs.
+    pub fn board_identity(&self) -> Option<crate::identity::BoardIdentity> {
+        self.source.board_identity()
+    }
+
     /// The vehicle's last `COMPONENT_METADATA` (general file URI and CRC).
     pub fn component_metadata(&self) -> Option<crate::telemetry::MetadataRef> {
         self.source.component_metadata()

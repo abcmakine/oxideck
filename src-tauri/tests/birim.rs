@@ -460,15 +460,18 @@ mod mavlink_link {
         assert_eq!(f.mode, FlightMode::PositionHold);
 
         src.command(Command::Disarm).unwrap();
-        // Vehicle side: the GCS heartbeat and COMMAND_LONG arrive (order does not matter).
+        // Vehicle side: the GCS heartbeat, the version request and the
+        // disarm COMMAND_LONG arrive (order does not matter).
         let mut got_cmd = false;
         let mut buf = [0u8; 512];
-        for _ in 0..3 {
+        for _ in 0..5 {
             let Ok((n, _)) = vehicle.recv_from(&mut buf) else {
                 break;
             };
             let mut r = MavlinkReader::new(&buf[..n]);
-            if let Ok((_, MavMessage::COMMAND_LONG(c))) = r.read_any_message::<MavMessage>() {
+            if let Ok((_, MavMessage::COMMAND_LONG(c))) = r.read_any_message::<MavMessage>()
+                && c.command == MavCmd::MAV_CMD_COMPONENT_ARM_DISARM
+            {
                 assert_eq!(c.param1, 0.0);
                 got_cmd = true;
                 break;

@@ -320,6 +320,7 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 #sb-arm.armed { color: var(--ok-fg); background: var(--ok-bg); border: var(--rule) solid var(--ok); padding: 0 var(--sp-2); }
 #sb-arm.disarmed { color: var(--text-dim); }
 #sb-arm.stale { color: var(--text-faint); }
+#sb-board.stale { color: var(--text-faint); }
 /* Instruments without a live link: the last frame, greyed. */
 #hud.stale, #compass.stale, #horizon.stale { opacity: 0.35; filter: grayscale(1); }
 #sb-params.ok { color: var(--text); }

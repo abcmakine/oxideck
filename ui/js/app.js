@@ -465,11 +465,32 @@
     $("btn-stop").classList.toggle("sending", stopping);
     showAnswers();
     $("sb-runtime").textContent = "t = " + fmtTime(lf.time_us);
+    showBoard(lf);
     // Parameter download on connect: commands wait until it is complete.
     const pt = lf.params_total, pr = lf.params_received;
     const sp = $("sb-params");
     sp.textContent = pt > 0 ? (pr < pt ? "loading " + pr + "/" + pt + paramsLeft(lf) : pt + " loaded") : lf.source === "none" ? "-" : "waiting";
     sp.className = pt > 0 && pr >= pt ? "ok" : lf.source === "none" ? "" : "warn";
+  }
+
+  // The board and its firmware, always in the status bar while a source
+  // is open: "GEPRC F405 HD · Oxipilot 0.1.0". Older firmware does not say
+  // (it says so); after a lost link the last one stays, dimmed.
+  let boardPolled = 0;
+  function showBoard(lf) {
+    const now = performance.now();
+    if (now - boardPolled > 1000) { boardPolled = now; window.OxiBoardId.poll(); }
+    const item = $("sb-board-item"), b = $("sb-board");
+    const open = lf.source !== "none";
+    item.hidden = !open;
+    if (!open) return;
+    const i = window.OxiBoardId.get();
+    const live = lf.link === "Connected";
+    const t = window.OxiBoardId.label(i) || (live && lf.params_total > 0 ? "board and version not reported" : "board: waiting");
+    if (b.textContent !== t) b.textContent = t;
+    b.className = i && live ? "" : "stale";
+    item.title = !i ? "This firmware does not report its board and version (it predates AUTOPILOT_VERSION)."
+      : (live ? "" : "Last seen before the link was lost. ") + "Board " + (i.board || "not said") + ", Oxipilot " + (i.version || "?") + (i.commit ? " (" + i.commit + (i.dirty ? ", local changes" : "") + ")" : "");
   }
 
   let pending = false;

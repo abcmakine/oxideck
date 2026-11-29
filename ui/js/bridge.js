@@ -203,6 +203,12 @@ window.OxiBridge = (function () {
     // Actuator metadata (Oxipilot ADR-0048): the vehicle's last
     // COMPONENT_METADATA answer ({ file_crc, uri, time_boot_ms } or null),
     // and asking for it (MAV_CMD_REQUEST_MESSAGE 397; null when accepted).
+    // Which board the vehicle is and what it runs (AUTOPILOT_VERSION and
+    // its version line; null without a vehicle source).
+    async boardIdentity() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("board_identity"); } catch (e) { return null; }
+    },
     async componentMetadata() {
       if (!hasTauri) return null;
       try { return await tauri.core.invoke("component_metadata"); } catch (e) { return null; }

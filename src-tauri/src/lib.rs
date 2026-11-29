@@ -61,6 +61,7 @@ pub mod flash;
 pub mod flown_path;
 pub mod fwimage;
 pub mod hub;
+pub mod identity;
 pub mod log_view;
 pub mod map_provider;
 pub mod map_service;
@@ -975,6 +976,13 @@ fn osd_layout(state: tauri::State<'_, AppState>) -> osd::Layout {
     state.hub().osd_layout()
 }
 
+/// Which board the vehicle is and what it runs (`AUTOPILOT_VERSION` and
+/// its version line; null: a source without a vehicle).
+#[tauri::command(async)]
+fn board_identity(state: tauri::State<'_, AppState>) -> Option<identity::BoardIdentity> {
+    state.hub().board_identity()
+}
+
 /// The vehicle's last `COMPONENT_METADATA` (null: none yet).
 #[tauri::command(async)]
 fn component_metadata(state: tauri::State<'_, AppState>) -> Option<telemetry::MetadataRef> {
@@ -1600,6 +1608,7 @@ pub fn run() {
             calibrate_accel,
             motor_test,
             component_metadata,
+            board_identity,
             request_component_metadata,
             set_param,
             params,

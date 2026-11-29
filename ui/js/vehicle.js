@@ -88,9 +88,10 @@ window.OxiVehicle = (function () {
       const place = fw && fw.includes("; ") ? fw.slice(fw.indexOf("; ") + 2) : "";
       h += row("Runs from", place, /interim|^at /.test(place) ? "warn" : "good").replace("<b></b>", naHtml(fw ? "not in this firmware's line" : undefined));
       h += head("BOARD (F15a image)");
-      // Version and board identity are not sent yet: one line, not two
+      // Older firmware does not say who it is: one gap line, not two
       // "awaiting" rows (owner's review of P1).
-      h += gapRow("Version, board, UID", "not sent by the firmware", "F-2", "Needs AUTOPILOT_VERSION from the vehicle");
+      const bid = window.OxiBoardId.get();
+      h += bid ? idRows(bid, true) : gapRow("Version, board, UID", "not sent by this firmware", "F-2", "Needs AUTOPILOT_VERSION from the vehicle (Oxipilot 0.1.0 and later)");
       h += src("The board image (pins, buses, sensors, motor timers) is on the board; it is not sent over MAVLink.");
       h += row("Baro (F15f)", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", naHtml());
       h += lines.ports ? row("Serial ports (ADR-0014)", lines.ports, /^port \d/.test(lines.ports) ? "bad" : "") : row("Serial ports (ADR-0014)", NA());
@@ -1688,6 +1689,30 @@ window.OxiVehicle = (function () {
 
     // One line for what the firmware does not send yet, with its gap
     // (configurator-design.md 4), instead of rows of "not reported".
+    // The board and firmware the vehicle reports (AUTOPILOT_VERSION and its
+    // version line; null with older firmware: the gap row stays).
+    function idRelease(i) {
+      return !i.release || i.release === "official" ? "" : { dev: "development build", alpha: "alpha", beta: "beta", rc: "release candidate" }[i.release] || i.release;
+    }
+    function idRows(i, details) {
+      const BI = window.OxiBoardId;
+      // Trusted HTML (escaped parts) as one value; "" when not known.
+      const val = (html, cls) => (html ? { html: "<b" + (cls ? ' class="' + cls + '"' : "") + ">" + html + "</b>" } : "");
+      const name = i.board ? BI.boardName(i.board) : "";
+      let h = row("Board", i.board ? val(esc(name) + (details && name !== i.board ? ' <span class="muted">(' + esc(i.board) + ")</span>" : ""))
+        : i.no_board_image ? val("no board image on the board", "warn") : "").replace("<b></b>", naHtml("waiting for the version line"));
+      // The release kind (development build...) on Vehicle details only:
+      // the Overview card is narrow.
+      const rel = details ? idRelease(i) : "";
+      h += row("Version", val(i.version ? "Oxipilot " + esc(i.version) + (rel ? ' <span class="muted">· ' + esc(rel) + "</span>" : "") : "")).replace("<b></b>", naHtml());
+      h += row("Commit", val(i.commit ? '<span class="mono">' + esc(i.commit) + "</span>" + (i.dirty ? " · built with local changes" : "") : "", i.dirty ? "warn" : "")).replace("<b></b>", naHtml());
+      if (details) {
+        if (i.uid) h += row("Chip unique id", val('<span class="mono">' + esc(i.uid) + "</span>"));
+        if (i.vendor_id || i.product_id) h += row("Vendor / product id", val('<span class="mono">' + i.vendor_id + " / " + i.product_id + "</span>"));
+      }
+      return h;
+    }
+
     function gapRow(k, text, gap, why) {
       return '<div class="prow gaprow"><span>' + esc(k) + '</span><b class="na">' + esc(text) +
         ' <span class="chip gap" title="' + esc(why) + '">GAP ' + esc(gap) + "</span></b></div>";
@@ -1726,8 +1751,10 @@ window.OxiVehicle = (function () {
       const stamp = fw ? fw.replace(/^firmware /i, "").replace(/; .*/, "") : "";
       const place = fw && fw.includes("; ") ? fw.slice(fw.indexOf("; ") + 2) : "";
       const fwCls = !fw ? "" : /MISMATCH/.test(fw) ? "bad" : /not stamped/.test(fw) || /interim|^at /.test(place) ? "warn" : "good";
-      h += row("Firmware", stamp ? stamp + (place ? " · " + place : "") : "", fwCls).replace("<b></b>", naHtml("waiting for the firmware line"));
-      h += gapRow("Version", "not sent by the firmware", "F-2", "Version, board and UID need AUTOPILOT_VERSION from the vehicle");
+      const bid = window.OxiBoardId.get();
+      if (bid) h += idRows(bid, false);
+      h += row("Firmware check", stamp ? stamp + (place ? " · " + place : "") : "", fwCls).replace("<b></b>", naHtml("waiting for the firmware line"));
+      if (!bid) h += gapRow("Version", "not sent by this firmware", "F-2", "Version, board and UID need AUTOPILOT_VERSION from the vehicle (Oxipilot 0.1.0 and later)");
       if (rc && /WATCHDOG|BROWNOUT/.test(rc)) h += src("Arming is refused (UnexpectedReset) until a deliberate restart.");
       h += '<div class="ovfoot">' + goBtn("details", "Vehicle details") + "</div>";
       return h;
@@ -1810,7 +1837,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, levels, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
+      const k = JSON.stringify([window.OxiBoardId.get(), lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, levels, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
