@@ -77,6 +77,10 @@ comment and updates its row here.
 | 5.7.19.7 | Safety-critical timing is the computer's | meets | the test limit (8 / 15 / 25 %), the 250 ms repeat and the 0.5 s test length are fixed in OxiDeck |
 | 5.1.3.1.17 | Touch targets are large enough and separated | fixed | HOLD TO RUN and STOP ALL are 60 px high, the columns 150 px wide with a gap |
 | 5.1.2.3.2 | Up increases a value | fixed | Motor check level sliders are vertical, up is more |
+| 5.7.19.3.1, 5.7.19.5.4.1 | A hazardous function needs two actions and is refused in a wrong state | fixed | Firmware update: Flash opens the critical dialog; refused while the vehicle is or was last seen armed, in the page and in the back end (`flash.rs`), with the reason |
+| 5.1.2.1.6.6, 5.1.2.1.6.8.2, 5.1.2.1.6.7 | A long process is announced, shows progress and time left, and can be aborted | fixed | Firmware update: the image's size before Flash; five steps marked in words; the write as a bar with bytes, percent and the time left; the waits with their seconds left; Cancel while it is safe to stop (`js/firmware.js`) |
+| 5.1.2.1.6.11, 5.1.2.1.6.13, 5.1.2.1.6.14 | Refusals and outcomes say why and what next, in words | fixed | Firmware update: a misfit image lists each row that does not fit and says nothing was written; DFU status codes in words (`dfu::status_text`); the end says the link is back or what to check |
+| 5.1.3.11.4.5 | A control with no function now is greyed, with the reason | fixed | Firmware update: Flash disabled with the reason beside it (no image, not an image, CRC mismatch, armed) |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems

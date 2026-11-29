@@ -50,6 +50,15 @@ ureq = { version = "3", default-features = false, features = ["native-tls-no-def
 # Decodes elevation tiles (Terrarium / Terrain-RGB PNG; MIT OR Apache-2.0,
 # pure Rust). Already in the tree through Tauri's icon handling.
 png = "0.18"
+# SHA-256 of a firmware image before it is written (SETUP -> Firmware
+# update; MIT OR Apache-2.0). Already in the tree through Tauri's
+# dependencies: no new download (approved 2026-11-29).
+sha2 = "0.10.9"
+# USB DFU to OxiBoot for the firmware update (pure Rust; MIT OR
+# Apache-2.0): control transfers on its DFU interface, through WinUSB on
+# Windows (OxiBoot binds it by itself), usbfs on Linux, IOKit on macOS.
+# Approved by the owner 2026-11-29.
+nusb = "0.1"
 
 # The native "Save as" dialog for a downloaded vehicle log (MIT): on Windows
 # it only calls the system's IFileSaveDialog through windows-sys, which
