@@ -45,6 +45,8 @@
   const liveViews = window.OxiLive.create(() => (document.getElementById("vehicle-view").hidden ? "" : vehicle.section()));
   const osd = window.OxiOsd.create();
   const boardAlign = window.OxiBoardAlign.create();
+  // SETUP -> Firmware update; it reads the arm state and link from the frames.
+  const firmware = window.OxiFirmware.create(() => (document.getElementById("vehicle-view").hidden ? "" : vehicle.section()));
   const logview = window.OxiLogView.create();
   logview.onWantShow = () => { selectTab("log"); showAnalyze("flight-log"); };
   // The map (FLY -> Map, key 4) shares Follow and Clear trail with the
@@ -513,6 +515,7 @@
     vehicle.update(f);
     liveViews.update(f);
     osd.update(f);
+    firmware.update(f, armedLatch);
     boardAlign.update(f);
     mission.update(f);
     terrain.update(f);
@@ -767,6 +770,11 @@
     addEvents([{ time_us: lastFrame ? lastFrame.time_us : 0, kind: "Rejected", text: label + " not sent: vehicle armed (land and disarm first)" }]);
     return true;
   };
+  // The ribbon's Flash opens SETUP -> Firmware update (asks first when a card has staged edits).
+  $("btn-flash").addEventListener("click", async () => {
+    if (vehicle.section() !== "firmware" && !(await vehicle.leaveOk())) return;
+    vehicle.show("firmware");
+  });
   $("btn-oxiboot").addEventListener("click", () => {
     if (restartRefused("Restart into OxiBoot")) return;
     if (confirm("Restart into OxiBoot (firmware update)?\n\n" +

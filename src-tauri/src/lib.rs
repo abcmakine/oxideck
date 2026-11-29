@@ -55,7 +55,10 @@ pub mod ble_link;
 pub mod ble_profile;
 pub mod board_align;
 pub mod crtp_tunnel;
+pub mod dfu;
+pub mod flash;
 pub mod flown_path;
+pub mod fwimage;
 pub mod hub;
 pub mod log_view;
 pub mod map_provider;
@@ -81,7 +84,7 @@ use hub::{Hub, SourceKind};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
-use telemetry::{Command, Event, FlightMode};
+use telemetry::{Command, Event, FlightMode, LinkState};
 
 /// Telemetry send period (~30 Hz).
 pub const TICK: Duration = Duration::from_micros(33_333);
@@ -374,6 +377,145 @@ fn link_info(state: tauri::State<'_, AppState>) -> hub::LinkChoice {
 #[tauri::command(async)]
 fn reboot_oxiboot(state: tauri::State<'_, AppState>) -> Result<Option<u32>, String> {
     state.hub().command_tracked(Command::RebootToOxiBoot)
+}
+
+// ---------- SETUP → Firmware update (OxiBoot DFU) ----------
+
+/// The chosen image: its path and bytes.
+type LoadedImage = Option<(String, Vec<u8>)>;
+
+/// The image chosen on the Firmware page and the running flash.
+#[derive(Clone, Default)]
+pub struct FirmwareState {
+    loaded: Arc<Mutex<LoadedImage>>,
+    session: Arc<flash::Session>,
+}
+
+/// What the page shows after a file was chosen.
+#[derive(serde::Serialize)]
+struct FirmwareFile {
+    path: String,
+    image: Option<fwimage::FwImage>,
+    error: String,
+}
+
+/// The vehicle as the flash sees it (from the hub, without holding it).
+struct HubVehicle(Arc<Mutex<Hub>>);
+
+impl flash::Vehicle for HubVehicle {
+    fn linked(&self) -> bool {
+        let f = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_frame();
+        f.source != "none" && f.link == LinkState::Connected
+    }
+    fn armed(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_frame()
+            .armed
+    }
+    fn reboot_to_oxiboot(&mut self) -> Result<(), String> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .command_tracked(Command::RebootToOxiBoot)
+            .map(|_| ())
+    }
+}
+
+/// The USB DFU backend, when this build has one.
+fn dfu_backend() -> Option<Box<dyn flash::DfuUsb>> {
+    None
+}
+
+/// Opens an image file (the native dialog on Windows; elsewhere the path
+/// the page sends) and reads it.
+#[tauri::command(async)]
+fn firmware_open(
+    window: tauri::WebviewWindow,
+    fw: tauri::State<'_, FirmwareState>,
+    path: Option<String>,
+) -> Option<FirmwareFile> {
+    let path = match path {
+        Some(p) if !p.is_empty() => std::path::PathBuf::from(p),
+        _ => choose_firmware(&window)?,
+    };
+    let shown = path.display().to_string();
+    match std::fs::read(&path) {
+        Err(e) => Some(FirmwareFile {
+            path: shown,
+            image: None,
+            error: format!("could not read the file: {e}"),
+        }),
+        Ok(bytes) => match fwimage::parse(&bytes) {
+            Err(e) => Some(FirmwareFile {
+                path: shown,
+                image: None,
+                error: e.to_string(),
+            }),
+            Ok(img) => {
+                *fw.loaded.lock().unwrap_or_else(|e| e.into_inner()) = Some((shown.clone(), bytes));
+                Some(FirmwareFile {
+                    path: shown,
+                    image: Some(img),
+                    error: String::new(),
+                })
+            }
+        },
+    }
+}
+
+#[cfg(windows)]
+fn choose_firmware(window: &tauri::WebviewWindow) -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new()
+        .set_title("Choose the firmware image")
+        .add_filter("Oxipilot firmware image", &["img"])
+        .add_filter("All files", &["*"])
+        .set_parent(window)
+        .pick_file()
+}
+
+#[cfg(not(windows))]
+fn choose_firmware(_window: &tauri::WebviewWindow) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// Starts the flash of the chosen image (see `flash.rs`).
+#[tauri::command(async)]
+fn firmware_flash(
+    state: tauri::State<'_, AppState>,
+    fw: tauri::State<'_, FirmwareState>,
+) -> Result<(), String> {
+    let Some((_, bytes)) = fw.loaded.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
+        return Err("choose an image first".into());
+    };
+    let Some(usb) = dfu_backend() else {
+        return Err(
+            "not sent: this OxiDeck build has no USB DFU support yet; nothing was restarted".into(),
+        );
+    };
+    fw.session.start(
+        bytes,
+        usb,
+        Box::new(HubVehicle(Arc::clone(&state.hub))),
+        std::thread::sleep,
+    )
+}
+
+/// The running (or last) flash.
+#[tauri::command]
+fn firmware_status(fw: tauri::State<'_, FirmwareState>) -> flash::Status {
+    fw.session.status()
+}
+
+/// Asks the running flash to stop at its next step.
+#[tauri::command]
+fn firmware_cancel(fw: tauri::State<'_, FirmwareState>) {
+    fw.session.cancel();
 }
 
 /// Restart into the chip's ROM loader (OxiBoot's install and recovery;
@@ -1317,6 +1459,7 @@ pub fn run() {
     let tiles = tile_workers();
     tauri::Builder::default()
         .manage(state.clone())
+        .manage(FirmwareState::default())
         .manage(viewer.clone())
         // Map tiles: the map view loads `tile://localhost/<provider>/<z>/<x>/<y>`
         // (`http://tile.localhost/...` on Windows); the back end answers
@@ -1430,6 +1573,10 @@ pub fn run() {
             link_info,
             serial_ports,
             reboot_oxiboot,
+            firmware_open,
+            firmware_flash,
+            firmware_status,
+            firmware_cancel,
             reboot_rom_loader,
             reboot,
             board_mounting_check,

@@ -240,6 +240,27 @@ window.OxiBridge = (function () {
       try { await tauri.core.invoke("osd_set", { name, value }); return null; } catch (e) { return String(e); }
     },
 
+    // SETUP -> Firmware update (src-tauri flash.rs, fwimage.rs).
+    // firmwareOpen(): the native dialog, then the file's header
+    // ({path, image, error}); null when the dialog was closed or in the browser.
+    async firmwareOpen(path) {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("firmware_open", { path: path || null }); } catch (e) { return { path: "", image: null, error: String(e) }; }
+    },
+    // Starts the flash; the refusal text, or "" when it started.
+    async firmwareFlash() {
+      if (!hasTauri) return "needs the OxiDeck app";
+      try { await tauri.core.invoke("firmware_flash"); return ""; } catch (e) { return String(e); }
+    },
+    async firmwareStatus() {
+      if (!hasTauri) return null;
+      try { return await tauri.core.invoke("firmware_status"); } catch (e) { return null; }
+    },
+    async firmwareCancel() {
+      if (!hasTauri) return;
+      try { await tauri.core.invoke("firmware_cancel"); } catch (e) { /* nothing running */ }
+    },
+
     // Pre-flight checklist ({state, ready, items: [{id, label, state,
     // reason, source}]}); null in the browser page (no data source).
     async preflight() {
