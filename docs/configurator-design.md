@@ -384,6 +384,9 @@ additions:
 | F-9 | RC failsafe is not flagged per frame | the receiver's failsafe flag (CRSF link loss, SBUS failsafe bit) | Radio, Setup flow step 4 |
 | F-10 | No reset to defaults | `PREFLIGHT_STORAGE` param1 2 (reset to defaults), per component | Presets, OSD layout, Terminal |
 | F-11 | Crash-guard trigger not structured | the disarm reason as STATUSTEXT with a fixed wording (or an event id) | Safety, alerts |
+| F-14 | No servo functions or per-output limits | the servo codes of `OUTn_FUNC` (33..) and `OUTn_DIS/MIN/MAX/FAIL`, `OUT_REV` (ADR-0048 AO4) | Outputs (servo rows: min / trim / max, reverse) |
+| F-15 | No test command for a non-motor output | `DO_SET_SERVO` (183), or a servo mode of `DO_MOTOR_TEST` | Outputs (servo slider) |
+| F-16 | The Cube's MAIN outputs are not driven | the IO co-processor driven, MAIN 1..8 as OUT7..OUT14 (ADR-0048 AO8) | Outputs on a Cube Orange |
 | F-13 | Estimator state is not sent | `ESTIMATOR_STATUS` (#230) flags, or the state flags as a STATUSTEXT | Vehicle details (estimator flags) |
 | F-12 | Book disagreement (**resolved**) | `AIRMODE` default is 2 (Oxipilot PR 125); the coordinator fixes `first-flight-tuning.md` | Safety ("vehicle default" mark) |
 

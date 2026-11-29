@@ -24,6 +24,8 @@ window.OxiVehicle = (function () {
     ["est", /^est us /],
     ["step", /^step max us /],
     ["ports", /^(ports|port \d)/],
+    // The timer groups' protocols in use: "OUT_TIM D600 P400" (Oxipilot outputs.md).
+    ["outtim", /^OUT_TIM /],
     ["vtxlv", /^vtx levels/],
     ["vtx", /^vtx/],
     ["refusal", /^(arm refused|refused): /],
@@ -510,13 +512,13 @@ window.OxiVehicle = (function () {
       frameList().forEach(([i, name]) => { fopts += '<option value="' + i + '"' + (fcur === i ? " selected" : "") + ">" + esc(name) + "</option>"; });
       h += '<div class="mthr"><span>Frame' + mark("FRAME_TYPE") + '</span><select id="m-frame" class="mselect-frame">' + fopts + "</select>" +
         (meta && meta.frames[frameCode()] ? "<span>geometry from the vehicle's metadata</span>" : "<span>geometry from OxiDeck's own table</span>") + "</div>";
-      h += "<ol class=\"msteps\"><li>Spin each motor on the " + '<button class="btn" data-goto="motorcheck">Motor check</button>' + " page and see which one turns.</li>" +
-        "<li>Pick each output's motor in the list below (or click the motor in the picture on Motor check).</li>" +
+      h += "<ol class=\"msteps\"><li>Spin each motor on the " + '<button class="btn" data-goto="motorcheck">Outputs</button>' + " page and see which one turns.</li>" +
+        "<li>Pick each output's motor in the list below (or click the motor in the picture on Outputs).</li>" +
         "<li>If it turned against the arrow, tick <i>reversed</i>. <i>Save and reboot</i> writes the changes, stores them and restarts the vehicle: functions and the frame apply at the next boot. Test again afterwards. <i>Reversed</i> only acts on outputs that carry digital ESC commands; on brushed outputs it does nothing and the board file states the spin.</li></ol>";
       h += frameSvg(byPos);
       if (outs.some((k) => val("OUT" + k + "_FUNC") === -1)) {
         h += '<div class="pnote">An output set to -1 (board default) follows the motor order in the board file, which the metadata does not carry: the picture assumes the common Betaflight numbering for quad X (output n = motor n for the other frames). ' +
-          "On Motor check, run an output and click the motor that turned; that writes the position explicitly.</div>";
+          "On Outputs, run an output and click the motor that turned; that writes the position explicitly.</div>";
       }
       if (bad.length) h += '<div class="mbad">Arming is refused until each motor has exactly one output: ' + esc(bad.join(", ")) + ".</div>";
       h += '<div class="mrow mhead nospin"><span>Output</span><span>Function</span><span>Direction' + mark("MOT_REV") + "</span></div>";
@@ -535,6 +537,98 @@ window.OxiVehicle = (function () {
       h += cardBar("vh-motors") + liveSave();
       h += '<div class="pnote">The direction goes to the ESCs as DShot commands; nothing is written into the ESCs.</div>';
       return h;
+    }
+
+    // ---------- Outputs (Motor check grown, owner's decision 2026-11-29) ----------
+    // Every output the board drives, its function and its timer group.
+    // The board's outputs come from the metadata when it is loaded, else
+    // from SERVO_OUTPUT_RAW (an output the board does not drive reads 0).
+    function boardOutputs() {
+      if (meta) return meta.groups.flatMap((g) => g.channels.map((c) => c.output)).sort((a, b) => a - b);
+      const mo = linked() && frame.motor_out ? frame.motor_out : [];
+      let top = 0;
+      // The frame carries outputs 1..8 (SERVO_OUTPUT_RAW without its extension fields).
+      for (let k = 1; k <= mo.length; k++) if (mo[k - 1] > 0) top = k;
+      if (top) return Array.from({ length: top }, (_, i) => i + 1);
+      return motorOutputs();
+    }
+    const metaChannel = (k) => {
+      if (!meta) return null;
+      for (let gi = 0; gi < meta.groups.length; gi++) for (const c of meta.groups[gi].channels) if (c.output === k) return { group: gi + 1, ch: c };
+      return null;
+    };
+    // OUT_TIMk values (Oxipilot parameters.md).
+    const timName = (v) => (v === 0 ? "board file's protocol" : v === -5 ? "DShot150" : v === -4 ? "DShot300" : v === -3 ? "DShot600" : v === -1 ? "OneShot125" : v >= 50 ? "PWM " + v + " Hz" : "value " + v);
+    // The vehicle's line, one token per group: D600, P400, O125, B328k, - (silent), ! after a refused one.
+    function outtimInUse() {
+      const m = /^OUT_TIM (.*)$/.exec(lines.outtim || "");
+      if (!m) return [];
+      return m[1].trim().split(/\s+/).map((t) => {
+        const bad = t.endsWith("!"), x = t.replace(/!$/, "");
+        const name = x === "-" ? "silent" : x[0] === "D" ? "DShot" + x.slice(1) : x[0] === "P" ? "PWM " + x.slice(1) + " Hz" : x[0] === "O" ? "OneShot" + x.slice(1) : x[0] === "B" ? "brushed " + x.slice(1) + "Hz" : x;
+        return { name, bad };
+      });
+    }
+    function funcText(k) {
+      const raw = val("OUT" + k + "_FUNC");
+      const mc = metaChannel(k);
+      if (raw === -1) {
+        if (mc && mc.ch.group === "servo") return { text: "Board default · servo", kind: "servo" };
+        const d = defaultOut(k);
+        return d > 0 ? { text: "Board default · motor " + d, kind: "motor" } : { text: "Board default · none", kind: "none" };
+      }
+      if (raw === 0) return { text: "None", kind: "none" };
+      if (raw >= 1 && raw <= 12) return { text: "Motor " + raw, kind: "motor" };
+      const named = meta && meta.functions.find(([c]) => c === raw);
+      return { text: named ? named[1] : "function " + raw, kind: raw >= 33 ? "servo" : "other" };
+    }
+    function outputsTable() {
+      const outs = boardOutputs();
+      const inUse = outtimInUse();
+      let h = head("ALL OUTPUTS");
+      h += '<div class="pnote">' + outs.length + " output" + (outs.length === 1 ? "" : "s") + " on this board, " +
+        (meta ? "from the board's metadata." : outs.length && linked() && frame.motor_out && frame.motor_out.some((u) => u > 0) ? "from what the vehicle drives (SERVO_OUTPUT_RAW, outputs 1..8; outputs 9..16 need the board's metadata)." : "assumed from the frame (the vehicle reports none yet).") +
+        " Functions are changed on " + '<button class="btn" data-goto="motors">Frame and outputs</button>' + ".</div>";
+      // Timer groups: protocol set (OUT_TIMk) and in use (the vehicle's line).
+      const nGroups = meta ? meta.groups.length : inUse.length;
+      if (nGroups) {
+        h += '<div class="otgroups">';
+        for (let g = 1; g <= nGroups; g++) {
+          const set = ("OUT_TIM" + g) in params ? timName(Number(val("OUT_TIM" + g))) : "not reported";
+          const use = inUse[g - 1];
+          const members = meta ? meta.groups[g - 1].channels.map((c) => "OUT" + c.output).join(", ") : "";
+          h += '<div class="otg"><b>Group ' + g + (meta && meta.groups[g - 1].label ? " · " + esc(meta.groups[g - 1].label) : "") + "</b>" +
+            "<span>set: " + esc(set) + mark("OUT_TIM" + g) + "</span>" +
+            "<span>" + (use ? "in use: " + esc(use.name) + (use.bad ? ' <b class="bad">! refused, board protocol kept</b>' : "") : '<i class="na">in use: not reported</i>') + "</span>" +
+            (members ? "<span>" + esc(members) + "</span>" : "") + "</div>";
+        }
+        h += "</div>";
+      }
+      if (!meta) h += gapLine("Which outputs share a timer group", "needs the board's metadata from the vehicle", "F-3", "MAVLink FTP for actuators.json; until then the developer tools can load it by hand");
+      h += '<div class="otrow othead"><span>Output</span><span>Function</span><span>Group</span><span>Now</span><span>Test</span></div>';
+      let servo = false;
+      for (const k of outs) {
+        const f = funcText(k);
+        const mc = metaChannel(k);
+        const us = linked() && frame.motor_out ? frame.motor_out[k - 1] || 0 : 0;
+        let test;
+        if (f.kind === "motor") test = "HOLD TO RUN M" + outCode(k) + " above";
+        else if (f.kind === "none") test = '<i class="na">no function</i>';
+        else { test = '<span class="chip gap" title="No servo test command in this firmware">GAP F-15</span>'; servo = true; }
+        h += '<div class="otrow' + (spinning === k ? " on" : "") + '"><b>OUT' + k + (mc && mc.ch.label ? " <small>" + esc(mc.ch.label) + "</small>" : "") + "</b>" +
+          "<span>" + esc(f.text) + mark("OUT" + k + "_FUNC") + "</span><span>" + (mc ? mc.group : '<i class="na">?</i>') + "</span>" +
+          '<span class="mono">' + (us > 0 ? us + " µs" : "-") + "</span><span>" + test + "</span></div>";
+      }
+      // What the firmware does not have yet, said once each (not faked).
+      h += gapLine("Servo functions, min / trim / max, fail value, reverse", servo ? "these outputs have none in this firmware" : "not in this firmware yet", "F-14", "OUTn_DIS / MIN / MAX / FAIL, OUT_REV and the servo codes (ADR-0048 AO4)");
+      h += gapLine("Servo test (slider)", "no test command for a non-motor output", "F-15", "DO_SET_SERVO, or a servo mode of DO_MOTOR_TEST");
+      if (meta && /cube/i.test(String(meta.board.name || meta.board.uid || ""))) {
+        h += gapLine("MAIN 1..8 (IO co-processor)", "not driven by this firmware", "F-16", "ADR-0048 AO8: the Cube's MAIN outputs become OUT7..OUT14 once the IO co-processor is driven");
+      }
+      return h;
+    }
+    function gapLine(k, text, gap, why) {
+      return '<div class="otgap"><span>' + esc(k) + "</span><span>" + esc(text) + '</span><span class="chip gap" title="' + esc(why) + '">GAP ' + esc(gap) + "</span></div>";
     }
 
     // Motor check (configurator-design.md 3.4, phase P3). Locked until the
@@ -593,6 +687,7 @@ window.OxiVehicle = (function () {
           " Then click the motor that turned in the picture, if it is not the one shown.</div>";
         h += frameSvg(byPos);
       }
+      h += outputsTable();
       h += cardBar("vh-motorcheck");
       h += '<div class="pnote">HOLD TO RUN sends MAV_CMD_DO_MOTOR_TEST for that output (1-based, board order) at its level, again every 250 ms while held (each lasts 0.5 s), and 0 % when it is let go. ' +
         "The limit and the repeat timing are fixed in OxiDeck. <i>Opposite</i> flips the output's MOT_REV bit; <i>Save and reboot</i> writes it. " + (motorMsg ? esc(motorMsg) : "") + "</div>";

@@ -1571,3 +1571,18 @@ span.rfield { text-transform: none; letter-spacing: 0; }
   border: var(--rule) solid var(--accent); background: var(--accent-soft); border-radius: var(--radius); }
 .mlevel:disabled { opacity: .35; }
 .mstop .btn:disabled { border-style: dashed; color: var(--text-faint); }
+
+/* ---------- Outputs (Motor check grown) ---------- */
+.otgroups { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) var(--sp-3); }
+.otg { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2) var(--sp-3); min-width: 200px;
+  border: var(--rule) solid var(--line); border-radius: var(--radius); background: var(--bg-1); font-size: var(--fs-1); }
+.otg b { font-size: var(--fs-2); }
+.otg span { color: var(--text-dim); }
+.otrow { display: grid; grid-template-columns: 110px minmax(160px, 1fr) 60px 90px 210px; gap: var(--sp-3); align-items: center;
+  padding: var(--sp-1) var(--sp-3); border-bottom: var(--rule) solid var(--line-soft); }
+.otrow.othead { color: var(--text-dim); font-size: var(--fs-1); letter-spacing: .06em; text-transform: uppercase; }
+.otrow.on { outline: 2px solid var(--warn); }
+.otrow b small { color: var(--text-dim); font-weight: normal; }
+.otgap { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: var(--rule) solid var(--line-soft); }
+.otgap span:first-child { flex: 1; }
+.otgap span:nth-child(2) { color: var(--text-dim); }

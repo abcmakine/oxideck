@@ -663,9 +663,10 @@ card body `vh-motors`.
   Frame and outputs keeps the frame, the picture, each output's function
   and *reversed*; its steps point to Motor check (`data-goto`).
 
-### Motor check
+### Outputs (was Motor check)
 
-Section `motorcheck` (HARDWARE, after Frame and outputs; configurator
+Section `motorcheck` (HARDWARE, after Frame and outputs; menu and head
+"Outputs" since the owner's decision of 2026-11-29; configurator
 P3, [configurator-design.md](configurator-design.md) 3.4). Card body
 `vh-motorcheck`, `motorCheck()` in `vehicle.js`; a reboot card
 (`CARD_PARAMS`: `MOT_REV`, `OUTn_FUNC`, shared with Frame and outputs).
@@ -700,6 +701,31 @@ P3, [configurator-design.md](configurator-design.md) 3.4). Card body
   `MOT_REV` bit, staged), and the frame picture, whose motors are buttons:
   clicking the one that turned assigns the output to it (`assignMotor`).
   *Save and reboot* writes, stores and restarts, as on Frame and outputs.
+- **All outputs** (`outputsTable()`, under the motor test): every output
+  the board drives (`boardOutputs()`: the metadata's channels when it is
+  loaded, else OUT1 up to the highest output whose `SERVO_OUTPUT_RAW`
+  value is not 0, outputs 1..8 only (the frame does not carry the
+  message's extension fields), else the frame's motor outputs), with a sentence saying
+  which source was used.
+  - The timer groups (`.otg`): the protocol set by `OUT_TIMk` (0 the board
+    file's, -5/-4/-3 DShot150/300/600, -1 OneShot125, 50..490 PWM Hz) and
+    the one in use from the vehicle's `OUT_TIM D600 P400` line (kind
+    `outtim`; `!` refused, the board protocol kept), the members from the
+    metadata. Without metadata, which output is in which group is a
+    `GAP F-3` line and the group column shows "?".
+  - One row per output (`.otrow`): OUTn and its metadata label, the
+    function from `OUTn_FUNC` (`funcText`: board default with the motor it
+    resolves to, or "servo" for a metadata servo pin; None; Motor n; a
+    code the metadata names), the group, the live µs, and the test: a
+    motor points to its HOLD TO RUN column above, none says "no function",
+    a non-motor function shows `GAP F-15`. Functions are changed on Frame
+    and outputs (a `data-goto` button).
+  - What the firmware lacks, one line each: servo functions, min / trim /
+    max, fail value and reverse (`GAP F-14`, ADR-0048 AO4), a servo test
+    (`GAP F-15`), and on a Cube (metadata board name) the MAIN 1..8 outputs
+    of the IO co-processor (`GAP F-16`, AO8). Nothing is faked: no slider
+    is drawn for a command the vehicle lacks.
+  - Every Motor check safety rule stays as it was.
 
 ### Tuning
 
