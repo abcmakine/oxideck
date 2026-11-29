@@ -994,6 +994,20 @@ select:focus, input:focus { outline: 2px solid var(--accent); outline-offset: 0;
 #sb-arm.armed { font-weight: var(--w-strong); }
 #statusbar { font-size: var(--fs-1); gap: var(--sp-4); padding: 0 var(--sp-3); }
 #statusbar b { font-family: var(--mono); }
+/* One line from 1000 px up: no item wraps inside; the board label gives
+   way first (cut with an ellipsis, the whole of it in its tooltip); below
+   1240 px the source time and frame rate step aside. */
+#statusbar { white-space: nowrap; overflow: hidden; }
+#statusbar .sb-item { white-space: nowrap; flex-shrink: 0; }
+#statusbar #sb-board-item { flex-shrink: 1; min-width: 0; }
+#sb-board { display: flex; min-width: 0; }
+#sb-board .sbname { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#sb-board .sbver { flex-shrink: 0; }
+@media (max-width: 1240px) {
+  #statusbar { gap: var(--sp-3); }
+  #sb-runtime, #sb-rate { display: none; }
+}
+@media (max-width: 1100px) { #sb-board .sbword, #sb-link .sbsrc { display: none; } }
 #view-home { width: var(--touch); height: var(--touch); right: 140px; font-size: var(--fs-3); }
 
 /* ---------- the view's control bar and layers ---------- */

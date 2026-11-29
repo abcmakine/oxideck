@@ -420,7 +420,12 @@ sideways scrolling:
   otherwise; "board and version not reported" once the parameters are in
   and older firmware said nothing; the last one dimmed after a lost link),
   source time,
-  frames per second.
+  frames per second. It stays on one line from 1000 px up: no item wraps
+  inside; below 1240 px source time and frame rate step aside, below
+  1100 px the source after "Connected" (it is in the link strip too) and
+  the word "Oxipilot" (`GEPRC F405 HD · 0.1.0`); a board name that still
+  does not fit is cut with an ellipsis, never the version, and the whole
+  label leads the item's tooltip.
 - **3D view, HUD, compass, horizon:** `redraw()`; values are blanked
   (`--`) and the instruments greyed (`stale` class) without a live link;
   position-derived numbers need `reported.position`.

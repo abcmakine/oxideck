@@ -389,8 +389,11 @@
     $("st-gnss").className = "dot" + (rep(f, "gnss") ? (f.gnss_sats >= 8 ? " ok" : " warn") : "");
     // status bar: always the latest frame
     const lf = history[history.length - 1];
-    $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + (lf.source !== "none" && linkInfo && linkInfo.kind !== "none"
-      ? LINK_KIND[linkInfo.kind] + (linkInfo.target ? " " + linkTarget(linkInfo) : "") : lf.source);
+    // The source after the state is the link strip's too: a narrow window
+    // drops it here (style.css) to keep the board in view.
+    const sbLink = esc(LINK_LABEL[lf.link]) + '<span class="sbsrc"> · ' + esc(lf.source !== "none" && linkInfo && linkInfo.kind !== "none"
+      ? LINK_KIND[linkInfo.kind] + (linkInfo.target ? " " + linkTarget(linkInfo) : "") : lf.source) + "</span>";
+    if ($("sb-link").dataset.html !== sbLink) { $("sb-link").dataset.html = sbLink; $("sb-link").innerHTML = sbLink; }
     // Dark cockpit: no source is the calm start (grey); only a chosen
     // source without data draws the eye.
     $("sb-link-dot").className = "dot " + (lf.source === "none" ? "" : lf.link === "Connected" ? "ok" : lf.link === "Waiting" ? "warn" : "bad");
@@ -487,10 +490,17 @@
     const i = window.OxiBoardId.get();
     const live = lf.link === "Connected";
     const t = window.OxiBoardId.label(i) || (live && lf.params_total > 0 ? "board and version not reported" : "board: waiting");
-    if (b.textContent !== t) b.textContent = t;
+    // Two parts: the board name may be cut short in a narrow window, the
+    // version never is.
+    const nm = i ? (i.board ? window.OxiBoardId.boardName(i.board) : i.no_board_image ? "no board image" : "") : t;
+    const vr = i && i.version ? i.version : "";
+    const html = '<span class="sbname">' + esc(nm) + "</span>" + (vr ? '<span class="sbver">' + (nm ? " · " : "") + '<span class="sbword">Oxipilot </span>' + esc(vr) + "</span>" : "");
+    if (b.dataset.html !== html) { b.dataset.html = html; b.innerHTML = html; }
     b.className = i && live ? "" : "stale";
-    item.title = !i ? "This firmware does not report its board and version (it predates AUTOPILOT_VERSION)."
-      : (live ? "" : "Last seen before the link was lost. ") + "Board " + (i.board || "not said") + ", Oxipilot " + (i.version || "?") + (i.commit ? " (" + i.commit + (i.dirty ? ", local changes" : "") + ")" : "");
+    // The whole label leads the tooltip: a narrow window cuts it short.
+    const tip = !i ? "This firmware does not report its board and version (it predates AUTOPILOT_VERSION)."
+      : t + " — " + (live ? "" : "last seen before the link was lost; ") + "board " + (i.board || "not said") + ", Oxipilot " + (i.version || "?") + (i.commit ? " (" + i.commit + (i.dirty ? ", local changes" : "") + ")" : "");
+    if (item.title !== tip) item.title = tip;
   }
 
   let pending = false;
