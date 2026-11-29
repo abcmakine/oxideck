@@ -87,9 +87,10 @@ window.OxiVehicle = (function () {
       // interim" under a shipped bootloader, "at 0x..." without a layout.
       const place = fw && fw.includes("; ") ? fw.slice(fw.indexOf("; ") + 2) : "";
       h += row("Runs from", place, /interim|^at /.test(place) ? "warn" : "good").replace("<b></b>", naHtml(fw ? "not in this firmware's line" : undefined));
-      h += row("Version", NA("awaiting AUTOPILOT_VERSION"));
       h += head("BOARD (F15a image)");
-      h += row("Board / MCU / UID", NA("awaiting a board-info message"));
+      // Version and board identity are not sent yet: one line, not two
+      // "awaiting" rows (owner's review of P1).
+      h += gapRow("Version, board, UID", "not sent by the firmware", "F-2", "Needs AUTOPILOT_VERSION from the vehicle");
       h += src("The board image (pins, buses, sensors, motor timers) is on the board; it is not sent over MAVLink.");
       h += row("Baro (F15f)", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", naHtml());
       h += lines.ports ? row("Serial ports (ADR-0014)", lines.ports, /^port \d/.test(lines.ports) ? "bad" : "") : row("Serial ports (ADR-0014)", NA());
@@ -176,14 +177,15 @@ window.OxiVehicle = (function () {
 
     function estimator() {
       const f = frame;
-      let h = head("INEKF FLAGS (core-types StateFlags)");
-      for (const k of ["Initialised", "Attitude", "Heading", "Vertical", "Horizontal velocity", "Horizontal position"]) h += row(k, NA());
+      let h = head("ESTIMATOR");
+      h += gapRow("Estimator flags", "not reported by the firmware", "F-13", "Initialised, attitude, heading, vertical, horizontal velocity and position: needs ESTIMATOR_STATUS (or STATUSTEXT) from the vehicle");
       h += head("SENSORS");
       h += row("IMU", f && f.source !== "none" && /^Oxipilot /.test(lines.boot || "") ? "answered at boot" : "", "good").replace("<b></b>", naHtml());
       h += row("Baro", lines.baro ? lines.baro.replace(/^baro:? ?/, "") : "", "").replace("<b></b>", naHtml());
       h += row("GNSS", f && f.reported && f.reported.gnss ? f.gnss_sats + " satellites" : "", "").replace("<b></b>", naHtml("not used by the firmware yet"));
-      h += row("Mag", NA());
-      h += '<div class="pnote">Awaiting controller support: StateFlags, innovation ratios and per-sensor health over MAVLink (e.g. ESTIMATOR_STATUS, SYS_STATUS sensor bits); oxi-mavlink has none of them yet.</div>';
+      const s = f && f.reported && f.reported.sensors ? f.sensors : null;
+      h += row("Compass", !s ? "" : !(s.present & 4) ? "not present" : s.health & 4 ? "healthy" : "not healthy", s && (s.present & 4) && !(s.health & 4) ? "warn" : "").replace("<b></b>", naHtml());
+      h += '<div class="pnote">Sensor health is in SYS_STATUS (Overview, Sensors card). The estimator state flags and innovation ratios are not sent over MAVLink yet.</div>';
       return h;
     }
 
@@ -1404,6 +1406,67 @@ window.OxiVehicle = (function () {
       return h;
     }
 
+    // One line for what the firmware does not send yet, with its gap
+    // (configurator-design.md 4), instead of rows of "not reported".
+    function gapRow(k, text, gap, why) {
+      return '<div class="prow gaprow"><span>' + esc(k) + '</span><b class="na">' + esc(text) +
+        ' <span class="chip gap" title="' + esc(why) + '">GAP ' + esc(gap) + "</span></b></div>";
+    }
+    const goBtn = (sec, label) => '<button class="btn" data-goto="' + sec + '">' + esc(label) + "</button>";
+
+    // Overview: what blocks arming, short (configurator-design.md 3.1):
+    // the verdict, the items not ready with their reason, the vehicle's own
+    // pre-arm reason, then counts and a way to the full list.
+    function ovCheck() {
+      const c = checklist;
+      const open = '<div class="ovfoot">' + goBtn("checklist", "Open full checklist") + "</div>";
+      if (!linked()) return row("Checklist", NA("no link to the vehicle")) + open;
+      if (!c) return row("Checklist", NA(window.OxiBridge.kind === "tauri" ? "waiting for the back end" : "needs the OxiDeck app")) + open;
+      const n = { Ready: 0, NotReady: 0, Unknown: 0 };
+      for (const i of c.items) n[i.state] = (n[i.state] || 0) + 1;
+      const title = c.ready ? "READY" : c.state === "NotReady" ? "NOT READY" : "NOT CONFIRMED";
+      let h = '<div class="pf-sum pf-' + esc(c.state) + '"><b>' + title + "</b></div>";
+      if (c.prearm) h += '<div class="pf-prearm">Vehicle would refuse to arm: <b>' + esc(c.prearm) + "</b></div>";
+      const block = c.items.filter((i) => i.state === "NotReady");
+      for (const i of block) {
+        h += '<div class="pf-item pf-NotReady"><i></i><span>' + esc(i.label) + '</span><b class="bad">not ready</b>' + (i.reason ? "<small>" + esc(i.reason) + "</small>" : "") + "</div>";
+      }
+      if (!block.length) h += '<div class="pnote">' + (c.ready ? "Nothing blocks arming." : "Nothing is reported as blocking; some items are not confirmed by the vehicle.") + "</div>";
+      h += '<div class="ovfoot"><span>' + n.Ready + " ready · " + n.Unknown + " not confirmed</span>" + goBtn("checklist", "Open full checklist") + "</div>";
+      return h;
+    }
+
+    // Overview: board and firmware in four rows; the rest is on Vehicle details.
+    function ovBoard() {
+      const rc = resetCause();
+      const boot = lines.boot ? lines.boot.replace(/[,;] reset: .*/, "") : "";
+      let h = row("Status", boot, "").replace("<b></b>", naHtml("waiting for the boot line"));
+      h += rc ? row("Reset cause", rc, /WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : row("Reset cause", NA("with the boot line"));
+      const fw = lines.firmware;
+      const stamp = fw ? fw.replace(/^firmware /i, "").replace(/; .*/, "") : "";
+      const place = fw && fw.includes("; ") ? fw.slice(fw.indexOf("; ") + 2) : "";
+      const fwCls = !fw ? "" : /MISMATCH/.test(fw) ? "bad" : /not stamped/.test(fw) || /interim|^at /.test(place) ? "warn" : "good";
+      h += row("Firmware", stamp ? stamp + (place ? " · " + place : "") : "", fwCls).replace("<b></b>", naHtml("waiting for the firmware line"));
+      h += gapRow("Version", "not sent by the firmware", "F-2", "Version, board and UID need AUTOPILOT_VERSION from the vehicle");
+      if (rc && /WATCHDOG|BROWNOUT/.test(rc)) h += src("Arming is refused (UnexpectedReset) until a deliberate restart.");
+      h += '<div class="ovfoot">' + goBtn("details", "Vehicle details") + "</div>";
+      return h;
+    }
+
+    // Overview: the setup steps OxiDeck can judge today, each with its page.
+    // The guided Setup flow replaces this card later (P5).
+    function ovSteps() {
+      const st = markState();
+      const word = { done: ["✓ done", "good"], att: ["! check", "warn"] };
+      let h = "";
+      for (const [sec, label] of [["sensors", "Sensors and calibration"], ["radio", "Radio"], ["checklist", "Pre-flight checklist"]]) {
+        const w = word[st[sec]];
+        h += '<div class="prow ovstep"><span>' + esc(label) + "</span>" + (w ? '<b class="' + w[1] + '">' + w[0] + "</b>" : naHtml("not known yet")) + goBtn(sec, "Open") + "</div>";
+      }
+      h += src("Frame, motors, flight modes and failsafe have no check yet: see their pages.");
+      return h;
+    }
+
     // Overview: the vehicle's sensors from SYS_STATUS, in words
     // (configurator-design.md 3.1); the same codes as the title bar lamps.
     const TILES = [["Gyro", 0x1], ["Accelerometer", 0x2], ["Compass", 0x4], ["Barometer", 0x8], ["GNSS", 0x20], ["Receiver", 0x10000], ["Battery", 0x2000000]];
@@ -1483,6 +1546,9 @@ window.OxiVehicle = (function () {
       put("vh-rc", rcInput());
       put("vh-sticks", sticksCard());
       put("vh-sensortiles", sensorTiles());
+      put("vh-ovcheck", ovCheck());
+      put("vh-ovboard", ovBoard());
+      put("vh-ovsteps", ovSteps());
       put("vh-modes", modes());
       put("vh-rates", rates());
       put("vh-tuning", tuning());
@@ -1503,14 +1569,18 @@ window.OxiVehicle = (function () {
     // never colour alone (MIL-STD-1472H 5.1.3.1.16). Only where the state
     // is known; otherwise no mark (not "done").
     const MARK = { done: ["✓", "done", "Done"], att: ["! check", "att", "Needs attention"] };
-    function marks() {
+    function markState() {
       const want = {};
-      if (checklist && linked()) want.summary = checklist.ready ? "done" : checklist.state === "NotReady" ? "att" : "";
+      if (checklist && linked()) want.summary = want.checklist = checklist.ready ? "done" : checklist.state === "NotReady" ? "att" : "";
       if ("ACC_OFF_X" in params) {
         const raw = ["X", "Y", "Z"].every((a) => params["ACC_OFF_" + a] === 0 && params["ACC_SCALE_" + a] === 1);
         want.sensors = raw ? "att" : "done";
       }
       if (frame && linked() && frame.reported && frame.reported.rc) want.radio = frame.rc_count > 0 ? "done" : "att";
+      return want;
+    }
+    function marks() {
+      const want = markState();
       for (const el of document.querySelectorAll("#vnav .mk[data-mk]")) {
         const m = MARK[want[el.dataset.mk] || ""];
         el.textContent = m ? m[0] : "";
@@ -1653,6 +1723,12 @@ window.OxiVehicle = (function () {
       }
       return false;
     }
+    // Buttons inside a card that open another page ("Open full checklist").
+    document.getElementById("vehicle-view").addEventListener("click", async (e) => {
+      const b = e.target.closest("[data-goto]");
+      if (!b) return;
+      if (b.dataset.goto === section || (await leaveOk())) showSection(b.dataset.goto);
+    });
     for (const b of document.querySelectorAll("#vnav button[data-sec]")) {
       b.addEventListener("click", async () => {
         if (b.dataset.sec === section || (await leaveOk())) showSection(b.dataset.sec);

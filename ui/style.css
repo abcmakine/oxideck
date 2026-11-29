@@ -1488,7 +1488,7 @@ span.rfield { text-transform: none; letter-spacing: 0; }
   text-align: center; color: var(--text-dim); pointer-events: none; }
 .live-note:empty { display: none; }
 .att-wrap, .gyro-wrap { position: relative; }
-#att-canvas { display: block; width: 100%; height: 280px; }
+#att-canvas { display: block; width: 100%; height: 230px; }
 .att-vals { display: flex; align-items: baseline; gap: var(--sp-4); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .att-vals b { font-family: var(--mono); font-size: var(--fs-4); font-weight: var(--w-value); }
 .att-vals .btn { margin-left: auto; }
@@ -1523,3 +1523,12 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .st-frame { fill: var(--bg-0); stroke: var(--line); stroke-width: 2; }
 .st-axis { stroke: var(--grid-major); stroke-width: 1; }
 .st-dot { fill: var(--accent); stroke: var(--on-accent); stroke-width: 2; }
+/* Overview compact cards (owner's review of P1): a footer with the count
+   and the way to the full page; one line for a firmware gap. */
+.ovfoot { display: flex; align-items: center; justify-content: flex-end; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3) var(--sp-1); }
+.ovfoot span { margin-right: auto; color: var(--text-dim); }
+.prow.gaprow b .chip { margin-left: var(--sp-2); font-style: normal; }
+.prow.ovstep { grid-template-columns: 1fr auto auto; gap: var(--sp-2); }
+.prow.ovstep .btn { min-height: 36px; }
+.prow.gaprow { grid-template-columns: auto 1fr; gap: var(--sp-3); }
+.prow.gaprow b { text-align: right; }
