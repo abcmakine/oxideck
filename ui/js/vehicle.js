@@ -865,6 +865,11 @@ window.OxiVehicle = (function () {
     });
 
     const VTX_MW = [25, 100, 200, 400, 600, 800, 1000];
+    // A transmitter reports dBm turned into mW (29 dBm = 794 mW): within
+    // 5 % of a common power it reads as that power, as the VTX tables and
+    // the transmitter's box say (owner's bench note, 2026-11-29).
+    const niceMw = (mw) => { const c = VTX_MW.find((v) => Math.abs(mw - v) <= v * 0.05); return c || mw; };
+    const mwText = (mw) => niceMw(mw) + " mW" + (niceMw(mw) !== mw ? " (reports " + mw + ")" : "");
     // ---------- switches (Oxipilot ADR-0015, ADR-0017) ----------
     // PX4 / QGroundControl style: each function gets a channel, found by
     // moving the switch ("Detect"); the mode switch has six slots.
@@ -1218,7 +1223,7 @@ window.OxiVehicle = (function () {
       if (m) {
         h += row("Protocol", m[1] === "tramp" ? "IRC Tramp" : "SmartAudio " + m[1].slice(2), "good");
         h += row("Channel now", (m[2] ? m[2] + " · " : "") + m[3] + " MHz");
-        h += row("Power now", m[7] ? "pit mode" : m[4] + " mW (level " + m[5] + " of " + m[6] + ")");
+        h += row("Power now", m[7] ? "pit mode" : (/^\d+$/.test(m[4]) ? mwText(Number(m[4])) : m[4] + " mW") + ", level " + m[5] + " of " + m[6]);
       } else if (/no answer|no SmartAudio answer/.test(line)) {
         h += row("Transmitter", "no answer (not powered, wrong protocol, or not on the VTX port)", "warn");
         h += '<div class="pnote">An analog VTX is usually powered from the battery, not from USB. Its port is chosen in the Ports section (role: VTX), its protocol below.</div>';
@@ -1249,27 +1254,39 @@ window.OxiVehicle = (function () {
         if (bi >= 0) vtxTable.bands[bi].freqs.forEach((f, c) => { if (f > 0) co += '<option value="' + c + '"' + (ci === c ? " selected" : "") + ">" + (c + 1) + " · " + f + " MHz</option>"; });
         h += '<div class="prow"><span>Channel' + star("VTX_CHANNEL") + '</span><select id="vtx-chan"' + (bi < 0 ? " disabled" : "") + ">" + co + "</select></div>";
       }
-      if ("VTX_LEVEL" in params) {
-        const cur = val("VTX_LEVEL");
-        const n = levels.length || vtxTable.labels.length;
-        let po = '<option value="0"' + (cur === 0 ? " selected" : "") + ">By power: at most " + val("VTX_POWER") + " mW</option>";
-        for (let i = 1; i <= Math.max(n, cur); i++) {
-          const mw = levels[i - 1], label = vtxTable.labels[i - 1];
-          po += '<option value="' + i + '"' + (cur === i ? " selected" : "") + ">Level " + i +
-            (mw ? " · " + mw + " mW" : "") + (label && String(mw) !== label ? " (" + esc(label) + ")" : "") + "</option>";
+      // Power (owner's bench note): one "Power" select of the transmitter's
+      // own levels, "Level n · label", the label from the VTX table where it
+      // has one, else the reported power rounded as the box says. The power
+      // limit by mW is only the fallback for a transmitter that reports no
+      // levels.
+      const lvCur = "VTX_LEVEL" in params ? val("VTX_LEVEL") : 0;
+      const levelName = (i) => {
+        const mw = levels[i - 1], label = vtxTable.labels[i - 1];
+        return "Level " + i + (label ? " · " + esc(label) : mw ? " · " + niceMw(mw) + " mW" : "");
+      };
+      if ("VTX_LEVEL" in params && levels.length) {
+        let po = lvCur === 0 ? '<option value="0" selected>Not set: by the power limit, at most ' + niceMw(val("VTX_POWER")) + " mW</option>" : "";
+        for (let i = 1; i <= Math.max(levels.length, lvCur); i++) po += '<option value="' + i + '"' + (lvCur === i ? " selected" : "") + ">" + levelName(i) + "</option>";
+        h += '<div class="prow"><span>Power' + star("VTX_LEVEL") + '</span><select class="livesel" data-name="VTX_LEVEL">' + po + "</select></div>";
+      } else {
+        // Fallback: no levels from the transmitter (yet).
+        // A level already set (or table labels to name levels) keeps the level row.
+        if ("VTX_LEVEL" in params && (vtxTable.labels.length || lvCur > 0)) {
+          let po = '<option value="0"' + (lvCur === 0 ? " selected" : "") + ">By the power limit below</option>";
+          for (let i = 1; i <= Math.max(vtxTable.labels.length, lvCur, 1); i++) po += '<option value="' + i + '"' + (lvCur === i ? " selected" : "") + ">" + levelName(i) + "</option>";
+          h += '<div class="prow"><span>Power level' + star("VTX_LEVEL") + '</span><select class="livesel" data-name="VTX_LEVEL">' + po + "</select></div>";
         }
-        h += '<div class="prow"><span>Power when armed' + star("VTX_LEVEL") + '</span><select class="livesel" data-name="VTX_LEVEL">' + po + "</select></div>";
+        const cur = val("VTX_POWER");
+        let opts = "";
+        for (const mw of VTX_MW.includes(cur) ? VTX_MW : [cur].concat(VTX_MW).sort((x, y) => x - y)) {
+          opts += '<option value="' + mw + '"' + (cur === mw ? " selected" : "") + ">" + mw + " mW</option>";
+        }
+        const withLevel = "VTX_LEVEL" in params && (vtxTable.labels.length || lvCur > 0);
+        h += '<div class="prow"><span>' + (withLevel ? "Power limit" + (lvCur > 0 ? " (not used: a level is set)" : "") : "Power") + star("VTX_POWER") +
+          '</span><select class="livesel" data-name="VTX_POWER"' + (lvCur > 0 ? " disabled" : "") + ">" + opts + "</select></div>";
+        h += '<div class="pnote">The transmitter has not reported its power levels' + (m ? "" : " (it has not answered yet)") +
+          ": the power is set as a limit in mW. Once it reports them, one Power choice of its levels replaces this.</div>";
       }
-      // The transmitter's own levels when it reported them ("vtx levels"),
-      // else the common list: a fixed list offers powers this VTX lacks.
-      const cur = val("VTX_POWER");
-      const choices = levels.length ? levels : VTX_MW;
-      let opts = "";
-      for (const mw of choices.includes(cur) ? choices : [cur].concat(choices).sort((a, b) => a - b)) {
-        opts += '<option value="' + mw + '"' + (cur === mw ? " selected" : "") + ">" + mw + " mW</option>";
-      }
-      h += '<div class="prow"><span>Power limit (by power)' + star("VTX_POWER") + '</span><select class="livesel" data-name="VTX_POWER"' +
-        (val("VTX_LEVEL") > 0 ? " disabled" : "") + ">" + opts + "</select></div>";
       h += '<div class="prow"><span>Lowest power while disarmed' + star("VTX_LOW_DISARM") +
         '</span><label class="mrev"><input type="checkbox" class="livebox" data-name="VTX_LOW_DISARM"' + (val("VTX_LOW_DISARM") ? " checked" : "") + "> on</label></div>";
       if ("VTX_PIT" in params) {
@@ -1283,7 +1300,7 @@ window.OxiVehicle = (function () {
       h += '<div class="porthead"><button class="btn" id="vtx-import">Import a Betaflight VTX table...</button>' +
         '<button class="btn" id="vtx-std"' + (vtxTable === STANDARD_TABLE ? " disabled" : "") + ">Use the standard table</button> <span>" + esc(vtxMsg) + '</span><input type="file" id="vtx-file" accept=".json,application/json" hidden></div>';
       h += '<div class="pnote">Nothing is sent until <i>Save</i>; the vehicle applies saved values at once. <i>Store and restart</i> keeps them (a protocol change needs that restart). ' +
-        "The power levels are the ones the transmitter reports; SmartAudio 1 and 2 have the four classic levels. Pit mode works on SmartAudio 2.1 and Tramp; elsewhere the lowest power is used. " +
+        "The power levels are the ones the transmitter reports, named by the VTX table where it has labels; a reported power within 5 % of a common one (794 mW) is shown as that power (800 mW). SmartAudio 1 and 2 have the four classic levels. Pit mode works on SmartAudio 2.1 and Tramp; elsewhere the lowest power is used. " +
         "A band of the standard table is selected by its channel number (works on transmitters with locked frequencies); any other band by frequency, which some transmitters allow only when unlocked. " +
         "25 mW is the 5.8 GHz limit without a licence in Turkey and the EU; check that the frequency is allowed where you fly.</div>";
       return h;

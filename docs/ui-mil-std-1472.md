@@ -63,6 +63,7 @@ comment and updates its row here.
 | 5.4.7.1 | Values read at 5.8 mrad | fixed | attitude digits at 24 px, gyro values at 18 px, RC values at 16 px mono |
 | 5.2.2.14.1.2 | The primary 3-D presentation is egocentric | meets | the Overview's attitude view starts behind the vehicle (nose away); *Zero yaw* keeps it so, and turns the drawing only |
 | 5.1.2.2.1, 5.2.2.10.4, 5.2.2.14.1.7 | Information grouped by task, headed, with little clutter | fixed | the Overview shows six cards in two rows (attitude, sensors; arming, board and firmware, setup steps); the full checklist and the board / estimator detail are pages of their own; rows that only said "not reported" or "awaiting" are one line naming the firmware gap (`gapRow`, `ui/js/vehicle.js`) |
+| 5.4.6.1, 5.4.6.9 | Short, plain wording; one name per setting | fixed | VTX: one *Power* choice of the transmitter's levels ("Level 5 · 800 mW") instead of *Power when armed* beside *Power limit (by power)*; the mW limit only when the transmitter reports no levels (`vtx`, `ui/js/vehicle.js`) |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems
