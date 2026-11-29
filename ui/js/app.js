@@ -859,6 +859,9 @@
   // port used is chosen again when present, else a newly appeared one.
   let knownPorts = [];
   async function refreshPorts() {
+    // While a flash runs the board is in its bootloader, off its port: the
+    // choice stays on its port and another port is not picked meanwhile.
+    if (firmware.busy()) return;
     const list = await window.OxiBridge.serialPorts();
     const sel = $("source-port");
     if (JSON.stringify(list) === JSON.stringify(knownPorts)) return;
@@ -1037,6 +1040,7 @@
   const SOURCE_SHORT = { mavlink: "UDP", serial: "USB", ble: "BLE" };
   function sourceSummary() {
     const k = $("source-select").value;
+    if (k === "serial" && firmware.busy()) { $("source-sum").textContent = "USB bootloader"; return; }
     const t = k === "serial" ? $("source-port").value : k === "ble" ? ($("source-ble").selectedOptions[0] || {}).text || "" : $("source-addr").value;
     $("source-sum").textContent = SOURCE_SHORT[k] + (t && !/^(no |not |scanning)/.test(t) ? " " + t.split(" · ")[0] : "");
   }
