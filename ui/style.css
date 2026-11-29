@@ -1419,3 +1419,56 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 /* The map's notes clear the flight data block (top left): under the view
    tools and the north mark, on the right. */
 .map-nofix { left: auto; right: var(--sp-3); top: 104px; transform: none; max-width: 40%; }
+
+/* ---------- configurator shell (docs/configurator-design.md, P1) ---------- */
+/* Link strip in the title bar: the source, Connect, the sensor lamps and
+   the arm state, in the same place on every tab (MIL-STD-1472H
+   5.1.2.2.1.5). */
+.linkstrip { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; row-gap: var(--sp-1);
+  margin-left: var(--sp-3); padding: 0 var(--sp-3); border-left: var(--rule) solid var(--line); min-height: 52px; }
+.linkstrip .rbtn { flex-direction: row; height: 40px; gap: 6px; padding: 0 var(--sp-2); font-size: var(--fs-2); }
+.linkstrip .rbtn .ic { width: 18px; height: 18px; }
+.lamps { display: flex; gap: var(--sp-1); flex-wrap: wrap; }
+/* A lamp: word + mark + frame (5.1.3.1.16); 14 px capitals, the 5.4.7.1
+   minimum, as the ribbon labels. */
+.lamp { font-size: var(--fs-1); letter-spacing: .06em; padding: 1px 6px; white-space: nowrap;
+  border: var(--rule) solid var(--text-dim); border-radius: var(--radius); color: var(--text); }
+.lamp.ok { border-color: var(--ok); }
+.lamp.warn { border-color: var(--warn); background: var(--warn-bg); color: var(--warn-fg); }
+.lamp.none { border-style: dashed; color: var(--text-dim); }
+.lamp.old { border-style: dashed; border-color: var(--line); color: var(--text-faint); }
+:root[data-theme="light"] .lamp.ok { border-color: var(--ok-fg); }
+:root[data-theme="light"] .lamp.warn { border-color: var(--warn-fg); }
+#ls-arm { font-size: var(--fs-1); letter-spacing: var(--track-caps); white-space: nowrap; padding: 1px 6px;
+  border: var(--rule) solid var(--line); border-radius: var(--radius); }
+#ls-arm.disarmed { color: var(--text-dim); }
+#ls-arm.stale { color: var(--text-faint); border-style: dashed; }
+#ls-arm.armed { background: var(--warn); color: var(--on-warn); border-color: var(--warn-fg); font-weight: var(--w-strong); }
+#ls-arm.stale-armed { border-style: dashed; }
+@media (max-width: 1365px) { .linkstrip { margin-left: var(--sp-1); padding: 0 var(--sp-1); } }
+/* Grouped SETUP menu: group heads at 20 px over 16 px entries
+   (5.4.1.7.1.1, as the ribbon's group labels). */
+#vehicle-view { grid-template-columns: 250px minmax(0, 1fr); }
+.vnav .vnav-head { font-size: 20px; padding: var(--sp-3) var(--sp-3) var(--sp-1); }
+.vnav button { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+.vnav .mk { font-size: var(--fs-1); color: var(--text-dim); font-weight: normal; white-space: nowrap; }
+.vnav .mk.done { color: var(--ok-fg); }
+.vnav .mk.att { color: var(--warn-fg); }
+/* Page head: the page's name and what it is for. */
+.vsec .phead { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-3) var(--sp-4) 0; }
+.vsec .phead h2 { margin: 0; font-size: var(--fs-4); font-weight: var(--w-label); }
+.vsec .phead p { margin: 0; color: var(--text-dim); }
+/* The link strip takes width in the title bar: the theme button (also in
+   SETTINGS -> THEME) and the brand name give way first, so the bar stays
+   one line at 1440 px. The source pop-up opens over the ribbon, and a
+   message (toast) is drawn over the ribbon, not under it. */
+@media (max-width: 1600px) {
+  .brand-name { display: none; }
+  .theme-toggle { display: none; }
+}
+#titlebar { position: relative; z-index: 35; }
+#toasts { z-index: 36; }
+/* Compact link strip: the words carry the buttons (5.4.1.2), no icons. */
+.linkstrip { gap: var(--sp-1); margin-left: var(--sp-2); padding: 0 var(--sp-2); }
+.linkstrip .rbtn .ic { display: none; }
+.lamp { padding: 1px 4px; letter-spacing: .03em; }

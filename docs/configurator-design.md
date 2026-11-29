@@ -47,15 +47,19 @@ alert area, on every tab:
   bits (B7a). Each lamp uses three codes: a word, a mark and a frame
   (1472H 5.1.3.1.16):
   - `✓` on a solid frame: present and healthy;
-  - `!` on amber, or `✗` on red: present but not healthy;
-  - `–` on a dashed frame: not present.
+  - `!` on amber: present but not healthy (or not enabled); red is kept
+    for warnings that need action now;
+  - `–` on a dashed frame: not present;
+  - `?` on a dim dashed frame: no `SYS_STATUS` in the last 3 s (or none
+    yet: one lamp "SENSORS ?").
+- **Disconnect** while the vehicle is (or was last seen) armed asks first.
 - **Arm state** is the same word as in the status bar (5.7.19.4: duplicated).
 
 ### 1.3 What opens when a vehicle connects
 
 | Vehicle state on connect | Opens | Why |
 |---|---|---|
-| Setup flow not finished for this vehicle | **SETUP → Setup flow**, at the first step not yet done | beginners start with setup |
+| Setup flow not finished for this vehicle | **SETUP → Setup flow**, at the first step not yet done (from P5; until then the next row applies) | beginners start with setup |
 | Setup flow finished, checklist NOT READY | **SETUP → Overview** | it shows what blocks arming |
 | Setup flow finished, checklist READY | stays on the current tab | does not take the view from a pilot |
 | Armed (or last seen armed) | never switches | a tab change in flight would surprise (5.12.3.4.12.1) |
@@ -420,7 +424,7 @@ hold-to-run row for Motor check.
 
 | Phase | Content | Touches |
 |---|---|---|
-| P1 | Shell: grouped page menu with marks, page head, link strip (Connect moves, sensor lamps), start-view rule, SETTINGS choice | `ui/index.html`, `ui/style.css`, `ui/js/app.js` (connect, lamps from `SYS_STATUS`), `ui/js/vehicle.js` (`showSection`, menu), `src-tauri` frame: expose `SYS_STATUS` bits if not yet; `docs/ui.md`, 1472 rows |
+| P1 (built) | Shell: grouped page menu with marks, page head, link strip (Connect moves, sensor lamps), start-view rule, SETTINGS choice | `ui/index.html`, `ui/style.css`, `ui/js/app.js` (connect, lamps from `SYS_STATUS`), `ui/js/vehicle.js` (`showSection`, menu), `src-tauri` frame: expose `SYS_STATUS` bits if not yet; `docs/ui.md`, 1472 rows |
 | P2 | Overview with 3D attitude; Radio channel bars and stick view; Sensors gyro graph | new `ui/js/attitude.js` (reuses `viewport.js` model code), `ui/js/charts.js`, `vehicle.js` |
 | P3 | Motor check page (per-motor slider, hold to run, STOP) split from Actuators | `vehicle.js` / new `ui/js/motorcheck.js`, `ui/js/actuators.js`; back end `motor_test` unchanged |
 | P4 | Safety cards: crash guards, launch and airmode | `vehicle.js`, `ui/js/parammeta.js` (schema 29 snapshot) |

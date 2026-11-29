@@ -120,6 +120,21 @@ pub struct Reported {
     pub home: bool,
     /// The home came from the vehicle's HOME_POSITION (not the first fix).
     pub home_from_vehicle: bool,
+    /// SYS_STATUS arrived: `sensors` holds its sensor bits.
+    pub sensors: bool,
+}
+
+/// The SYS_STATUS sensor bits (`MAV_SYS_STATUS_SENSOR`) as the vehicle last
+/// sent them: present, enabled and healthy. The title bar's sensor lamps
+/// read them (`docs/configurator-design.md` 1.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct SensorBits {
+    /// `onboard_control_sensors_present`.
+    pub present: u32,
+    /// `onboard_control_sensors_enabled`.
+    pub enabled: u32,
+    /// `onboard_control_sensors_health`.
+    pub health: u32,
 }
 
 /// One telemetry frame, sent to the front end at about 30 Hz.
@@ -199,6 +214,11 @@ pub struct TelemetryFrame {
     pub home_lat_1e7: i32,
     /// Home longitude, degrees x 1e7.
     pub home_lon_1e7: i32,
+    /// SYS_STATUS sensor bits (meaningful only with `reported.sensors`).
+    pub sensors: SensorBits,
+    /// When the last SYS_STATUS arrived, on the `time_us` clock (0: none
+    /// yet), so the lamps can be marked old.
+    pub sensors_us: u64,
     /// Which of the fields above the vehicle has reported.
     pub reported: Reported,
 }
@@ -238,6 +258,8 @@ impl TelemetryFrame {
             lon_1e7: 0,
             home_lat_1e7: 0,
             home_lon_1e7: 0,
+            sensors: SensorBits::default(),
+            sensors_us: 0,
             reported: Reported::default(),
         }
     }

@@ -110,7 +110,7 @@ window.OxiBridge = (function () {
       if (at === undefined) return "";
       const near = recentWarnings.filter((w) => Math.abs(w.at - at) <= REASON_WINDOW_MS);
       return near.length ? "the vehicle says: " + near[near.length - 1].text
-        : "the vehicle gave no reason; see the event log and the pre-flight checklist (SETUP → Summary)";
+        : "the vehicle gave no reason; see the event log and the pre-flight checklist (SETUP → Overview)";
     },
 
     // statusCb gets every STATUSTEXT in order ([{time_us, severity, text}]);

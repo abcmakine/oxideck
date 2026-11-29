@@ -75,8 +75,8 @@ use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::telemetry::FlyStatus;
 use crate::telemetry::{
     AckOutcome, Command, CommandResult, ComponentParams, ComponentState, Event, EventKind,
-    FlightMode, FlightPhase, LinkState, MetadataRef, ParamEntry, StatusText, TelemetryFrame,
-    TelemetrySource,
+    FlightMode, FlightPhase, LinkState, MetadataRef, ParamEntry, SensorBits, StatusText,
+    TelemetryFrame, TelemetrySource,
 };
 use crate::traffic::{AdsbReport, AltDatum, OwnShip, TrafficTable};
 use crate::vehicle_logs::{LogClient, LogCommand, LogPhase, LogStatus};
@@ -945,6 +945,13 @@ impl MavlinkState {
                 } else {
                     0.0
                 };
+                f.sensors = SensorBits {
+                    present: s.onboard_control_sensors_present.bits(),
+                    enabled: s.onboard_control_sensors_enabled.bits(),
+                    health: s.onboard_control_sensors_health.bits(),
+                };
+                f.sensors_us = now_us;
+                f.reported.sensors = true;
                 self.preflight.sys_status(
                     now_us,
                     s.onboard_control_sensors_present.bits(),
