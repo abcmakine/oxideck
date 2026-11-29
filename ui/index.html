@@ -26,6 +26,38 @@
       <button class="tab" data-tab="log" title="Look back: flight logs from a file or from the vehicle">ANALYZE</button>
       <button class="tab" data-tab="settings">SETTINGS</button>
     </nav>
+    <!-- Link strip (docs/configurator-design.md 1.2): the connection, the
+         vehicle's sensor lamps and its arm state, on every tab in one place
+         (MIL-STD-1472H 5.1.2.2.1.5). Connect moved here from the FLY
+         ribbon. -->
+    <div id="linkstrip" class="linkstrip">
+      <div class="rpop-wrap">
+      <button class="rbtn" id="btn-source" aria-haspopup="true" aria-expanded="false" title="Data source: MAVLink over UDP, USB / serial or Bluetooth LE, and its port or address"><i class="ic ic-sliders"></i><span id="source-sum">Source</span></button>
+      <div class="rpop" id="source-pop" hidden>
+      <label class="rfield">Source
+        <select id="source-select">
+          <option value="mavlink">MAVLink UDP</option>
+          <option value="serial" selected>MAVLink USB / serial</option>
+          <option value="ble">MAVLink Bluetooth LE</option>
+        </select>
+      </label>
+      <label class="rfield" id="field-ble" hidden>Device
+        <select id="source-ble" title="Bluetooth LE devices that match a device profile; the list scans when Bluetooth LE is chosen and when you open it"><option value="">not scanned</option></select>
+      </label>
+      <label class="rfield" id="field-port">Port
+        <select id="source-port" title="Serial ports on this computer; the list follows plugging and unplugging"></select>
+      </label>
+      <label class="rfield" id="field-addr" hidden>Address
+        <input id="source-addr" value="0.0.0.0:14550" spellcheck="false">
+      </label>
+      </div>
+      </div>
+      <button class="rbtn" id="btn-connect" title="Connect to the selected source"><i class="ic ic-link"></i><span>Connect</span></button>
+      <!-- SYS_STATUS sensor bits: each lamp is a word, a mark and a frame,
+           never colour alone (5.1.3.1.16); filled by app.js `lamps`. -->
+      <span id="lamps" class="lamps" aria-live="polite"></span>
+      <b id="ls-arm" class="stale" title="Arm state, the same as in the status bar">ARM ?</b>
+    </div>
     <div class="title-right">
       <span id="source-badge" class="badge" hidden>BROWSER PREVIEW: no data source</span>
       <!-- Master warning / caution (js/alerts.js): lit while an alert of that
@@ -44,35 +76,6 @@
   <!-- Ribbon: button groups per tab -->
   <section id="ribbon">
     <div class="ribbon-page active" data-page="flight">
-      <div class="rgroup">
-        <div class="rbtns">
-          <!-- The source fields open from one button (they are set once per
-               session), so the FLY ribbon fits a 1280 px window. -->
-          <div class="rpop-wrap">
-          <button class="rbtn" id="btn-source" aria-haspopup="true" aria-expanded="false" title="Data source: MAVLink over UDP, USB / serial or Bluetooth LE, and its port or address"><i class="ic ic-sliders"></i><span id="source-sum">Source</span></button>
-          <div class="rpop" id="source-pop" hidden>
-          <label class="rfield">Source
-            <select id="source-select">
-              <option value="mavlink">MAVLink UDP</option>
-              <option value="serial" selected>MAVLink USB / serial</option>
-              <option value="ble">MAVLink Bluetooth LE</option>
-            </select>
-          </label>
-          <label class="rfield" id="field-ble" hidden>Device
-            <select id="source-ble" title="Bluetooth LE devices that match a device profile; the list scans when Bluetooth LE is chosen and when you open it"><option value="">not scanned</option></select>
-          </label>
-          <label class="rfield" id="field-port">Port
-            <select id="source-port" title="Serial ports on this computer; the list follows plugging and unplugging"></select>
-          </label>
-          <label class="rfield" id="field-addr" hidden>Address
-            <input id="source-addr" value="0.0.0.0:14550" spellcheck="false">
-          </label>
-          </div>
-          </div>
-          <button class="rbtn" id="btn-connect" title="Connect to the selected source"><i class="ic ic-link"></i><span>Connect</span></button>
-        </div>
-        <div class="rlabel">CONNECTION</div>
-      </div>
       <div class="rgroup critical">
         <div class="rbtns">
           <button class="rbtn" id="btn-arm" data-tip="Arm the motors (asks first)"><i class="ic ic-power"></i><span>Arm</span></button>
@@ -349,6 +352,20 @@
         </div>
       </section>
       <section class="card setcard">
+        <div class="panel-head">START VIEW</div>
+        <div class="card-body setfields">
+            <label class="rfield" title="What opens when a vehicle connects (docs/configurator-design.md 1.3)">On connect
+              <select id="opt-startview">
+                <option value="auto">Automatic: SETUP while the checklist is not ready</option>
+                <option value="setup">Always SETUP</option>
+                <option value="stay">Stay on the current tab</option>
+              </select>
+            </label>
+            <button class="btn" id="startview-reset" title="Forget every &quot;Do not show again&quot; choice">Show again for every vehicle</button>
+            <span class="pnote" id="startview-msg" aria-live="polite">Never while the vehicle is armed, and not after you choose a tab yourself.</span>
+        </div>
+      </section>
+      <section class="card setcard">
         <div class="panel-head">MAP</div>
         <div class="card-body setfields">
             <label class="rfield" title="Size limit of the tile cache; tiles in saved offline areas do not count and are never deleted by it">Cache limit, MB
@@ -482,22 +499,32 @@
     <!-- One page at a time, in the order a vehicle is set up: what it is,
          its sensors, the radio and its modes, power, outputs, safety, then
          tuning, video and the full parameter list. -->
+    <!-- Grouped page menu (docs/configurator-design.md 2): group heads 25 %
+         larger than the entries (MIL-STD-1472H 5.4.1.7.1.1); a mark after
+         an entry is a word, never colour alone (5.1.3.1.16), set by
+         vehicle.js `marks`. -->
     <nav id="vnav" class="vnav">
-      <div class="vnav-head">SETUP</div>
-      <button data-sec="summary" class="active">Summary</button>
-      <button data-sec="sensors">Sensors</button>
-      <button data-sec="radio">Radio</button>
+      <div class="vnav-head">START</div>
+      <button data-sec="summary" class="active">Overview<span class="mk" data-mk="summary"></span></button>
+      <div class="vnav-head">HARDWARE</div>
+      <button data-sec="motors">Frame and outputs</button>
+      <button data-sec="sensors">Sensors and calibration<span class="mk" data-mk="sensors"></span></button>
+      <button data-sec="ports">Serial ports</button>
+      <button data-sec="power" disabled title="Later: needs BATTERY_STATUS and current parameters from the vehicle (gap F-8); the BAT_* parameters are in Parameters">Battery<span class="mk">(later)</span></button>
+      <div class="vnav-head">CONTROL</div>
+      <button data-sec="radio">Radio<span class="mk" data-mk="radio"></span></button>
       <button data-sec="modes">Flight modes</button>
-      <button data-sec="power" disabled title="Later: no battery page yet; the BAT_* parameters are in Parameters">Power (later)</button>
-      <button data-sec="motors">Actuators</button>
-      <button data-sec="ports">Ports</button>
       <button data-sec="safety">Safety</button>
+      <div class="vnav-head">TUNE</div>
       <button data-sec="tuning">Tuning</button>
+      <div class="vnav-head">VIDEO</div>
       <button data-sec="vtx">VTX</button>
-      <button data-sec="osd">Video / OSD</button>
+      <button data-sec="osd">OSD layout</button>
+      <div class="vnav-head">ADVANCED</div>
       <button data-sec="params">Parameters</button>
     </nav>
     <div class="vsec" data-sec="summary">
+      <div class="phead"><h2>Overview</h2><p>The vehicle at a glance: board and firmware, what still blocks arming.</p></div>
       <div class="cards">
         <section class="card" id="card-board">
           <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
@@ -522,6 +549,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="ports" hidden>
+      <div class="phead"><h2>Serial ports</h2><p>What each serial port carries: telemetry, receiver, GPS, VTX control.</p></div>
       <div class="cards single">
         <section class="card" id="card-ports">
           <div class="panel-head">PORTS <span class="chip live">SERn_FUNC / SERn_ALLOW</span></div>
@@ -530,6 +558,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="radio" hidden>
+      <div class="phead"><h2>Radio</h2><p>What the receiver sends, live, and how the radio is read.</p></div>
       <div class="cards single">
         <section class="card" id="card-rcproto">
           <div class="panel-head">RECEIVER <span class="chip live">RC_PROTO</span></div>
@@ -546,6 +575,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="modes" hidden>
+      <div class="phead"><h2>Flight modes</h2><p>Which switch arms and which switch positions pick a flight mode.</p></div>
       <div class="cards single">
         <section class="card" id="card-modes">
           <div class="panel-head">SWITCHES AND FLIGHT MODES <span class="chip live">RC_*_CH / RC_MODEn / RC_MAP_*</span></div>
@@ -554,6 +584,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="safety" hidden>
+      <div class="phead"><h2>Safety</h2><p>What the vehicle does when the radio link or the battery fails.</p></div>
       <div class="cards single">
         <section class="card" id="card-failsafe">
           <div class="panel-head">FAILSAFE CHAIN <span class="chip part">PARAMETERS ONLY</span></div>
@@ -562,6 +593,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="sensors" hidden>
+      <div class="phead"><h2>Sensors and calibration</h2><p>Calibrate the gyro and accelerometer, and set the board alignment.</p></div>
       <div class="cards single">
         <section class="card" id="card-accel">
           <div class="panel-head">ACCELEROMETER CALIBRATION <span class="chip live">ACC_OFF_* / ACC_SCALE_* / PREFLIGHT_CALIBRATION</span></div>
@@ -578,6 +610,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="vtx" hidden>
+      <div class="phead"><h2>VTX</h2><p>The video transmitter's band, channel and power.</p></div>
       <div class="cards single">
         <section class="card" id="card-vtx">
           <div class="panel-head">VIDEO TRANSMITTER <span class="chip live">VTX_*</span></div>
@@ -586,6 +619,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="osd" hidden>
+      <div class="phead"><h2>OSD layout</h2><p>Place what the goggles show. Changes reach the goggles after Save.</p></div>
       <div class="cards osdcards">
         <section class="card" id="card-osd">
           <div class="panel-head">VIDEO / OSD <span class="chip live">COMPONENT 157 · OSD_*</span></div>
@@ -594,6 +628,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="motors" hidden>
+      <div class="phead"><h2>Frame and outputs</h2><p>The frame, which output drives which motor, and the motor test.</p></div>
       <div class="cards single">
         <section class="card" id="card-motors">
           <div class="panel-head">ACTUATORS <span class="chip live">COMPONENT_METADATA / OUTn_FUNC / MOT_REV / DO_MOTOR_TEST</span></div>
@@ -602,6 +637,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="tuning" hidden>
+      <div class="phead"><h2>Tuning</h2><p>The gains to look at if the base values do not fly well.</p></div>
       <div class="cards single">
         <section class="card" id="card-tuning">
           <div class="panel-head">TUNING <span class="chip live">RATE_* / GYRO_*LPF_HZ / THR_HOVER</span></div>
@@ -610,6 +646,7 @@
       </div>
     </div>
     <div class="vsec" data-sec="params" hidden>
+      <div class="phead"><h2>Parameters</h2><p>Every vehicle parameter: search, edit, save.</p></div>
       <div class="cards single">
         <section class="card" id="card-params">
           <div class="panel-head">PARAMETERS <span class="chip live">PARAM_VALUE / PARAM_SET</span></div>
@@ -741,6 +778,7 @@
       <div class="panel-head">ABBREVIATIONS <button class="mo-x" id="abbrev-close" title="Close (Escape)">✕</button></div>
       <div class="dlg-body abbrev">
         <dl>
+          <dt>ACC</dt><dd>Accelerometer</dd>
           <dt>ADS-B</dt><dd>Automatic Dependent Surveillance-Broadcast: aircraft that report their own position</dd>
           <dt>AGL</dt><dd>Above ground level (from the terrain model)</dd>
           <dt>ALT (HOME)</dt><dd>Altitude above the home point</dd>
@@ -756,6 +794,7 @@
           <dt>EXPO</dt><dd>Exponential: how much softer the sticks are near centre</dd>
           <dt>GCS</dt><dd>Ground control station: this program</dd>
           <dt>GNSS</dt><dd>Global navigation satellite system (GPS and others)</dd>
+          <dt>GYRO</dt><dd>Gyroscope: the rotation rates</dd>
           <dt>G/S</dt><dd>Ground speed</dd>
           <dt>HDG</dt><dd>Heading, degrees clockwise from north</dd>
           <dt>ICAO</dt><dd>An aircraft's 24-bit address, as its transponder sends it (traffic)</dd>

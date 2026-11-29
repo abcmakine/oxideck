@@ -442,7 +442,7 @@ The stub does not answer `fly_status`, `traffic_settings`, `map_*`, the
 log commands or `ble_scan`: they come back as "stub: no command ..." (the
 map then has no tiles, Take off says `TKO_ALT_MAX` is not read). Open
 `index.html#setup/osd` or `index.html#setup/sensors` (Board alignment) and
-press *Connect* first (or connect from the FLY ribbon). Turn the sound off
+press *Connect* first (title bar). Turn the sound off
 in a test page (`OxiSound.set({ on: false, voice: false })`); a raised
 warning still sounds until it is acknowledged.
 
@@ -468,7 +468,7 @@ Loading it without touching the repository:
 3. Serve the folder (`python -m http.server 8799 --bind 127.0.0.1` in it)
    and open `http://127.0.0.1:8799/index.html#setup`. Opening the file
    directly also works in a normal browser.
-4. Press *Connect* (FLY ribbon) so the stub reports a source.
+4. Press *Connect* (title bar) so the stub reports a source.
 
 With a browser driver, inject the same code as an init script instead
 (Playwright `page.addInitScript`), which runs before the page's scripts.

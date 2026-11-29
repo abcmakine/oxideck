@@ -170,6 +170,7 @@ the same state at the bottom.
 ```
 #titlebar  .tab[data-tab]          SETUP | PLAN | FLY | ANALYZE | SETTINGS
            (data-tab values)       vehicle | mission | flight | log | settings
+           #linkstrip              source, Connect, sensor lamps, arm state (every tab)
 #ribbon    .ribbon-page[data-page] one ribbon per tab
 main.view[data-view]               #vehicle-view | #mission-view | #workspace (flight) | #log-view
 main.view[data-view]               ... | #settings-view (settings)
@@ -189,6 +190,52 @@ and the arrangement did ([restructure-2026-11.md](restructure-2026-11.md)).
 SETTINGS has its own page (`#settings-view`, one card per group; its
 ribbon only says what the page is). Entering FLY passes `mission.route()` to the 3D
 view; entering PLAN or SETUP calls that module's `shown()`.
+
+### Link strip
+
+`#linkstrip` in the title bar, on every tab
+([configurator-design.md](configurator-design.md) 1.2; moved from the FLY
+ribbon's CONNECTION group): `#btn-source` with its `#source-pop` and
+`#btn-connect` (the ids and handlers did not change), `#lamps` and
+`#ls-arm`.
+
+- **Sensor lamps** (`lamps(f)` in `app.js`, `LAMPS`): GYRO 0x1, ACC 0x2,
+  MAG 0x4, BARO 0x8, GNSS 0x20, RC 0x10000, BATT 0x2000000 of the frame's
+  `sensors` (SYS_STATUS, [contract.md](contract.md)). `✓` (`.lamp.ok`):
+  present, enabled and healthy; `!` (`.lamp.warn`, amber): present but not
+  healthy or not enabled; `–` (`.lamp.none`, dashed): not present; `?`
+  (`.lamp.old`): no SYS_STATUS for `LAMP_OLD_US` (3 s), or a single
+  "SENSORS ?" before the first one. Hidden with no source. The tooltip
+  names the sensor and the state.
+- **Arm state** (`#ls-arm`): the status bar's word and class, repeated.
+- **Disconnect** while the vehicle is (or was last seen) armed opens the
+  critical dialog ("DISCONNECT WHILE ARMED") first.
+- At 1600 px and narrower the brand name and the theme button (also in
+  SETTINGS → THEME) give way, so the bar stays one line at 1440 px. The
+  title bar sits above the ribbon (`z-index` 35), so the source pop-up and
+  the messages (`#toasts`) are drawn over it.
+
+### Start view on connect
+
+`startView(f)` in `app.js` ([configurator-design.md](configurator-design.md)
+1.3). The first live frame of a source arms it once (`startArmed`); a link
+that drops and comes back (a restart after a Save) does not. It waits for
+the full parameter list and the vehicle's firmware line
+(`vehicle.identity()`, at most `START_WAIT_MS` = 25 s). Then, by SETTINGS →
+START VIEW (`#opt-startview`, `localStorage` `oxideck.startView`):
+
+- *Automatic* (default): asks `preflight`; when the checklist is not
+  ready, opens SETUP → Overview (unless SETUP is already shown) and a
+  sticky message with *Do not show again*, which adds the vehicle's key
+  (its firmware stamp line, or "unknown vehicle") to
+  `oxideck.startView.hidden` (last 50 kept). *Show again for every vehicle*
+  (`#startview-reset`) empties that list.
+- *Always SETUP*: opens SETUP → Overview without asking.
+- *Stay*: never.
+
+Never while the vehicle is or was last seen armed, and never once the
+operator has pressed a tab since the link came up (`startToken`). The
+Setup flow takes the Overview's place when it exists (P5).
 
 Deep links: `index.html#setup`, `#setup/<page>` (for example
 `#setup/osd` or `#setup/safety`; `vehicle.show(name)`), `#plan`,
@@ -241,7 +288,8 @@ sideways scrolling:
 
 ### FLY
 
-- **Ribbon:** CONNECTION (`#source-select` `mavlink` / `serial` / `ble`,
+- **Ribbon:** (the source and Connect are in the [link strip](#link-strip)
+  since P1: `#source-select` `mavlink` / `serial` / `ble`,
   which follow the link in use: `syncLink()` asks the back end
   (`link_info`, `Hub::link_choice`) whenever the frame's source changes,
   so a connection made at start-up with `OXIDECK_SOURCE` shows its kind
@@ -249,7 +297,7 @@ sideways scrolling:
   COM7") like one made by hand;
   `#source-port`, `#source-addr` or `#source-ble` (Bluetooth LE: the
   Device list; there is no Scan button), all in the `#source-pop` pop-up
-  of `#btn-source`, and `#btn-connect`), MOTORS (`#btn-arm`
+  of `#btn-source`, and `#btn-connect`); MOTORS (`#btn-arm`
   behind the critical dialog, `#btn-disarm`), ACTIONS
   (`#btn-takeoff`, `#btn-land`), MODE (`#mode-buttons .rbtn[data-mode]`,
   the value is the FlightMode serde name: `Stabilize`, `AltHold`,
@@ -283,7 +331,7 @@ sideways scrolling:
   holds such an answer 250 ms for a line that follows the ACK, and
   `OxiBridge.refusalReason(err)` returns the last one within 1 s of the
   answer ("the vehicle says: ..."), else "the vehicle gave no reason; see
-  the event log and the pre-flight checklist (SETUP → Summary)".
+  the event log and the pre-flight checklist (SETUP → Overview)".
   **STOP MOTORS** (`#btn-stop`, in the emergency group `#emerg`, bottom
   right, away from Arm and Disarm; solid red, white text) is guarded but fast:
   press and hold 0.6 s, a fill shows the progress, and releasing earlier
@@ -439,7 +487,8 @@ delegated `document` click for `#lv-open-saved` in Logs on the vehicle.
 ### SETTINGS
 
 A page of its own (`#settings-view`): one card per group, the fields of
-each in a wrapping row (`.setfields`); the ids did not change. THEME: *System / Dark / Light* (`#opt-theme`) and the accent (`#opt-accent`:
+each in a wrapping row (`.setfields`); the ids did not change. START VIEW: what opens when a vehicle connects
+([start view](#start-view-on-connect)). THEME: *System / Dark / Light* (`#opt-theme`) and the accent (`#opt-accent`:
 standard or blue; orange went with the 2026-11 themes because amber means
 caution), both stored by `js/theme.js`; the MAP group
 (`ui/js/mapsettings.js`): cache limit, refresh age and *Use the network*
@@ -464,9 +513,20 @@ is written beside it in `traffic.rs` (`AlertSettings`).
 
 ### SETUP
 
-A menu (`#vnav button[data-sec]`), in the order a vehicle is set up:
-Summary, Sensors, Radio, Flight modes, Power (disabled, later), Actuators,
-Ports, Safety, Tuning, VTX, Video / OSD, Parameters. It shows one
+A grouped menu (`#vnav button[data-sec]`, group heads `.vnav-head` at
+20 px over the 16 px entries; [configurator-design.md](configurator-design.md) 2):
+START Overview (`summary`) · HARDWARE Frame and outputs (`motors`), Sensors
+and calibration (`sensors`), Serial ports (`ports`), Battery (`power`,
+disabled, later) · CONTROL Radio, Flight modes (`modes`), Safety · TUNE
+Tuning · VIDEO VTX, OSD layout (`osd`) · ADVANCED Parameters (`params`).
+The section ids kept their old values. A mark after an entry
+(`.mk[data-mk]`, `marks()` in `vehicle.js`, redrawn with the cards) says
+`✓` done or `! check` where the state is known: Overview from the
+pre-flight checklist (now polled every 500 ms on any SETUP page, not
+only on Overview), Sensors and calibration from `ACC_OFF_*` / `ACC_SCALE_*`
+(all at 0 / 1: not calibrated), Radio from RC frames; no mark when not
+known. Each section starts with a page head (`.phead`: its name and one
+line on what it is for). It shows one
 `.vsec[data-sec]` at a time
 (`showSection`, remembered in `localStorage` `oxideck.vehicle.section`).
 Each section holds cards: `<section class="card">` with a header (a chip
@@ -488,7 +548,7 @@ and two disabled buttons (Reboot, Flash).
 flow of every editing card, described in
 [Parameter writes from the cards](#live-parameter-writes).
 
-### Summary
+### Overview (section `summary`)
 
 | Card (body id, function) | Shows | Uses |
 |---|---|---|

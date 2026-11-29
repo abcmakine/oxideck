@@ -45,6 +45,19 @@ comment and updates its row here.
 | 5.7.3 (two senses) | Warnings are both seen and heard | meets | the alert area with MASTER WARNING/CAUTION, plus the tone and speech (since the themes PR) |
 | 5.1.1 (critical controls guarded) | A critical control cannot be used by accident | meets | arming and stop motors go through a confirmation dialog (since the themes PR) |
 
+### Configurator shell (P1, [configurator-design.md](configurator-design.md))
+
+| Paragraph | Requirement (paraphrase) | Status | Where |
+|---|---|---|---|
+| 5.1.2.2.1.5 | Recurring groups are in the same place on every screen | fixed | the link strip (source, Connect, sensor lamps, arm state) in the title bar on every tab, moved from the FLY ribbon (`#linkstrip`, `ui/index.html`) |
+| 5.1.3.1.16 | Colour coding is redundant to another code | fixed | each sensor lamp is a word, a mark (✓ ! – ?) and a frame (solid, amber, dashed); menu marks are the words "✓" and "! check" (`lamps`, `ui/js/app.js`; `marks`, `ui/js/vehicle.js`) |
+| 5.12.3.4.15.1 | Missing, old or unreliable data is marked | fixed | lamps turn to "?" on a dim dashed frame when the last SYS_STATUS is older than 3 s; "SENSORS ?" before the first one (`LAMP_OLD_US`) |
+| 5.7.19.4 | Safety-critical displays are duplicated | fixed | the arm state is in the link strip as well as the status bar and the PFD block (`#ls-arm`) |
+| 5.7.19.3.1 | A hazardous function needs two or more distinct actions | fixed | Disconnect while the vehicle is (or was last seen) armed opens the critical dialog first (`btn-connect`, `ui/js/app.js`) |
+| 5.12.3.4.12.1 | A view change the operator did not make is not forced in flight | fixed | the start view (SETUP → Overview on connect) never switches while the vehicle is or was last seen armed, nor after the operator pressed a tab (`startView`, `ui/js/app.js`) |
+| 5.1.3.11.1.2 | Every entry is visibly accepted | fixed | SETTINGS → START VIEW says "saved"; *Do not show again* answers that SETUP will not open by itself and where to turn it back on |
+| 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
+
 ### 5.12 Remote and automated systems
 
 | Paragraph | Requirement (paraphrase) | Status | Where |
@@ -84,7 +97,7 @@ comment and updates its row here.
 | Paragraph | Requirement (paraphrase) | Status | Where |
 |---|---|---|---|
 | 5.4.1.2, 5.4.1.5 | Every control is labeled with what it does | meets | ribbon buttons carry a verb or the mode name, with a tooltip for the details |
-| 5.4.1.7.1.1, 5.4.1.7.2 | Group labels are about 25 % larger than the labels of the controls in them | fixed | ribbon group labels (CONNECTION, MOTORS, MODE ...) at 20 px over the 16 px button labels (`.rlabel` in `ui/style.css`); they were the same size |
+| 5.4.1.7.1.1, 5.4.1.7.2 | Group labels are about 25 % larger than the labels of the controls in them | fixed | SETUP menu group heads (START, HARDWARE ...) at 20 px over the 16 px entries (`.vnav .vnav-head`, configurator P1); ribbon group labels (CONNECTION, now the link strip, MOTORS, MODE ...) at 20 px over the 16 px button labels (`.rlabel` in `ui/style.css`); they were the same size |
 | 5.4.2.1, 5.4.2.4 | Labels sit in the same place relative to their item, close to it | meets | ribbon group label under each group; field labels above their field; panel heads above their panel |
 | 5.4.3.8, 5.4.3.9 | Adjacent labels are kept apart; grouped controls are labeled as a group | meets | ribbon groups are separated by rules; the critical groups are boxed |
 | 5.4.4.1 | Labels read horizontally | meets | no vertical text |
@@ -142,7 +155,7 @@ the UI's, and are not listed.
 | 5.1.2.1.6.7 | A long process can be aborted | meets | Cancel for the log download, the offline download (`#mo-cancel`) and board alignment (`ba-cancel`, `ui/js/boardalign.js`); the parameter load cannot be cancelled, it is what makes commands safe to send |
 | 5.1.2.1.6.9 | When not yet available after start, say so and block input | meets | the UI is usable at once; with no vehicle, "No live link" and greyed instruments (`ui/js/app.js`) |
 | 5.1.2.1.6.10 | Confirming an input does not remove the displayed data | meets | the confirmation dialog lists the vehicle state and leaves the view under it (`ui/js/dialog.js`) |
-| 5.1.2.1.6.11, 5.1.2.1.7.8 | A refused input says why and what to do | fixed | refusals made before sending already said both (rows 5.7.19.5.4); a refusal by the vehicle now carries the vehicle's own reason, its last STATUSTEXT of severity warning or worse within 1 s of the COMMAND_ACK ("refused: denied by the vehicle; the vehicle says: ..."), or, when it sent none, "the vehicle gave no reason; see the event log and the pre-flight checklist (SETUP → Summary)" (`refusalReason`, `ui/js/bridge.js`; `send`, `ui/js/app.js`) |
+| 5.1.2.1.6.11, 5.1.2.1.7.8 | A refused input says why and what to do | fixed | refusals made before sending already said both (rows 5.7.19.5.4); a refusal by the vehicle now carries the vehicle's own reason, its last STATUSTEXT of severity warning or worse within 1 s of the COMMAND_ACK ("refused: denied by the vehicle; the vehicle says: ..."), or, when it sent none, "the vehicle gave no reason; see the event log and the pre-flight checklist (SETUP → Overview)" (`refusalReason`, `ui/js/bridge.js`; `send`, `ui/js/app.js`) |
 | 5.1.2.1.6.12 | A selected option or item is highlighted | meets | `.rbtn.active`, `.node.sel`, `.mlist li.sel`, `.lgrow.sel`, `.osd-el.sel` (`ui/style.css`); an open panel's button is outlined (`[aria-expanded="true"]`) |
 | 5.1.2.1.6.13 | The outcome of a finished or aborted process is shown with what to do next | meets | log "Saved to" with Show in folder / Open in the viewer (`ui/js/vehicle.js`); offline Done / Cancelled / Stopped with counts (`ui/js/map.js`) |
 | 5.1.2.1.6.14, 5.1.2.1.6.15 | Feedback needs no code sheet and avoids abbreviations | meets | MAV_RESULT codes are turned into words (`WHY`, `ui/js/bridge.js`) |

@@ -1435,6 +1435,27 @@ window.OxiVehicle = (function () {
       put("vh-est", estimator());
       put("vh-events", coreEvents());
       put("vh-compliance", compliance());
+      marks();
+    }
+
+    // Menu marks (docs/configurator-design.md 1.4): a word after the entry,
+    // never colour alone (MIL-STD-1472H 5.1.3.1.16). Only where the state
+    // is known; otherwise no mark (not "done").
+    const MARK = { done: ["✓", "done", "Done"], att: ["! check", "att", "Needs attention"] };
+    function marks() {
+      const want = {};
+      if (checklist && linked()) want.summary = checklist.ready ? "done" : checklist.state === "NotReady" ? "att" : "";
+      if ("ACC_OFF_X" in params) {
+        const raw = ["X", "Y", "Z"].every((a) => params["ACC_OFF_" + a] === 0 && params["ACC_SCALE_" + a] === 1);
+        want.sensors = raw ? "att" : "done";
+      }
+      if (frame && linked() && frame.reported && frame.reported.rc) want.radio = frame.rc_count > 0 ? "done" : "att";
+      for (const el of document.querySelectorAll("#vnav .mk[data-mk]")) {
+        const m = MARK[want[el.dataset.mk] || ""];
+        el.textContent = m ? m[0] : "";
+        el.className = "mk" + (m ? " " + m[1] : "");
+        el.title = m ? m[2] : "";
+      }
     }
 
     // ---------- flight logs on the vehicle (MAVLink LOG_*) ----------
@@ -1511,7 +1532,8 @@ window.OxiVehicle = (function () {
       if (logsShown()) pollLogs();
     }, 250);
     setInterval(async () => {
-      if (document.getElementById("vehicle-view").hidden || section !== "summary") return;
+      // The whole SETUP tab polls: the Overview mark in the menu shows it too.
+      if (document.getElementById("vehicle-view").hidden) return;
       const c = await window.OxiBridge.preflight();
       if (JSON.stringify(c) !== JSON.stringify(checklist)) { checklist = c; key = ""; render(); }
     }, 500);
@@ -1752,6 +1774,11 @@ window.OxiVehicle = (function () {
       leaveOk,
       // Opens a section by name (deep link #vehicle/<section>).
       show(name) { showSection(name); },
+      // The vehicle as far as OxiDeck can tell it apart today: its firmware
+      // stamp line ("" until it arrives). AUTOPILOT_VERSION's UID replaces
+      // it once the firmware sends one (gap F-2).
+      identity() { return lines.firmware || ""; },
+      section() { return section; },
     };
   }
 

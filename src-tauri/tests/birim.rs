@@ -329,6 +329,32 @@ mod mavlink_link {
     }
 
     #[test]
+    fn sys_status_sensor_bits_reach_the_frame_for_the_title_bar_lamps() {
+        use mavlink::dialects::common::MavSysStatusSensor as S;
+        let mut s = MavlinkState::new();
+        assert!(!s.frame().reported.sensors);
+        let present = S::MAV_SYS_STATUS_SENSOR_3D_GYRO | S::MAV_SYS_STATUS_SENSOR_3D_ACCEL;
+        let bytes = vehicle_frame(&MavMessage::SYS_STATUS(SYS_STATUS_DATA {
+            voltage_battery: u16::MAX,
+            battery_remaining: -1,
+            onboard_control_sensors_present: present,
+            onboard_control_sensors_enabled: present,
+            onboard_control_sensors_health: S::MAV_SYS_STATUS_SENSOR_3D_GYRO,
+            ..SYS_STATUS_DATA::DEFAULT
+        }));
+        assert_eq!(s.apply_datagram(42, &bytes), 1);
+        let f = s.frame();
+        assert!(f.reported.sensors);
+        assert_eq!(f.sensors_us, 42);
+        assert_eq!(
+            (f.sensors.present, f.sensors.enabled, f.sensors.health),
+            (0x3, 0x3, 0x1)
+        );
+        // No battery in this SYS_STATUS: the lamps do not make one up.
+        assert!(!f.reported.battery);
+    }
+
+    #[test]
     fn several_messages_in_one_datagram_are_applied_to_the_frame() {
         let mut bytes = vehicle_frame(&armed_heartbeat(3));
         bytes.extend(vehicle_frame(&MavMessage::ATTITUDE(ATTITUDE_DATA {

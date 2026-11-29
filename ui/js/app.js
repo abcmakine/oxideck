@@ -26,6 +26,8 @@
   const events = [];
   let live = true, cursor = -1, selection = "vehicle";
   let rateCount = 0, lastFrame = null;
+  // Start view on connect (startView, below).
+  let startPending = null, startBusy = false, startArmed = false, startToken = 0;
   // The arm state last seen on a live link (kept while the link is lost:
   // "armed, then silent" still counts as armed) and when data last came.
   let armedLatch = false, lastLiveMs = 0;
@@ -135,6 +137,43 @@
       state === "Connected" ? "Connected" : state === "none" ? "Connect" : "Waiting";
     b.title = state === "Connected" ? "Vehicle data is flowing; click to disconnect"
       : state === "none" ? "Connect to the selected source" : "Port open, no vehicle data yet; click to disconnect";
+  }
+
+  // Sensor lamps in the title bar's link strip, from the vehicle's
+  // SYS_STATUS bits (docs/configurator-design.md 1.2). Each lamp is a word,
+  // a mark and a frame (MIL-STD-1472H 5.1.3.1.16): "✓" solid frame present
+  // and healthy, "!" amber present but not healthy, "–" dashed not present,
+  // "?" dashed and dim when the bits are older than LAMP_OLD_US or missing
+  // (5.12.3.4.15.1). Bits as Oxipilot sends them (book, SYS_STATUS B7a).
+  const LAMPS = [
+    ["GYRO", 0x1, "gyroscope"], ["ACC", 0x2, "accelerometer"], ["MAG", 0x4, "compass"],
+    ["BARO", 0x8, "barometer"], ["GNSS", 0x20, "GNSS receiver"], ["RC", 0x10000, "RC receiver"],
+    ["BATT", 0x2000000, "battery (healthy: not under BAT_WARN_V per cell)"],
+  ];
+  const LAMP_OLD_US = 3e6;
+  let lampKey = "";
+  function lamps(f) {
+    const box = $("lamps");
+    const open = !!f && f.source !== "none";
+    const fresh = isLive(f) && rep(f, "sensors") && f.time_us - f.sensors_us <= LAMP_OLD_US;
+    const k = !open ? "" : !fresh ? (rep(f, "sensors") ? "old" : "none") : [f.sensors.present, f.sensors.enabled, f.sensors.health].join();
+    if (k === lampKey) return;
+    lampKey = k;
+    box.hidden = !open;
+    if (!open) { box.innerHTML = ""; return; }
+    if (k === "none") {
+      box.innerHTML = '<span class="lamp old" title="The vehicle has sent no SYS_STATUS yet, so its sensors are not known">SENSORS ?</span>';
+      return;
+    }
+    box.innerHTML = LAMPS.map(([w, bit, name]) => {
+      if (!fresh) return '<span class="lamp old" title="' + name + ': no current SYS_STATUS from the vehicle">' + w + " ?</span>";
+      const s = f.sensors;
+      if (!(s.present & bit)) return '<span class="lamp none" title="' + name + ': not present on this vehicle">' + w + " &#8211;</span>";
+      const ok = (s.health & bit) && (s.enabled & bit);
+      return ok ? '<span class="lamp ok" title="' + name + ': present and healthy">' + w + " &#10003;</span>"
+        : '<span class="lamp warn" title="' + name + (s.enabled & bit ? ": present, not healthy" : ": present, not enabled") +
+          '. See SETUP → Overview">' + w + " !</span>";
+    }).join("");
   }
 
   // Alerts that need action, for the alert area in the header
@@ -360,6 +399,12 @@
     arm.textContent = lastArmed ? "ARMED?" : !lon ? "ARM ?" : lf.armed ? "ARMED" : "DISARMED";
     arm.className = lastArmed ? "armed stale-armed" : !lon ? "stale" : lf.armed ? "armed" : "disarmed";
     arm.title = lon ? "" : "No vehicle data: the last known state is not shown";
+    // The link strip repeats the arm state (MIL-STD-1472H 5.7.19.4: shown twice).
+    const la = $("ls-arm");
+    la.textContent = arm.textContent;
+    la.className = arm.className;
+    la.hidden = lf.source === "none";
+    lamps(lf);
     // Primary flight data block (top left of the view): mode, arm, battery, link.
     $("pfd-mode").textContent = $("sb-mode").textContent;
     const pa = $("pfd-arm");
@@ -450,12 +495,16 @@
       history.length = 0; view.clearTrail(); mapView.clearTrail(); setLive(true);
     }
     const sourceChanged = !lastFrame || f.source !== lastFrame.source;
-    if (sourceChanged) { armedLatch = false; lastLiveMs = 0; }
+    if (sourceChanged) { armedLatch = false; lastLiveMs = 0; startPending = null; startArmed = false; }
+    // The first live frame of a source arms the start-view rule, once: a
+    // link that drops and comes back (a restart after Save) does not.
+    if (isLive(f) && !startArmed) { startArmed = true; startPending = performance.now(); }
     if (isLive(f)) { armedLatch = f.armed; lastLiveMs = performance.now(); }
     modeWatch(f, sourceChanged);
     lastFrame = f;
     if (sourceChanged) syncLink();
     showLink(f);
+    startView(f);
     history.push(f);
     if (history.length > HISTORY_MAX) { history.shift(); if (cursor > 0) cursor--; }
     rateCount++;
@@ -491,9 +540,62 @@
   for (const t of document.querySelectorAll(".tab")) {
     t.addEventListener("click", async () => {
       if ($("app").dataset.view === "vehicle" && t.dataset.tab !== "vehicle" && !(await vehicle.leaveOk())) return;
+      startPending = null; startToken++;
       selectTab(t.dataset.tab);
     });
   }
+
+  // ---------- start view on connect (docs/configurator-design.md 1.3) ----------
+  // Once a link opens and the parameters are in, SETUP -> Overview opens by
+  // itself when the pre-flight checklist is not ready, unless the operator
+  // has chosen a tab since connecting, the vehicle is (or was last seen)
+  // armed (5.12.3.4.12.1: no view change in flight), or "Do not show
+  // again" was chosen for this vehicle. SETTINGS -> START VIEW: Automatic
+  // (this rule), SETUP (always), Stay (never). The Setup flow (P5) takes
+  // the Overview's place here once it exists.
+  const START_KEY = "oxideck.startView", HIDE_KEY = "oxideck.startView.hidden";
+  const START_WAIT_MS = 25000;   // longest wait for the firmware line (20 s rotation)
+  const startMode = () => { try { return localStorage.getItem(START_KEY) || "auto"; } catch (e) { return "auto"; } };
+  function hiddenVehicles() {
+    try { return JSON.parse(localStorage.getItem(HIDE_KEY) || "[]"); } catch (e) { return []; }
+  }
+  async function startView(f) {
+    if (!isLive(f)) return;
+    if (startPending === null) return;
+    if (startBusy) return;
+    if (f.params_total === 0 || f.params_received < f.params_total) return;
+    const id = vehicle.identity();
+    if (!id && performance.now() - startPending < START_WAIT_MS) return;
+    startPending = null;
+    const mode = startMode();
+    if (mode === "stay" || armedLatch || f.armed) return;
+    const key = id || "unknown vehicle";
+    if (mode === "auto" && hiddenVehicles().includes(key)) return;
+    const tok = startToken;
+    startBusy = true;
+    const c = mode === "auto" ? await window.OxiBridge.preflight() : null;
+    startBusy = false;
+    if (mode === "auto" && (!c || c.ready)) return;
+    if (tok !== startToken || armedLatch) return;   // the operator chose a tab meanwhile
+    if ($("app").dataset.view !== "vehicle") { selectTab("vehicle"); vehicle.show("summary"); }
+    if (mode !== "auto") return;
+    toast("SETUP opened: the pre-flight checklist is not ready", "", {
+      sticky: true, key: "start-view",
+      actions: [["Do not show again", () => {
+        const list = hiddenVehicles();
+        if (!list.includes(key)) list.push(key);
+        store(HIDE_KEY, JSON.stringify(list.slice(-50)));
+        toast("SETUP will not open by itself for this vehicle; SETTINGS → START VIEW turns it back on", "");
+      }, "Remembered for this vehicle (its firmware stamp)"]],
+    });
+  }
+  const optStart = $("opt-startview");
+  optStart.value = startMode();
+  optStart.addEventListener("change", () => { store(START_KEY, optStart.value); $("startview-msg").textContent = "saved"; });
+  $("startview-reset").addEventListener("click", () => {
+    store(HIDE_KEY, "[]");
+    $("startview-msg").textContent = "SETUP opens by itself again for every vehicle";
+  });
 
   // A mode change the operator did not command here (a failsafe, the RC
   // switch, the vehicle's own logic) is said as an advisory until it is
@@ -605,7 +707,17 @@
       x.textContent = "Dismiss";
       x.title = "Dismiss this message (the event log keeps it)";
       x.addEventListener("click", () => t.remove());
-      t.append(span, x);
+      t.append(span);
+      // Extra choices on a sticky message: [[label, onClick, title]].
+      for (const [label, fn, title] of o.actions || []) {
+        const b = document.createElement("button");
+        b.className = "toast-x";
+        b.textContent = label;
+        if (title) b.title = title;
+        b.addEventListener("click", () => { t.remove(); fn(); });
+        t.append(b);
+      }
+      t.append(x);
     } else {
       t.textContent = text;
       setTimeout(() => t.remove(), TOAST_MS);
@@ -695,6 +807,14 @@
   $("btn-connect").addEventListener("click", async () => {
     // Connected or waiting: the button closes the link (releases the port).
     const open = lastFrame && lastFrame.source !== "none";
+    // Closing the link of a vehicle seen armed asks first (MIL-STD-1472H
+    // 5.7.19.3.1): its failsafe takes over once the GCS heartbeat stops.
+    if (open && armedLatch && window.OxiDialog) {
+      const ok = await window.OxiDialog.confirm({ title: "DISCONNECT WHILE ARMED", danger: true, confirm: "DISCONNECT",
+        text: "The vehicle is (or was last seen) armed. Once the link closes OxiDeck no longer sees it and its heartbeat stops: a vehicle without RC (RC_NEED 0) lands by itself after 3 s.",
+        rows: stateRows() });
+      if (!ok) return;
+    }
     const kind = open ? "none" : $("source-select").value;
     const addr = kind === "serial" ? $("source-port").value
       : kind === "ble" ? $("source-ble").value : $("source-addr").value.trim();
