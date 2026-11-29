@@ -518,7 +518,7 @@ is written beside it in `traffic.rs` (`AlertSettings`).
 
 A grouped menu (`#vnav button[data-sec]`, group heads `.vnav-head` at
 20 px over the 16 px entries; [configurator-design.md](configurator-design.md) 2):
-START Overview (`summary`), Pre-flight checklist (`checklist`) · HARDWARE Firmware (`firmware`), Frame and outputs (`motors`), Sensors
+START Overview (`summary`), Pre-flight checklist (`checklist`) · HARDWARE Firmware (`firmware`), Actuators (`motors`), Sensors
 and calibration (`sensors`), Serial ports (`ports`), Battery (`power`,
 disabled, later) · CONTROL Radio, Flight modes (`modes`), Safety · TUNE
 Tuning · VIDEO VTX, OSD layout (`osd`) · ADVANCED Parameters (`params`), Vehicle details (`details`).
@@ -663,12 +663,49 @@ armed.
 
 ### Actuators
 
-Oxipilot ADR-0048 stage AO7. The section keeps its id `motors` and the
-card body `vh-motors`.
+Section `motors` (HARDWARE; card body `vh-motors`, `motors()` in
+`vehicle.js`). The owner's redesign after the bench
+([configurator-design.md](configurator-design.md) 8.2) merged *Frame and
+outputs* and *Outputs* into one page, laid out like PX4's Actuators page
+(behaviour and layout only). Top to bottom:
 
-| Card | Shows | Uses |
-|---|---|---|
-| ACTUATORS (`vh-motors`, `motors()`) | Metadata line (`metaBlock`): on the user page one neutral note (outputs from the vehicle, or from OxiDeck's own tables); with SETTINGS → DEVELOPER → *Developer tools* (`#opt-dev`, `localStorage` `oxideck.developer`, off by default) which `actuators.json` is in use or why none, *Load metadata files* `#m-meta-load` / `#m-meta-file`, *Ask the vehicle again* `#m-meta-ask`; propeller warning with the safety checkbox (`#m-props`), an armed warning, frame select (`#m-frame`), the frame picture (`frameSvg`: each position with its output(s), expected spin; clickable after a test), a warning when a position has not exactly one output, live output bars, test throttle slider (`#m-thr`, 1 .. limit, default 8 %) with its limit (`#m-cap`: 8, 15 or 25 %, default 8), then per timer group (with metadata) or flat (without): one row per output (`outRow`): OUTn and its board label, *Hold to spin* (`.spinbtn[data-out]`), function select (`.mselect[data-out]`), *reversed* (`.revbox[data-bit]`, OUT1..OUT8), a duplicate-motor note | Tauri `component_metadata`, `request_component_metadata`, `motor_test`; parameters `FRAME_TYPE`, `OUT1_FUNC..OUT16_FUNC`, `MOT_REV`; `frame.motor_out`; **card save** (*Save and reboot*) |
+- **Geometry** (`geometry`): *Frame* (`#m-frame`, `FRAME_TYPE`) and the
+  picture (`frameSvg`, numbered like the mockup and QGC: each rotor
+  shows its motor number big with the output(s) driving it small under
+  it, the expected spin as an arrow round the rotor and only CW / CCW
+  under it; the position's name is in its tooltip and in the output
+  table, so there is one numbering in the picture and no caption can run
+  into another or into FRONT). **Identify & assign
+  motors…** (`#act-ident`; enabled with the link, disarmed and the
+  propellers-off switch on): for each motor output in turn (`ident`), a
+  *Hold to spin OUTn* button (the same hold-to-run test: it turns only
+  while held), then a click on the motor that turned in the picture
+  assigns it (`assignMotor`, staged) and moves on; *Skip* and *Stop
+  identifying*. A position with no output or two is said under it
+  (arming is refused then).
+- **Actuator outputs** (`outputsSection`): one tab per timer group
+  (`.acttab`, from the metadata; one "Outputs" tab without it), the
+  group's **Protocol** (`OUT_TIMk`: board default, DShot150/300/600,
+  OneShot125, PWM 50/400/490 Hz; the protocol running now from the
+  vehicle's `OUT_TIM` line), then one row per output: OUTn and its pin
+  label, the **Function** dropdown (`OUTn_FUNC`), and its position and
+  spin. *Advanced: disarmed / min / max values* is collapsed and says
+  they are not in this firmware yet.
+- **Actuator testing** (`testingSection`): **PROPELLERS ARE OFF · enable
+  testing** (`#m-props`, the first tick in a session asks first; leaving
+  the page, arming or a lost link clears it), the test limit, one column
+  per motor (level slider, live output, **Hold to spin**, and **Spin:
+  Normal / Reversed** right there, `.mspin`, staging the output's `MOT_REV`
+  bit), **Motor idle** (`MOT_IDLE` in %, `.idlepct`) with *Hold: spin at
+  idle* for a chosen motor, and **STOP ALL**. Every Motor check rule
+  holds: one output at a time, release, Escape, Space or blur stop it,
+  never above the test limit, disabled while armed.
+- **Not in this firmware yet** (`gapsSection`): F-5, F-14, F-15, F-17, and
+  F-16 on a Cube, F-3 without metadata.
+- **One Save** (`cardBar("vh-motors")`; `CARD_PARAMS` take `FRAME_TYPE`,
+  `OUTn_FUNC`, `OUT_TIMk`, `MOT_REV`, `MOT_IDLE`): *Save and reboot (n)*
+  when anything that applies at boot changed (`needsReboot`), *Save (n)*
+  when only the idle did. Disabled while armed.
 
 - **Metadata.** While the section is shown and the link is up,
   `pollMeta()` reads the vehicle's last `COMPONENT_METADATA` once a second
@@ -703,48 +740,6 @@ card body `vh-motors`.
   3.3 rule 2), so the card is a reboot card: *Save and reboot* writes each
   value, waits for its answer, then stores (`PREFLIGHT_STORAGE`) and the
   vehicle restarts. Disabled while armed ("Disarm first").
-- **Motor test:** on its own page since P3, [Motor check](#motor-check).
-  Frame and outputs keeps the frame, the picture, each output's function
-  and *reversed*; its steps point to Motor check (`data-goto`).
-
-### Motor check
-
-Section `motorcheck` (HARDWARE, after Frame and outputs; configurator
-P3, [configurator-design.md](configurator-design.md) 3.4). Card body
-`vh-motorcheck`, `motorCheck()` in `vehicle.js`; a reboot card
-(`CARD_PARAMS`: `MOT_REV`, `OUTn_FUNC`, shared with Frame and outputs).
-
-- **Acknowledgement** (`#m-props`, `.mprops`, at the alert size in a red
-  frame): everything below is disabled until it is ticked. The first tick
-  in an OxiDeck session opens "PROPELLERS OFF?" (`OxiDialog.confirm`, the
-  confirm button set apart, Enter never confirms); later ticks in the same
-  session do not ask again. Leaving the section, unticking, the vehicle
-  arming or the link dropping clears it.
-- **Test limit** (`#m-cap`): 8, 15 or 25 %, the top of every slider.
-- **One column per motor output** (`.mcol`, in motor order M1, M2 ...):
-  the motor and its output and position, the level in digits, a vertical
-  level slider (`.mlevel`, up is more; it only sets `levels[k]`, never
-  runs a motor; not redrawn while dragged, `levelDrag`), the output's live
-  bar and µs from `SERVO_OUTPUT_RAW`, and **HOLD TO RUN Mn**
-  (`.spinbtn.mhold`, 60 px high; amber and "RUNNING Mn" while held).
-- **Hold to run:** `startSpin(k)` sends `motorTest(k, levels[k], 0.5)`
-  (`MAV_CMD_DO_MOTOR_TEST`: param1 output 1-based, param2 0, param3
-  percent, param4 0.5 s) at once and every 250 ms; `stopSpin()` sends 0 %
-  on pointer up or cancel, Escape or Space, window blur, leaving the
-  section, unticking the box, an error, the vehicle arming or the link
-  dropping. One output at a time (`spinning`). The back end refuses a
-  non-zero test of an armed vehicle (the stop always goes out).
-- **STOP ALL** (`#m-stopall`, red, 60 px): stops the held motor and sends
-  0 % to every motor output; enabled whenever the box is ticked and the
-  link is up.
-- **Run all motors:** disabled, "the vehicle tests one output at a time",
-  `GAP F-5`.
-- **After a run** (`lastSpun`): "OUTn just ran. Did it turn as the arrow
-  shows?" *As drawn* (no change) or *Opposite* (flips the output's
-  `MOT_REV` bit, staged), and the frame picture, whose motors are buttons:
-  clicking the one that turned assigns the output to it (`assignMotor`).
-  *Save and reboot* writes, stores and restarts, as on Frame and outputs.
-
 ### Tuning
 
 | Card | Shows | Uses |

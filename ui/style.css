@@ -515,11 +515,13 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .mframe .arm { stroke: var(--line); stroke-width: 8; stroke-linecap: round; }
 .mframe .body { fill: var(--bg-2); stroke: var(--line); }
 .mframe .nose { fill: var(--text); }
-.mframe .rotor { fill: none; stroke: var(--text-dim); stroke-width: 1.5; }
+.mframe .rotor { fill: var(--bg-1); stroke: var(--text-dim); stroke-width: 1.5; }
 .mframe .rotor.spin { stroke: var(--warn); stroke-width: 3; fill: var(--warn-bg); stroke-dasharray: 6 3; }
 .mframe .dir, .mframe .dirhead { fill: none; stroke: var(--c-2); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .mframe text { font-family: var(--mono); text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
-.mframe text.out { fill: var(--text); font-size: var(--fs-3); font-weight: 600; }
+.mframe text.mnum { fill: var(--text); font-weight: 700; font-family: var(--font); }
+.mframe text.out { fill: var(--text-dim); font-weight: 600; }
+.mframe .rotor.none { stroke-dasharray: 4 3; }
 .mframe text.lbl { fill: var(--text-dim); font-size: var(--fs-1); }
 .mframe .mpos.pick { cursor: pointer; }
 .mframe .mpos.pick:hover .rotor { stroke: var(--accent); fill: var(--accent-soft); }
@@ -1608,6 +1610,29 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .mlevel:disabled { opacity: .35; }
 .mstop .btn:disabled { border-style: dashed; color: var(--text-faint); }
 
+/* ---------- Outputs (Motor check grown) ---------- */
+.otgroups { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin: var(--sp-2) var(--sp-3); }
+.otg { display: flex; flex-direction: column; gap: 2px; padding: var(--sp-2) var(--sp-3); min-width: 200px;
+  border: var(--rule) solid var(--line); border-radius: var(--radius); background: var(--bg-1); font-size: var(--fs-1); }
+.otg b { font-size: var(--fs-2); }
+.otg span { color: var(--text-dim); }
+.otrow { display: grid; grid-template-columns: 110px minmax(160px, 1fr) 60px 90px 210px; gap: var(--sp-3); align-items: center;
+  padding: var(--sp-1) var(--sp-3); border-bottom: var(--rule) solid var(--line-soft); }
+.otrow.othead { color: var(--text-dim); font-size: var(--fs-1); letter-spacing: .06em; text-transform: uppercase; }
+.otrow.on { outline: 2px solid var(--warn); }
+.otrow b small { color: var(--text-dim); font-weight: normal; }
+.otgap { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: var(--rule) solid var(--line-soft); }
+.otgap span:first-child { flex: 1; }
+.otgap span:nth-child(2) { color: var(--text-dim); }
+/* Motor idle (Outputs). */
+.prow.idlerow input { width: 80px; margin-right: var(--sp-2); background: var(--bg-1); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 2px 6px; font-family: var(--mono); }
+.idlespin { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin: var(--sp-2) var(--sp-3); }
+.idlespin select { background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 4px 6px; min-height: 36px; }
+.idlespin .idlebtn { min-height: 60px; min-width: 220px; background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line);
+  border-radius: var(--radius); font-weight: var(--w-label); cursor: pointer; touch-action: none; }
+.idlespin .idlebtn:disabled { color: var(--text-faint); border-style: dashed; cursor: default; }
+.idlespin .idlebtn.on { background: var(--warn); border-color: var(--warn-fg); color: var(--on-warn); font-weight: var(--w-strong); }
+.idlespin span { color: var(--text-dim); font-size: var(--fs-1); }
 /* ---------- Firmware update (SETUP) ---------- */
 .fwpick, .fwgo { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); }
 .fwpick .mono { color: var(--text-dim); word-break: break-all; }
@@ -1637,6 +1662,25 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .fwusb span { color: var(--text-dim); font-size: var(--fs-1); }
 .fwusblist { margin: 0 var(--sp-3) var(--sp-2); padding: var(--sp-2) var(--sp-3); max-height: 260px; overflow: auto; white-space: pre-wrap;
   background: var(--bg-0); border: var(--rule) solid var(--line); border-radius: var(--radius); font-size: var(--fs-1); }
+
+/* ---------- Actuators (owner's redesign, configurator-design.md 8.2) ---------- */
+.actcards { grid-template-columns: minmax(280px, 1000px); }
+.acthead { margin: var(--sp-4) var(--sp-3) var(--sp-2); padding-bottom: var(--sp-1); font-size: var(--fs-3); font-weight: var(--w-label);
+  border-bottom: var(--rule) solid var(--line); letter-spacing: .04em; }
+.actgeo { display: flex; gap: var(--sp-4); align-items: flex-start; flex-wrap: wrap; padding: 0 var(--sp-3); }
+.actgeo .mframe { max-width: 400px; }
+.actident { flex: 1 1 300px; padding-top: var(--sp-2); }
+.actident #act-ident { min-height: 52px; }
+.acttabs { display: flex; gap: var(--sp-1); flex-wrap: wrap; padding: 0 var(--sp-3) var(--sp-2); }
+.acttab { padding: var(--sp-2) var(--sp-3); background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); cursor: pointer; min-height: 40px; }
+.acttab.sel { border-color: var(--accent); background: var(--accent-soft); font-weight: var(--w-label); }
+.actrow { display: grid; grid-template-columns: 120px minmax(200px, 320px) auto 1fr; gap: var(--sp-3); align-items: center; padding: var(--sp-1) var(--sp-3); border-bottom: var(--rule) solid var(--line-soft); }
+.actrow b small { color: var(--text-dim); font-weight: normal; }
+.actrow select { background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 4px 6px; min-height: 36px; }
+.mcol .mspinlbl { display: flex; gap: var(--sp-1); align-items: center; font-size: var(--fs-1); color: var(--text-dim); }
+.mcol .mspin { background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 2px 4px; }
+.actadv { margin: var(--sp-2) var(--sp-3); }
+.actadv > summary { cursor: pointer; color: var(--text-dim); padding: var(--sp-1) 0; }
 /* Firmware, redesigned (configurator-design.md 8.1). */
 .fwgo .fwbtn:not(:disabled) { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .fwpick .fwload { min-height: 48px; }
