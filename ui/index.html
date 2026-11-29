@@ -509,6 +509,7 @@
       <button data-sec="checklist">Pre-flight checklist<span class="mk" data-mk="checklist"></span></button>
       <div class="vnav-head">HARDWARE</div>
       <button data-sec="motors">Frame and outputs</button>
+      <button data-sec="motorcheck">Motor check</button>
       <button data-sec="sensors">Sensors and calibration<span class="mk" data-mk="sensors"></span></button>
       <button data-sec="ports">Serial ports</button>
       <button data-sec="power" disabled title="Later: needs BATTERY_STATUS and current parameters from the vehicle (gap F-8); the BAT_* parameters are in Parameters">Battery<span class="mk">(later)</span></button>
@@ -701,11 +702,20 @@
         </section>
       </div>
     </div>
+    <div class="vsec" data-sec="motorcheck" hidden>
+      <div class="phead"><h2>Motor check</h2><p>Spin each motor alone, propellers off, to check its order and direction.</p></div>
+      <div class="cards single">
+        <section class="card" id="card-motorcheck">
+          <div class="panel-head">MOTORS <span class="chip live">DO_MOTOR_TEST / SERVO_OUTPUT_RAW</span></div>
+          <div class="card-body" id="vh-motorcheck"></div>
+        </section>
+      </div>
+    </div>
     <div class="vsec" data-sec="motors" hidden>
-      <div class="phead"><h2>Frame and outputs</h2><p>The frame, which output drives which motor, and the motor test.</p></div>
+      <div class="phead"><h2>Frame and outputs</h2><p>The frame, and which output drives which motor and in which direction.</p></div>
       <div class="cards single">
         <section class="card" id="card-motors">
-          <div class="panel-head">ACTUATORS <span class="chip live">COMPONENT_METADATA / OUTn_FUNC / MOT_REV / DO_MOTOR_TEST</span></div>
+          <div class="panel-head">ACTUATORS <span class="chip live">COMPONENT_METADATA / OUTn_FUNC / MOT_REV</span></div>
           <div class="card-body" id="vh-motors"></div>
         </section>
       </div>

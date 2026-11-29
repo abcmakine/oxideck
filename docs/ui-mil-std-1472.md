@@ -67,6 +67,12 @@ comment and updates its row here.
 | 5.7.2, 5.7.3 | A hazard is cautioned where it is set | fixed | Safety: while launch control is on, a caution box says a stick move on the ground can spin the motors up |
 | 5.1.3.11.1.1, 5.1.3.11.1.2 | Entries are paced by the user and visibly accepted | fixed | crash guard, launch and airmode choices are staged and written by the card's Save, with each value's answer (card save); refused while armed, with the reason |
 | 5.1.2.2.1.5, 5.1.3.1.16 | Same form for the same kind of choice; not colour alone | fixed | the four settings share one radio-row form; the selected row is filled and checked, the vehicle default is a chip with the words |
+| 5.7.19.3.1, 5.1.1 | A hazardous function needs two distinct actions; a critical control cannot be used by accident | fixed | Motor check: the propellers-off acknowledgement (its first tick in a session asks first, Enter never confirms), then a held HOLD TO RUN button; a level slider never runs a motor (`motorCheck`, `ui/js/vehicle.js`, P3) |
+| 5.7.19.2.1 | One action brings the system to a safe state | fixed | Motor check: releasing HOLD TO RUN, Escape, Space or window blur sends 0 %; STOP ALL sends 0 % to every output |
+| 5.1.2.2.3.11, 5.1.2.2.3.12 | Emergency controls are visible and reachable at once | fixed | Motor check: STOP ALL in the same place under the motor columns, enabled whenever the acknowledgement is ticked and the link is up |
+| 5.7.19.7 | Safety-critical timing is the computer's | meets | the test limit (8 / 15 / 25 %), the 250 ms repeat and the 0.5 s test length are fixed in OxiDeck |
+| 5.1.3.1.17 | Touch targets are large enough and separated | fixed | HOLD TO RUN and STOP ALL are 60 px high, the columns 150 px wide with a gap |
+| 5.1.2.3.2 | Up increases a value | fixed | Motor check level sliders are vertical, up is more |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems
