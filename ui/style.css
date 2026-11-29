@@ -1622,3 +1622,12 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .otgap { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-bottom: var(--rule) solid var(--line-soft); }
 .otgap span:first-child { flex: 1; }
 .otgap span:nth-child(2) { color: var(--text-dim); }
+/* Motor idle (Outputs). */
+.prow.idlerow input { width: 80px; margin-right: var(--sp-2); background: var(--bg-1); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 2px 6px; font-family: var(--mono); }
+.idlespin { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; margin: var(--sp-2) var(--sp-3); }
+.idlespin select { background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 4px 6px; min-height: 36px; }
+.idlespin .idlebtn { min-height: 60px; min-width: 220px; background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line);
+  border-radius: var(--radius); font-weight: var(--w-label); cursor: pointer; touch-action: none; }
+.idlespin .idlebtn:disabled { color: var(--text-faint); border-style: dashed; cursor: default; }
+.idlespin .idlebtn.on { background: var(--warn); border-color: var(--warn-fg); color: var(--on-warn); font-weight: var(--w-strong); }
+.idlespin span { color: var(--text-dim); font-size: var(--fs-1); }

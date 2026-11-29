@@ -387,6 +387,7 @@ additions:
 | F-14 | No servo functions or per-output limits | the servo codes of `OUTn_FUNC` (33..) and `OUTn_DIS/MIN/MAX/FAIL`, `OUT_REV` (ADR-0048 AO4) | Outputs (servo rows: min / trim / max, reverse) |
 | F-15 | No test command for a non-motor output | `DO_SET_SERVO` (183), or a servo mode of `DO_MOTOR_TEST` | Outputs (servo slider) |
 | F-16 | The Cube's MAIN outputs are not driven | the IO co-processor driven, MAIN 1..8 as OUT7..OUT14 (ADR-0048 AO8) | Outputs on a Cube Orange |
+| F-17 | No dynamic idle | an idle held by motor rpm (bidirectional DShot rpm in the idle rule) | Outputs (Motor idle) |
 | F-13 | Estimator state is not sent | `ESTIMATOR_STATUS` (#230) flags, or the state flags as a STATUSTEXT | Vehicle details (estimator flags) |
 | F-12 | Book disagreement (**resolved**) | `AIRMODE` default is 2 (Oxipilot PR 125); the coordinator fixes `first-flight-tuning.md` | Safety ("vehicle default" mark) |
 

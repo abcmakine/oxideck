@@ -79,6 +79,8 @@ comment and updates its row here.
 | 5.1.2.3.2 | Up increases a value | fixed | Motor check level sliders are vertical, up is more |
 | 5.12.3.4.15.1 | Missing data and functions are marked as such | fixed | Outputs: what the firmware lacks (servo functions and limits, a servo test, the Cube's MAIN outputs, group membership without metadata) is one line each with its gap, never a control that does nothing; the board's output count says where it comes from (`outputsTable`, `ui/js/vehicle.js`) |
 | 5.1.2.1.1 to 5.1.2.1.3 | Which control goes with which display is obvious | fixed | Outputs: each motor row of the table names its HOLD TO RUN column; functions are changed only on Frame and outputs, linked from the page |
+| 5.7.19.3.1, 5.7.19.2.1, 5.7.19.7 | Two actions for a hazard; release to a safe state; fixed limits | fixed | Outputs → Motor idle: SPIN AT IDLE needs the propellers-off acknowledgement and a held button, stops on release, and is refused above the fixed test limit with the reason (`motorIdle`, `ui/js/vehicle.js`) |
+| 5.7.2, 5.7.3 | A hazard is cautioned where it is set | fixed | Motor idle: one caution line on what too low and too high idle do |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems

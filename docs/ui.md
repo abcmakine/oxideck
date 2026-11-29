@@ -770,6 +770,18 @@ P3, [configurator-design.md](configurator-design.md) 3.4). Card body
     of the IO co-processor (`GAP F-16`, AO8). Nothing is faked: no slider
     is drawn for a command the vehicle lacks.
   - Every Motor check safety rule stays as it was.
+- **Motor idle** (card `vh-idle`, `motorIdle()`; owner's request): `MOT_IDLE`
+  as a percent of full command (0.055 = 5.5 %, field `.idlepct`, 2..20 %,
+  step 0.5), staged as the fraction and written by the card's own Save
+  (not a reboot card; refused while armed). A caution line: too low and a
+  motor can stop in a fast descent, too high and the vehicle will not come
+  down at low throttle. **HOLD: SPIN AT IDLE** (`.idlebtn`, a `.spinbtn` with
+  `data-idle`) runs the chosen motor (`#idle-out`) through the same motor
+  test at the staged idle (`startSpin(k, pct)`, `spinPct`), with every rule
+  above: disabled until the acknowledgement is ticked, while armed or
+  without a link, and when the idle is above the test limit (with the
+  reason); release, Escape, Space or blur stop it. Dynamic (rpm-based)
+  idle is a `GAP F-17` line.
 
 ### Tuning
 
