@@ -518,10 +518,10 @@ is written beside it in `traffic.rs` (`AlertSettings`).
 
 A grouped menu (`#vnav button[data-sec]`, group heads `.vnav-head` at
 20 px over the 16 px entries; [configurator-design.md](configurator-design.md) 2):
-START Overview (`summary`) · HARDWARE Frame and outputs (`motors`), Sensors
+START Overview (`summary`), Pre-flight checklist (`checklist`) · HARDWARE Frame and outputs (`motors`), Sensors
 and calibration (`sensors`), Serial ports (`ports`), Battery (`power`,
 disabled, later) · CONTROL Radio, Flight modes (`modes`), Safety · TUNE
-Tuning · VIDEO VTX, OSD layout (`osd`) · ADVANCED Parameters (`params`).
+Tuning · VIDEO VTX, OSD layout (`osd`) · ADVANCED Parameters (`params`), Vehicle details (`details`).
 The section ids kept their old values. A mark after an entry
 (`.mk[data-mk]`, `marks()` in `vehicle.js`, redrawn with the cards) says
 `✓` done or `! check` where the state is known: Overview from the
@@ -553,13 +553,32 @@ flow of every editing card, described in
 
 ### Overview (section `summary`)
 
+Six cards in two rows, following the mockup (owner's review of P1, "too
+crowded"): attitude and sensors, then arming, board and firmware, and the
+setup steps. The long lists have pages of their own (Pre-flight checklist,
+Vehicle details); a button in each card opens them (`data-goto`, handled
+in `vehicle.js` through `leaveOk`).
+
 | Card (body id, function) | Shows | Uses |
 |---|---|---|
 | ATTITUDE (`card-attitude`, `js/live.js` `attitude`) | The FLY view's quad model (`OxiViewport.buildQuad`) turned by roll, pitch and yaw (three.js Euler order YXZ), seen from behind and above, over a level ring; roll, pitch and yaw as 24 px digits; *Zero yaw (view only)* turns the drawing so the nose points away now (the vehicle is not changed). Dimmed with a sentence when ATTITUDE is older than 1 s; without WebGL only the digits | `frame.roll_rad`, `pitch_rad`, `yaw_rad`, `attitude_us`; drawn only while Overview is shown |
 | SENSORS (`vh-sensortiles`, `sensorTiles()`) | Gyro, accelerometer, compass, barometer, GNSS (+ satellites), receiver (+ channels, link quality), battery (+ volts): "✓ healthy", "! not healthy" / "! not enabled" or "– not present", the title bar lamps' codes in words; "not reported" before the first SYS_STATUS or when it is older than 3 s | `frame.sensors`, `sensors_us`, `reported`, `gnss_sats`, `rc_count`, `rc_lq_pct`, `battery_v` |
-| BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, where the firmware runs (*Runs from*: `L1 slot A` under OxiBoot; `slot A, interim` or `at 0x...` flagged), version and board identity ("awaiting"), baro, serial ports result, parameter storage result (and *Stored values not applied* when the firmware says some were), control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
-| PRE-FLIGHT CHECKLIST (`vh-preflight`, `preflightCard()`) | A summary bar (READY green / NOT READY red / NOT CONFIRMED amber, with counts), under it the vehicle's own refusal reason while its `prearm:` lines arrive ("Vehicle would refuse to arm: ...", `Checklist::prearm`), and one row per item: dot, label, state (ready / not ready / unknown), the reason under it; the card border turns green only when the list is ready. The items and how each is derived: [contract.md](contract.md#pre-flight-checklist) | Tauri `preflight` (the back end's `preflight::Checklist`), polled every 500 ms while the Summary section is shown; `checklist` is in the render key |
-| ESTIMATOR AND SENSORS (`vh-est`, `estimator()`) | StateFlags rows (all "not reported"), IMU ("answered at boot" if the boot line starts with `Oxipilot `), baro line, GNSS satellites, mag | Lines `boot`, `baro`; `frame.reported.gnss`, `frame.gnss_sats` |
+| ARMING (`vh-ovcheck`, `ovCheck()`) | The verdict (READY / NOT READY / NOT CONFIRMED), the vehicle's own pre-arm reason, only the items not ready with their reason, then "n ready · m not confirmed" and *Open full checklist* | the same `checklist` as the full card |
+| BOARD AND FIRMWARE (`vh-ovboard`, `ovBoard()`) | Four rows: boot status, reset cause (WATCHDOG / BROWNOUT flagged, with the arming note), firmware stamp and where it runs, "Version: not sent by the firmware" with `GAP F-2`; *Vehicle details* | lines `boot`, `firmware` |
+| SETUP STEPS (`vh-ovsteps`, `ovSteps()`) | Sensors and calibration, Radio, Pre-flight checklist: "✓ done", "! check" or "not known yet", each with *Open*; the guided Setup flow replaces it (P5) | `markState()` (the menu marks) |
+
+### Pre-flight checklist (section `checklist`)
+
+| Card (body id, function) | Shows | Uses |
+|---|---|---|
+| PRE-FLIGHT CHECKLIST (`vh-preflight`, `preflightCard()`) | A summary bar (READY green / NOT READY red / NOT CONFIRMED amber, with counts), under it the vehicle's own refusal reason while its `prearm:` lines arrive ("Vehicle would refuse to arm: ...", `Checklist::prearm`), and one row per item: dot, label, state (ready / not ready / unknown), the reason under it; the card border turns green only when the list is ready. The items and how each is derived: [contract.md](contract.md#pre-flight-checklist) | Tauri `preflight` (the back end's `preflight::Checklist`), polled every 500 ms while any SETUP page is shown (the menu marks and the Overview use it); `checklist` is in the render key |
+
+### Vehicle details (section `details`, ADVANCED)
+
+| Card (body id, function) | Shows | Uses |
+|---|---|---|
+| BOARD AND FIRMWARE (`vh-board`, `board()`) | Boot status, reset cause (WATCHDOG / BROWNOUT flagged: arming refused until a deliberate restart), heartbeat state, firmware integrity stamp, where the firmware runs (*Runs from*: `L1 slot A` under OxiBoot; `slot A, interim` or `at 0x...` flagged), one "Version, board, UID: not sent by the firmware" line with `GAP F-2` (it was two "awaiting" rows), baro, serial ports result, parameter storage result (and *Stored values not applied* when the firmware says some were), control loop timing (last / worst step against the 1000 µs period, overruns, IMU errors, a bar), estimator and worst-step bench lines | Lines `boot`, `firmware`, `baro`, `ports`, `params`, `loop`, `est`, `step`; `frame.vehicle_critical`, link |
+| ESTIMATOR AND SENSORS (`vh-est`, `estimator()`) | One "Estimator flags: not reported by the firmware" line with `GAP F-13` (it was six "not reported" rows), IMU ("answered at boot" if the boot line starts with `Oxipilot `), baro line, GNSS satellites, compass from SYS_STATUS | Lines `boot`, `baro`; `frame.reported.gnss`, `frame.gnss_sats`, `frame.sensors` |
 | CORE EVENTS (`vh-events`, `coreEvents()`) | Static: the core's event categories | nothing |
 | COMPLIANCE (`vh-compliance`, `compliance()`) | Static placeholder: geofence defaults, Remote ID, national UAS compliance (planned, plan Phase 3) | nothing |
 

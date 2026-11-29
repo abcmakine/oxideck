@@ -384,6 +384,7 @@ additions:
 | F-9 | RC failsafe is not flagged per frame | the receiver's failsafe flag (CRSF link loss, SBUS failsafe bit) | Radio, Setup flow step 4 |
 | F-10 | No reset to defaults | `PREFLIGHT_STORAGE` param1 2 (reset to defaults), per component | Presets, OSD layout, Terminal |
 | F-11 | Crash-guard trigger not structured | the disarm reason as STATUSTEXT with a fixed wording (or an event id) | Safety, alerts |
+| F-13 | Estimator state is not sent | `ESTIMATOR_STATUS` (#230) flags, or the state flags as a STATUSTEXT | Vehicle details (estimator flags) |
 | F-12 | Book disagreement (**resolved**) | `AIRMODE` default is 2 (Oxipilot PR 125); the coordinator fixes `first-flight-tuning.md` | Safety ("vehicle default" mark) |
 
 ## 5. MIL-STD-1472H check per page
@@ -425,7 +426,7 @@ hold-to-run row for Motor check.
 | Phase | Content | Touches |
 |---|---|---|
 | P1 (built) | Shell: grouped page menu with marks, page head, link strip (Connect moves, sensor lamps), start-view rule, SETTINGS choice | `ui/index.html`, `ui/style.css`, `ui/js/app.js` (connect, lamps from `SYS_STATUS`), `ui/js/vehicle.js` (`showSection`, menu), `src-tauri` frame: expose `SYS_STATUS` bits if not yet; `docs/ui.md`, 1472 rows |
-| P2 (built) | Overview with 3D attitude and sensor tiles; Radio channel bars and stick view; Sensors gyro graph; the start-view notice moved into the Overview's page head | new `ui/js/live.js` (3D attitude with `viewport.js`'s `buildQuad`, gyro graph), `vehicle.js` (`sensorTiles`, `sticksCard`, `rcInput`), `app.js`, `index.html`, `style.css` |
+| P2 (built) | Overview with 3D attitude and sensor tiles; Radio channel bars and stick view; Sensors gyro graph; the start-view notice moved into the Overview's page head; the Overview reordered after the owner's review (six cards; full checklist and board / estimator detail on pages of their own; rows that only said "not reported" grouped into one gap line) | new `ui/js/live.js` (3D attitude with `viewport.js`'s `buildQuad`, gyro graph), `vehicle.js` (`sensorTiles`, `sticksCard`, `rcInput`), `app.js`, `index.html`, `style.css` |
 | P3 | Motor check page (per-motor slider, hold to run, STOP) split from Actuators | `vehicle.js` / new `ui/js/motorcheck.js`, `ui/js/actuators.js`; back end `motor_test` unchanged |
 | P4 | Safety cards: crash guards, launch and airmode | `vehicle.js`, `ui/js/parammeta.js` (schema 29 snapshot) |
 | P5 | Setup flow wizard | new `ui/js/setupflow.js` (drives existing card renderers), `localStorage` per vehicle |
