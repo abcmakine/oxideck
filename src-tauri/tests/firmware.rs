@@ -23,8 +23,7 @@ fn tlv(t: u16, v: &[u8]) -> Vec<u8> {
     o
 }
 
-/// A packed image as `fwstamp pack` lays it out (the SHA-256 value is a
-/// placeholder: the reader does not recompute it).
+/// A packed image as `fwstamp pack` lays it out, with its real SHA-256.
 fn image(fw: &[u8], dev: u32, layout: u32, min_ob: u32) -> Vec<u8> {
     let hdr = 512u16;
     let mut prot_tlvs = tlv(0x00A0, &dev.to_le_bytes());
@@ -48,7 +47,13 @@ fn image(fw: &[u8], dev: u32, layout: u32, min_ob: u32) -> Vec<u8> {
     b.extend(0x6908u16.to_le_bytes());
     b.extend(prot_len.to_le_bytes());
     b.extend(prot_tlvs);
-    let sha = tlv(0x0010, &[0xab; 32]);
+    // The SHA-256 over everything so far (header, padding, firmware,
+    // protected TLVs), as `fwstamp pack` writes it.
+    let digest = {
+        use sha2::Digest;
+        sha2::Sha256::digest(&b)
+    };
+    let sha = tlv(0x0010, digest.as_slice());
     b.extend(0x6907u16.to_le_bytes());
     b.extend(((sha.len() + 4) as u16).to_le_bytes());
     b.extend(sha);
@@ -70,14 +75,19 @@ fn a_packed_image_shows_chip_layout_version_and_a_good_stamp() {
     assert_eq!(i.min_oxiboot.as_deref(), Some("0.1.0"));
     assert_eq!((i.firmware_len, i.stamp_len), (4096, Some(4096)));
     assert!(i.stamp_ok);
-    assert_eq!(i.sha256.as_deref(), Some(&"ab".repeat(32)[..]));
+    assert_eq!(i.sha256.as_ref().map(String::len), Some(64));
+    assert!(i.sha_ok, "the recomputed hash matches the TLV");
 }
 
 #[test]
 fn a_damaged_firmware_byte_fails_the_stamp_and_a_cut_file_is_refused() {
     let mut img = image(&firmware(4096), 0x413, 1, 0);
     img[512 + 2000] ^= 0xff;
-    assert!(!fwimage::parse(&img).unwrap().stamp_ok);
+    let i = fwimage::parse(&img).unwrap();
+    assert!(
+        !i.stamp_ok && !i.sha_ok,
+        "a flipped byte fails both the stamp and the hash"
+    );
     let cut = &img[..1000];
     assert_eq!(fwimage::parse(cut), Err(ImageError::Truncated));
     assert_eq!(

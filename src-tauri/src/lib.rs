@@ -56,6 +56,7 @@ pub mod ble_profile;
 pub mod board_align;
 pub mod crtp_tunnel;
 pub mod dfu;
+pub mod dfu_usb;
 pub mod flash;
 pub mod flown_path;
 pub mod fwimage;
@@ -427,9 +428,9 @@ impl flash::Vehicle for HubVehicle {
     }
 }
 
-/// The USB DFU backend, when this build has one.
+/// The USB DFU backend (`nusb`).
 fn dfu_backend() -> Option<Box<dyn flash::DfuUsb>> {
-    None
+    Some(Box::new(dfu_usb::NusbDfu::default()))
 }
 
 /// Opens an image file (the native dialog on Windows; elsewhere the path

@@ -535,6 +535,18 @@ Components:
 - Map tiles are data from third parties under their own terms, fetched at
   run time and never shipped: [docs/map.md](docs/map.md#bundled-providers).
 - `mavlink` 0.19 (+ mavlink-core, mavlink-bindgen) — MIT/Apache-2.0.
+- `nusb` 0.1.14 — Apache-2.0 OR MIT, pure Rust USB: the firmware
+  update's DFU transfers to OxiBoot (WinUSB on Windows, which OxiBoot
+  binds by itself; usbfs on Linux; IOKit on macOS). It brings `rustix`,
+  `linux-raw-sys` (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT),
+  `core-foundation`, `io-kit-sys`, `mach2` (MIT/Apache-2.0, BSD-2-Clause
+  OR MIT OR Apache-2.0) and two older `windows-sys` / `windows-targets`
+  lines (0.48, 0.59 / 0.52; MIT OR Apache-2.0). The alternatives were
+  `rusb` (needs libusb, a C library this toolchain cannot build), raw
+  WinUSB calls (Windows only, unsafe) or running `dfu-util` (GPL-2.0, a
+  separate install). Approved by the owner, 2026-11-29.
+- `sha2` 0.10 — MIT OR Apache-2.0: checks a firmware image's SHA-256
+  before it is written (already in the tree through Tauri).
 - `rfd` 0.18 — MIT (Windows only, no default features): the native
   "Save as" dialog for a downloaded vehicle log. On Windows it calls the
   system's file dialog through `windows-sys`, which Tauri already brings;

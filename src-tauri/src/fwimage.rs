@@ -75,8 +75,12 @@ pub struct FwImage {
     pub stamp_crc: Option<u32>,
     /// `true` when the stamp's length and CRC match the firmware.
     pub stamp_ok: bool,
-    /// The SHA-256 TLV, hex (not recomputed here; OxiBoot checks it).
+    /// The SHA-256 TLV, hex.
     pub sha256: Option<String>,
+    /// The SHA-256 recomputed over the header, its padding, the firmware
+    /// and the protected TLVs matches the TLV (OxiBoot checks it again
+    /// after writing).
+    pub sha_ok: bool,
 }
 
 /// Why a file is not an image this page can write.
@@ -231,6 +235,7 @@ pub fn parse(b: &[u8]) -> Result<FwImage, ImageError> {
             stamp_crc: Some(crc),
             stamp_ok: crc32_with_hole(b, at + 12) == crc,
             sha256: None,
+            sha_ok: false,
         });
     }
     if b.len() < HEADER_LEN {
@@ -274,16 +279,20 @@ pub fn parse(b: &[u8]) -> Result<FwImage, ImageError> {
     if tot < 4 || at + tot > b.len() {
         return Err(ImageError::Truncated);
     }
-    let mut sha = None;
+    let hashed = at;
+    let mut sha: Option<[u8; 32]> = None;
     tlvs(b, at + 4, at + tot, |t, d| {
         if t == TLV_SHA256 {
-            if d.len() != 32 {
-                return Err(ImageError::BadTlv(t));
-            }
-            sha = Some(d.iter().map(|x| format!("{x:02x}")).collect::<String>());
+            sha = Some(<[u8; 32]>::try_from(d).map_err(|_| ImageError::BadTlv(t))?);
         }
         Ok(())
     })?;
+    // The hash covers everything before the TLV area, the magic included.
+    let sha_ok = sha.is_some_and(|want| {
+        use sha2::Digest;
+        let got = sha2::Sha256::new().chain_update(&b[..hashed]).finalize();
+        got.as_slice() == want
+    });
     let fw = &b[hdr_size..fw_end];
     let stamp = find_stamp(fw);
     Ok(FwImage {
@@ -308,7 +317,8 @@ pub fn parse(b: &[u8]) -> Result<FwImage, ImageError> {
         stamp_len: stamp.map(|s| s.1),
         stamp_crc: stamp.map(|s| s.2),
         stamp_ok: stamp.is_some_and(|(at, _, crc)| crc32_with_hole(fw, at + 12) == crc),
-        sha256: sha,
+        sha256: sha.map(|h| h.iter().map(|x| format!("{x:02x}")).collect()),
+        sha_ok,
     })
 }
 
@@ -428,6 +438,16 @@ pub fn check(img: &FwImage, boot: &BootIdentity) -> Vec<Check> {
         image: format!("at least {need}"),
         board: boot.version.clone(),
         ok: fits,
+    });
+    rows.push(Check {
+        item: "Image hash (SHA-256)",
+        image: match (&img.sha256, img.sha_ok) {
+            (None, _) => "none".into(),
+            (Some(_), true) => "matches".into(),
+            (Some(_), false) => "does not match".into(),
+        },
+        board: "-".into(),
+        ok: img.sha_ok,
     });
     rows.push(Check {
         item: "Firmware stamp",

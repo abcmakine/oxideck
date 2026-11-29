@@ -53,7 +53,7 @@ window.OxiFirmware = (function () {
       h += row("Needs OxiBoot", esc(i.min_oxiboot ? "at least " + i.min_oxiboot : "any"));
       h += row("Size", i.file_len.toLocaleString("en") + " bytes (firmware " + i.firmware_len.toLocaleString("en") + ")");
       h += row("Firmware CRC-32", i.stamp_crc == null ? "no stamp" : (i.stamp_ok ? "✓ " : "✗ ") + i.stamp_crc.toString(16).padStart(8, "0") + (i.stamp_ok ? " matches" : " does NOT match: the file is damaged"), i.stamp_ok ? "good" : "bad");
-      if (i.sha256) h += row("SHA-256", '<span class="mono fwsha" title="' + esc(i.sha256) + '">' + esc(i.sha256.slice(0, 16)) + "…</span> (checked by OxiBoot after writing)");
+      if (i.sha256) h += row("SHA-256", (i.sha_ok ? "✓ " : "✗ ") + '<span class="mono fwsha" title="' + esc(i.sha256) + '">' + esc(i.sha256.slice(0, 16)) + "…</span>" + (i.sha_ok ? " matches" : " does NOT match: the file is damaged"), i.sha_ok ? "good" : "bad");
       return h;
     }
 
@@ -63,6 +63,7 @@ window.OxiFirmware = (function () {
       if (!file || !file.image) return "choose an image first";
       if (file.image.kind !== "image") return "this file is not a packed image";
       if (!file.image.stamp_ok) return "the image's CRC does not match: the file is damaged";
+      if (file.image.kind === "image" && !file.image.sha_ok) return "the image's SHA-256 does not match: the file is damaged";
       if (frame && frame.armed) return "the vehicle is armed: land and disarm first";
       if (!linked() && armedSeen) return "the vehicle was last seen armed: reconnect and disarm first";
       return "";

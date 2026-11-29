@@ -886,8 +886,10 @@ opens it. The owner's bench path it replaces: *OxiBoot*, then
   id: `0x413` STM32F405/407, `0x450` STM32H743/753 ...), flash layout id,
   board class (0: any board with this chip), vehicles, minimum OxiBoot,
   size, the inner `OXFWSTMP` stamp's CRC-32 with "matches" or "does NOT
-  match" (recomputed here), and the SHA-256 TLV (shown; OxiBoot checks
-  it after writing). A file that is not an image says why.
+  match" (recomputed here), and the SHA-256 TLV, recomputed with `sha2`
+  over the header, firmware and protected TLVs ("matches" or not; a
+  mismatch is a row of the identity check, and OxiBoot checks it again
+  after writing). USB through `nusb` (`dfu_usb.rs`). A file that is not an image says why.
 - **2 · Flash:** one button (60 px), disabled with the reason in words
   while no image is chosen, the file is not an image or its CRC fails,
   or the vehicle is (or was last seen) armed. A critical dialog first
