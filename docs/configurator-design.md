@@ -432,7 +432,7 @@ hold-to-run row for Motor check.
 | P5 | Setup flow wizard | new `ui/js/setupflow.js` (drives existing card renderers), `localStorage` per vehicle |
 | P6 | Terminal with dump, diff, restore | new `ui/js/terminal.js`; `src-tauri/src/lib.rs` file save/open commands for text files |
 | P7 | Frame presets | new `ui/js/presets.js`, `ui/presets/*.json` (from Oxipilot, F-7) |
-| P8 | Firmware update through OxiBoot | new `src-tauri/src/dfu.rs` (DFU 1.1 client over `nusb`), `src-tauri/src/fwstamp.rs` (header + identity preview reader, from the book's layout), commands `dfu_find`, `dfu_inspect`, `dfu_write`, `dfu_status`, `dfu_cancel`; `ui/js/firmware.js`; tests in `src-tauri/tests/` |
+| P8 (built) | Firmware update through OxiBoot | new `src-tauri/src/dfu.rs` (DFU 1.1 client over `nusb`), `src-tauri/src/fwstamp.rs` (header + identity preview reader, from the book's layout), commands `dfu_find`, `dfu_inspect`, `dfu_write`, `dfu_status`, `dfu_cancel`; `ui/js/firmware.js`; tests in `src-tauri/tests/` |
 | P9 | OSD layout additions (palette, preview background) | `ui/js/osd.js`, `ui/style.css` |
 | each | 1472 rows, `docs/ui.md`, screenshots | `docs/` |
 
