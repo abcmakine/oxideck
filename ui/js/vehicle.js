@@ -631,6 +631,35 @@ window.OxiVehicle = (function () {
       return '<div class="otgap"><span>' + esc(k) + "</span><span>" + esc(text) + '</span><span class="chip gap" title="' + esc(why) + '">GAP ' + esc(gap) + "</span></div>";
     }
 
+    // Motor idle (owner's request, as a hobby configurator's motors page):
+    // MOT_IDLE as a percent of full command (0.055 = 5.5 %, 2..20 %),
+    // staged and saved by its own card (the vehicle takes it disarmed), and
+    // SPIN AT IDLE: one motor held at that level through the same motor
+    // test, with every Motor check rule (acknowledgement, release stops,
+    // never above the test limit, disabled while armed).
+    const idlePct = () => { const v = Number(val("MOT_IDLE")); return Number.isFinite(v) ? Math.round(v * 1000) / 10 : null; };
+    let idleOut = 0;          // the output SPIN AT IDLE runs (0: the first motor)
+    function motorIdle() {
+      if (!("MOT_IDLE" in params)) return row("MOT_IDLE", NA("not on this vehicle's firmware"));
+      const pct = idlePct();
+      const outs = motorOutputs().filter((k) => outCode(k) > 0).sort((a, b) => outCode(a) - outCode(b) || a - b);
+      if (!outs.includes(idleOut)) idleOut = outs[0] || 0;
+      const armed = linked() && !!frame.armed;
+      const why = !linked() ? "no link to the vehicle" : armed ? "the vehicle is armed" : !propsOff ? "tick PROPELLERS ARE OFF in the card above first"
+        : !(pct > 0) ? "MOT_IDLE is not a number" : pct > throttleCap ? "idle " + pct + " % is above the test limit " + throttleCap + " %: raise the limit above" : "";
+      let h = '<div class="prow idlerow"><span>Motor idle' + mark("MOT_IDLE") + '</span><label><input type="number" class="idlepct" min="2" max="20" step="0.5" value="' +
+        (pct == null ? "" : pct) + '"' + (armed ? " disabled" : "") + "> % of full command</label></div>";
+      h += '<div class="caution sfcaution">&#9670; Too low and a motor can stop in a fast descent; too high and the vehicle will not come down at low throttle.</div>';
+      let mo = "";
+      for (const k of outs) mo += '<option value="' + k + '"' + (k === idleOut ? " selected" : "") + ">M" + outCode(k) + " · OUT" + k + "</option>";
+      const on = spinning && spinPct != null;
+      h += '<div class="idlespin"><select id="idle-out"' + (spinning ? " disabled" : "") + ">" + mo + "</select>" +
+        '<button class="spinbtn mhold idlebtn' + (on ? " on" : "") + '" data-out="' + idleOut + '" data-idle="1"' + (why || !idleOut ? " disabled" : "") + ">" +
+        (on ? "RUNNING AT IDLE" : "HOLD: SPIN AT IDLE") + "</button><span>" + esc(why || "Runs the chosen motor at " + pct + " % (the staged value) while held.") + "</span></div>";
+      h += '<div class="otgap"><span>Dynamic idle (held by motor rpm)</span><span>not in this firmware</span><span class="chip gap" title="An rpm-based idle needs bidirectional DShot rpm in the idle rule">GAP F-17</span></div>';
+      return h + cardBar("vh-idle");
+    }
+
     // Motor check (configurator-design.md 3.4, phase P3). Locked until the
     // propellers-off box is ticked (the first tick in a session asks
     // first); then one column per motor output: a level slider (sets the
@@ -720,6 +749,7 @@ window.OxiVehicle = (function () {
       "vh-tuning": (n) => TUNING_FIELDS.some(([f]) => f === n),
       "vh-motors": (n) => /^(FRAME_TYPE|MOT_REV|OUT\d+_FUNC)$/.test(n),
       "vh-motorcheck": (n) => /^(MOT_REV|OUT\d+_FUNC)$/.test(n),
+      "vh-idle": (n) => n === "MOT_IDLE",
       "vh-vtx": (n) => /^VTX_/.test(n),
     };
     // Applied only at the next boot: Save also stores, and the vehicle restarts.
@@ -747,7 +777,7 @@ window.OxiVehicle = (function () {
     const cardBar = (id) => CS.barHtml({
       id, n: cardPending(id).length, bad: cardErrors(id).length, busy: !!busyCard[id], linked: linked(),
       label: REBOOT_CARDS[id] ? "Save and reboot" : "Save", msg: cardMsg[id],
-      why: id === "vh-motors" && linked() && frame.armed ? "Disarm first: the vehicle refuses these while armed" : "",
+      why: (id === "vh-motors" || id === "vh-idle") && linked() && frame.armed ? "Disarm first: the vehicle refuses these while armed" : "",
     });
     async function saveCard(id) {
       const names = cardPending(id);
@@ -840,11 +870,14 @@ window.OxiVehicle = (function () {
     async function spinSend() {
       if (!spinning) return;
       if (!linked() || frame.armed) { motorMsg = linked() ? "Stopped: the vehicle armed" : "Stopped: no link to the vehicle"; stopSpin(); return; }
-      const err = await window.OxiBridge.motorTest(spinning, levelOf(spinning), 0.5);
+      const err = await window.OxiBridge.motorTest(spinning, spinPct != null ? spinPct : levelOf(spinning), 0.5);
       if (err) { motorMsg = err; stopSpin(); }
     }
-    function startSpin(k) {
+    let spinPct = null;       // a fixed level for this run (Spin at idle), else the motor's slider
+    function startSpin(k, pct) {
       if (!propsOff || spinning || !linked() || frame.armed) return;
+      if (pct != null && !(pct > 0 && pct <= throttleCap)) return;   // never above the test limit
+      spinPct = pct != null ? pct : null;
       spinning = k;
       lastSpun = k;
       motorMsg = "";
@@ -859,12 +892,13 @@ window.OxiVehicle = (function () {
       if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
       if (spinning) window.OxiBridge.motorTest(spinning, 0, 0.5);
       spinning = 0;
+      spinPct = null;
       key = "";
       render();
     }
     document.addEventListener("pointerdown", (e) => {
       const b = e.target.closest && e.target.closest(".spinbtn");
-      if (b && !b.disabled) { try { b.setPointerCapture(e.pointerId); } catch (x) { /* synthetic event */ } startSpin(Number(b.dataset.out)); }
+      if (b && !b.disabled) { try { b.setPointerCapture(e.pointerId); } catch (x) { /* synthetic event */ } startSpin(Number(b.dataset.out), b.dataset.idle ? idlePct() : undefined); }
     });
     ["pointerup", "pointercancel"].forEach((ev) => document.addEventListener(ev, () => { if (spinning) stopSpin(); }));
     window.addEventListener("blur", () => { if (spinning) stopSpin(); });
@@ -1016,8 +1050,16 @@ window.OxiVehicle = (function () {
         if (!propsOff) { stopSpin(); lastSpun = 0; }
         key = ""; shownHtml["vh-motors"] = null; shownHtml["vh-motorcheck"] = null; render();
       }
+      if (t.classList && t.classList.contains("idlepct")) {
+        const v = t.value.trim() === "" ? NaN : Number(t.value) / 100;
+        stage("MOT_IDLE", Number.isFinite(v) ? Math.round(v * 10000) / 10000 : NaN);
+        shownHtml["vh-idle"] = null; key = ""; render();
+        return;
+      }
+      if (t.id === "idle-out") { idleOut = Number(t.value); shownHtml["vh-idle"] = null; key = ""; render(); return; }
       if (t.id === "m-cap") {
         throttleCap = Number(t.value);
+        shownHtml["vh-idle"] = null;
         throttlePct = Math.min(throttlePct, throttleCap);
         key = ""; render();
       }
@@ -1705,7 +1747,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, levels, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
+      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, levels, idleOut, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -1732,6 +1774,7 @@ window.OxiVehicle = (function () {
       put("vh-accel", accel());
       put("vh-motors", motors());
       put("vh-motorcheck", motorCheck());
+      put("vh-idle", motorIdle());
       put("vh-vtx", vtx());
       put("vh-preflight", preflightCard());
       put("vh-logs", logsCard());
