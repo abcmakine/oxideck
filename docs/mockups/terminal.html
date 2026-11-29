@@ -1,0 +1,123 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!doctype html><html lang="en" data-theme="dark"><head><meta charset="utf-8">
+<title>OxiDeck mockup: Terminal</title><style>
+:root{--bg-0:#0B0F14;--bg-1:#141A21;--bg-2:#1F2A36;--bg-3:#232E3B;--line:#253041;--line-soft:#1C2530;--rule:1px;
+--text:#E6EDF3;--text-dim:#A3AFBE;--accent:#3DD6F5;--on-accent:#0B0F14;--accent-soft:rgba(61,214,245,.14);
+--ok:#2FBF71;--ok-fg:#3CCB7E;--ok-bg:#0F2E20;--warn:#F5A524;--warn-fg:#F5A524;--warn-bg:#3A2A0A;
+--bad:#FF6B6B;--bad-fg:#FF8A8A;--bad-bg:#3D1416;--on-bad:#0B0F14;--on-warn:#0B0F14;
+--sky:#2C5F8F;--earth:#6B4F2E;--horizon:#E6EDF3;--grid-fine:#1A222C;--grid-major:#2C3948;
+--c-1:#E6EDF3;--c-2:#6EA8FE;--c-3:#D4B483;--c-4:#B39DDB;
+--font:"Segoe UI","Inter",system-ui,sans-serif;--mono:"JetBrains Mono","Cascadia Mono","Consolas",ui-monospace,monospace;
+--fs-1:14px;--fs-2:16px;--fs-3:18px;--fs-4:24px;--fs-5:32px;--fs-alert:28px;--w-label:600;--w-value:500;--radius:4px;--touch:44px}
+:root[data-theme=light]{--bg-0:#F4F4F1;--bg-1:#FFFFFF;--bg-2:#EBEBE6;--bg-3:#E0E0DA;--line:#1A1A1A;--line-soft:#BDBDB6;--rule:2px;
+--text:#0A0A0A;--text-dim:#3D3D3D;--accent:#00469E;--on-accent:#FFFFFF;--accent-soft:#D6E6FA;
+--ok:#17703D;--ok-fg:#0F5132;--ok-bg:#D3F2DF;--warn:#C88400;--warn-fg:#5C3700;--warn-bg:#FFE8B3;
+--bad:#B00000;--bad-fg:#7A0000;--bad-bg:#FFD6D6;--on-bad:#FFFFFF;--on-warn:#0A0A0A;
+--sky:#2F6DB0;--earth:#7A5530;--horizon:#FFFFFF;--grid-fine:#D2D2CC;--grid-major:#9A9A94;
+--c-1:#0A0A0A;--c-2:#2457A6;--c-3:#7A5A1E;--c-4:#5B3FA0;--w-label:700;--w-value:600}
+
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg-0);color:var(--text);font:var(--fs-2)/1.35 var(--font);font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+#app{display:grid;height:100vh;grid-template-columns:minmax(0,1fr);grid-template-rows:52px 76px minmax(0,1fr) 32px}
+#titlebar{display:flex;white-space:nowrap;overflow:hidden;min-width:0;align-items:stretch;background:var(--bg-2);border-bottom:var(--rule) solid var(--line);padding-left:10px}
+.brand{display:flex;align-items:center;gap:7px;color:var(--text-dim);margin-right:14px}.brand b{color:var(--text);font-weight:600}
+.tab{background:none;border:0;border-bottom:2px solid transparent;padding:0 14px;color:var(--text-dim);letter-spacing:.06em;font-size:var(--fs-1)}
+.tab.active{color:var(--text);border-bottom-color:var(--text);font-weight:var(--w-label)}
+.linkstrip{display:flex;align-items:center;gap:6px;margin-left:16px;padding-left:14px;border-left:var(--rule) solid var(--line)}
+.lamp{font-size:var(--fs-1);letter-spacing:.06em;padding:1px 6px;border:var(--rule) solid var(--text-dim);border-radius:var(--radius)}
+.lamp.ok{border-color:var(--ok);color:var(--text)}.lamp.warn{border-color:var(--warn);background:var(--warn-bg);color:var(--warn-fg)}
+.lamp.bad{border-color:var(--bad);background:var(--bad-bg);color:var(--bad-fg)}.lamp.none{border-style:dashed;color:var(--text-dim)}
+.linkdot{width:9px;height:9px;border-radius:50%;background:var(--ok);display:inline-block}
+.title-right{margin-left:auto;display:flex;align-items:center;gap:8px;padding-right:10px}
+.badge{font-size:var(--fs-1);padding:1px 6px;border:var(--rule) solid var(--line);border-radius:var(--radius);color:var(--text-dim)}
+.btn{min-height:36px;padding:0 12px;font-weight:var(--w-label);background:var(--bg-2);border:var(--rule) solid var(--line);border-radius:var(--radius);cursor:pointer}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}
+.btn:disabled{color:var(--text-dim);background:var(--bg-1);border-style:dashed;cursor:default}
+.btn.stop{background:var(--bad-bg);border:2px solid var(--bad);color:var(--bad-fg);min-height:60px;min-width:160px;font-size:var(--fs-3);letter-spacing:.06em}
+#ribbon{display:flex;background:var(--bg-2);border-bottom:var(--rule) solid var(--line);padding:4px 6px 0}
+.rgroup{display:flex;flex-direction:column;border-right:var(--rule) solid var(--line);padding:0 10px}
+.rbtns{display:flex;align-items:center;gap:4px;flex:1}
+.rbtn{min-width:64px;height:40px;background:none;border:1px solid transparent;border-radius:var(--radius);font-size:var(--fs-1)}
+.rlabel{text-align:center;font-size:var(--fs-1);letter-spacing:.08em;color:var(--text-dim);padding:0 0 3px}
+#main{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:0}
+#vnav{background:var(--bg-1);border-right:var(--rule) solid var(--line);overflow:auto;padding:6px 0}
+#vnav h4{margin:10px 12px 4px;font-size:var(--fs-1);letter-spacing:.1em;color:var(--text-dim);font-weight:var(--w-label)}
+#vnav a{display:flex;justify-content:space-between;padding:7px 12px;color:var(--text);text-decoration:none;border-left:3px solid transparent}
+#vnav a.sel{background:var(--accent-soft);border-left-color:var(--accent);font-weight:var(--w-label)}
+#vnav a.later{color:var(--text-dim)}
+.mk{font-size:var(--fs-1);color:var(--text-dim)}.mk.done{color:var(--ok-fg)}.mk.att{color:var(--warn-fg)}
+#page{overflow:auto;min-width:0}
+.phead{display:flex;align-items:baseline;gap:12px;padding:12px 16px 4px}
+.phead h1{margin:0;font-size:var(--fs-4);font-weight:var(--w-label)}.phead p{margin:0;color:var(--text-dim)}
+.chip{font-size:var(--fs-1);letter-spacing:.06em;padding:0 5px;border-radius:var(--radius);border:var(--rule) solid var(--line);color:var(--text-dim)}
+.chip.live{color:var(--text);border-color:var(--text-dim)}.chip.gap{color:var(--warn-fg);border-color:var(--warn);border-style:dashed}
+.chip.ok{color:var(--ok-fg);border-color:var(--ok)}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:8px;padding:8px 16px 16px;align-items:start}
+.card{background:var(--bg-1);border:var(--rule) solid var(--line);border-radius:var(--radius);min-width:0}
+.card.span2{grid-column:span 2}.card.full{grid-column:1/-1}
+.card>header{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:var(--rule) solid var(--line-soft);font-size:var(--fs-1);letter-spacing:.08em;font-weight:var(--w-label)}
+.card>header .chip{margin-left:auto;font-weight:normal}
+.cb{padding:10px 12px}
+.row{display:flex;align-items:center;gap:10px;padding:5px 0;border-bottom:1px solid var(--line-soft)}.row:last-child{border-bottom:0}
+.row>span:first-child{color:var(--text-dim);min-width:150px}
+.val{font-size:var(--fs-4);font-weight:var(--w-value);font-family:var(--mono)}
+.mono{font-family:var(--mono)}.dim{color:var(--text-dim)}.note{font-size:var(--fs-1);color:var(--text-dim)}
+.ok{color:var(--ok-fg)}.bad{color:var(--bad-fg)}.warn{color:var(--warn-fg)}
+.cardbar{display:flex;gap:8px;align-items:center;padding:8px 12px;border-top:var(--rule) solid var(--line-soft)}
+.caution{border:2px solid var(--warn);background:var(--warn-bg);color:var(--warn-fg);padding:10px 12px;border-radius:var(--radius);font-weight:var(--w-label)}
+.warning{border:2px solid var(--bad);background:var(--bad-bg);color:var(--bad-fg);padding:10px 12px;border-radius:var(--radius);font-weight:var(--w-label)}
+#statusbar{display:flex;align-items:center;gap:16px;padding:0 12px;background:var(--bg-2);border-top:var(--rule) solid var(--line);font-size:var(--fs-1)}
+#statusbar b{font-weight:600}
+.bar{position:relative;height:22px;background:var(--bg-2);border:var(--rule) solid var(--line);border-radius:var(--radius);flex:1}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:var(--accent-soft);border-right:3px solid var(--accent)}
+.tick{position:absolute;top:-2px;bottom:-2px;border-left:1px dashed var(--text-dim)}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line-soft)}
+th{font-size:var(--fs-1);color:var(--text-dim);font-weight:var(--w-label);letter-spacing:.06em}
+.radio{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line-soft)}.radio:last-child{border:0}
+.radio input{width:20px;height:20px;margin-top:2px}.radio b{display:block}
+.mockflag{position:fixed;right:10px;bottom:40px;font-size:var(--fs-1);color:var(--text-dim);background:var(--bg-2);border:1px dashed var(--line);padding:2px 8px;border-radius:var(--radius)}
+</style></head><body>
+<div id="app">
+<header id="titlebar"><div class="brand"><b>OxiDeck</b><span class="badge">MOCKUP</span></div>
+<nav style="display:flex"><button class="tab active">SETUP</button><button class="tab">PLAN</button><button class="tab">FLY</button><button class="tab">ANALYZE</button><button class="tab">SETTINGS</button></nav>
+<div class="linkstrip"><span class="linkdot"></span><span class="mono">COM5</span>
+<button class="btn">Disconnect</button><span class="lamp ok">GYRO &#10003;</span><span class="lamp ok">ACC &#10003;</span><span class="lamp none">MAG &#8211;</span><span class="lamp ok">BARO &#10003;</span><span class="lamp none">GNSS &#8211;</span><span class="lamp ok">RC &#10003;</span><span class="lamp warn">BATT !</span><span class="lamp ok">DISARMED</span></div>
+<div class="title-right"><span class="badge">No alerts</span>
+<button class="btn" onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='light'?'dark':'light'">Theme</button></div></header>
+<section id="ribbon">
+<div class="rgroup"><div class="rbtns"><button class="rbtn">OxiBoot</button><button class="rbtn">Update</button></div><div class="rlabel">FIRMWARE</div></div>
+<div class="rgroup"><div class="rbtns"><button class="rbtn">Save</button><button class="rbtn">Reload</button></div><div class="rlabel">PARAMETERS</div></div>
+<div class="rgroup"><div class="rbtns"><button class="rbtn">Reboot</button></div><div class="rlabel">VEHICLE</div></div>
+<div class="rgroup"><div class="rbtns"><button class="rbtn">Continue (4 of 8)</button></div><div class="rlabel">SETUP FLOW</div></div>
+</section>
+<div id="main"><nav id="vnav"><h4>START</h4><a class="" href="overview.html">Overview<span class="mk done">&#10003;</span></a><a class="" href="setup-flow.html">Setup flow<span class="mk att">! check</span></a><h4>HARDWARE</h4><a class="" href="firmware.html">Firmware update</a><a class="" href="#">Frame and outputs<span class="mk done">&#10003;</span></a><a class="" href="motor-check.html">Motor check<span class="mk att">! check</span></a><a class="" href="sensors.html">Sensors and calibration<span class="mk done">&#10003;</span></a><a class="" href="#">Serial ports<span class="mk done">&#10003;</span></a><a class="later" href="#">Battery<span class="mk">(later)</span></a><h4>CONTROL</h4><a class="" href="radio.html">Radio<span class="mk done">&#10003;</span></a><a class="" href="#">Flight modes<span class="mk done">&#10003;</span></a><a class="" href="safety.html">Safety<span class="mk att">! check</span></a><h4>TUNE</h4><a class="" href="presets.html">Frame presets</a><a class="" href="#">Tuning</a><h4>VIDEO</h4><a class="" href="#">VTX</a><a class="" href="osd-layout.html">OSD layout</a><h4>ADVANCED</h4><a class="" href="#">Parameters</a><a class="sel" href="terminal.html">Terminal</a></nav>
+<div id="page"><div class="phead"><h1>Terminal</h1><p>Typed commands over MAVLink: read, set, dump and restore parameters.</p><span class="chip">LOCAL COMMANDS</span></div>
+<div class="cards"><section class="card span2"><header>TERMINAL</header>
+<pre class="mono" style="margin:0;padding:12px;min-height:360px;background:var(--bg-0);font-size:var(--fs-2);white-space:pre-wrap">oxideck&gt; get RATE_RP_*
+RATE_RP_P = 0.150   (0.01 .. 0.6, default 0.150)
+RATE_RP_I = 0.200   (0 .. 1, default 0.200)
+RATE_RP_D = 0.003   (0 .. 0.03, default 0.003)
+oxideck&gt; set RATE_RP_P 0.075
+sent, waiting &hellip; <span class="ok">&#10003; confirmed by the vehicle: RATE_RP_P = 0.075 (not stored; type save)</span>
+oxideck&gt; sett AIRMODE 1
+<span class="bad">&#10007; unknown command 'sett'; did you mean 'set'?</span>
+oxideck&gt; diff
+# OxiDeck diff &middot; board geprc-f405-hd &middot; firmware crc 5a1e09c3
+RATE_RP_P 0.075
+THR_HOVER 0.4
+RC_PROTO 1
+oxideck&gt; restore 5inch-backup.txt
+<span class="warn">3 changes; review them in the table and press Apply (3)</span>
+oxideck&gt; <span style="background:var(--text);color:var(--bg-0)"> </span></pre>
+<div class="cardbar"><span class="note">help &middot; status &middot; get &middot; set &middot; diff &middot; dump [all|changed] &middot; restore &middot; save &middot; reboot</span><span style="flex:1"></span><button class="btn">Dump to file&hellip;</button><button class="btn">Restore from file&hellip;</button></div></section>
+<section class="card"><header>RESTORE &middot; 5inch-backup.txt</header><div class="cb"><table>
+<tr><th>Parameter</th><th>Vehicle</th><th>File</th><th>Check</th></tr>
+<tr><td class="mono">RATE_RP_I</td><td class="mono">0.200</td><td class="mono">0.100</td><td class="ok">&#10003; in range</td></tr>
+<tr><td class="mono">RATE_Y_P</td><td class="mono">0.200</td><td class="mono">0.100</td><td class="ok">&#10003; in range</td></tr>
+<tr><td class="mono">GYRO_LPF_HZ</td><td class="mono">40</td><td class="mono">900</td><td class="bad">&#10007; over 400</td></tr></table>
+<p class="note">Lines naming parameters this vehicle does not have are listed and skipped.</p></div>
+<div class="cardbar"><button class="btn" disabled>Apply (3)</button><span class="note">1 value out of range: fix the file or untick it</span></div></section></div></div></div>
+<footer id="statusbar"><span><span class="linkdot"></span> USB COM5</span><span>Mode: <b>Stabilize</b></span><span><b>DISARMED</b></span>
+<span>Battery: <b>15.9 V</b> (3.97 V/cell)</span><span>Params: <b>184/184</b></span><span style="flex:1"></span><span class="dim">57 Hz</span></footer>
+</div><div class="mockflag">Static mockup &middot; values are examples</div></body></html>
