@@ -136,6 +136,7 @@
     <div class="ribbon-page" data-page="vehicle">
       <div class="rgroup">
         <div class="rbtns">
+          <button class="rbtn" id="btn-flash" title="SETUP → Firmware update: choose an image and write it through OxiBoot"><i class="ic ic-upload"></i><span>Flash</span></button>
           <button class="rbtn" id="btn-oxiboot" title="Restart into OxiBoot (firmware update): the board restarts into its own bootloader and stays on USB DFU (MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN, param1 = 3); write the firmware or board image with dfu-util, then power-cycle. Refused while armed"><i class="ic ic-chip"></i><span>OxiBoot</span></button>
           <button class="rbtn minor" id="btn-romloader" title="Restart into the chip's ROM loader (param1 = 97): only to install or recover OxiBoot itself; the ROM loader can overwrite OxiBoot. Asks first"><span>ROM loader</span></button>
         </div>
@@ -150,7 +151,6 @@
       <div class="rgroup planned">
         <div class="rbtns">
           <button class="rbtn" disabled title="Not wired: MAV_CMD_PREFLIGHT_REBOOT_SHUTDOWN param1 = 1 (a deliberate restart clears the unexpected-reset arming block, F15d)"><i class="ic ic-power"></i><span>Reboot</span></button>
-          <button class="rbtn" disabled title="Planned: flash firmware and board image from OxiDeck (today: dfu-util outside the app)"><i class="ic ic-upload"></i><span>Flash</span></button>
         </div>
         <div class="rlabel">BOARD <span class="chip plan">NOT WIRED</span></div>
       </div>
@@ -508,6 +508,7 @@
       <button data-sec="summary" class="active">Overview<span class="mk" data-mk="summary"></span></button>
       <button data-sec="checklist">Pre-flight checklist<span class="mk" data-mk="checklist"></span></button>
       <div class="vnav-head">HARDWARE</div>
+      <button data-sec="firmware">Firmware update</button>
       <button data-sec="motors">Frame and outputs</button>
       <button data-sec="motorcheck">Outputs</button>
       <button data-sec="sensors">Sensors and calibration<span class="mk" data-mk="sensors"></span></button>
@@ -712,6 +713,24 @@
         <section class="card" id="card-idle">
           <div class="panel-head">MOTOR IDLE <span class="chip live">MOT_IDLE</span></div>
           <div class="card-body" id="vh-idle"></div>
+        </section>
+      </div>
+    </div>
+    <!-- Firmware update (js/firmware.js; src-tauri flash.rs, fwimage.rs, dfu.rs). -->
+    <div class="vsec" data-sec="firmware" hidden>
+      <div class="phead"><h2>Firmware update</h2><p>Choose an Oxipilot image and write it to the board through OxiBoot, in one press.</p></div>
+      <div class="cards single">
+        <section class="card" id="card-fwimage">
+          <div class="panel-head">1 · IMAGE <span class="chip live">.img (fwstamp pack)</span></div>
+          <div class="card-body" id="fw-image"></div>
+        </section>
+        <section class="card" id="card-fwflash">
+          <div class="panel-head">2 · FLASH <span class="chip live">OxiBoot USB DFU</span></div>
+          <div class="card-body" id="fw-flash"></div>
+        </section>
+        <section class="card" id="card-fwlater">
+          <div class="panel-head">NOT ON THIS PAGE YET</div>
+          <div class="card-body" id="fw-later"></div>
         </section>
       </div>
     </div>
@@ -926,6 +945,7 @@
 <script src="js/vehicle.js"></script>
 <script src="js/boardalign.js"></script>
 <script src="js/osd.js"></script>
+<script src="js/firmware.js"></script>
 <script src="js/terrain.js"></script>
 <script src="js/map.js"></script>
 <script src="js/mapsettings.js"></script>

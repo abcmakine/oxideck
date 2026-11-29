@@ -910,6 +910,64 @@ text under the grid says so.
 When the link drops, unanswered writes and staged values are dropped
 (the vehicle may restart).
 
+### Firmware update
+
+Section `firmware` (HARDWARE, first; `js/firmware.js`; back end
+`src-tauri/src/fwimage.rs`, `dfu.rs`, `flash.rs`). The ribbon's *Flash*
+opens it. The owner's bench path it replaces: *OxiBoot*, then
+`dfu-util -d 1209:0001 -a firmware -D file.img`.
+
+- **1 · Image:** *Choose image…* (`firmware_open`: the native dialog on
+  Windows, filter `.img`) reads the file in the back end and shows its
+  header (`fwimage::parse`): kind (a packed image, or a bare stamped
+  firmware that OxiBoot does not take), version, chip (from the device
+  id: `0x413` STM32F405/407, `0x450` STM32H743/753 ...), flash layout id,
+  board class (0: any board with this chip), vehicles, minimum OxiBoot,
+  size, the inner `OXFWSTMP` stamp's CRC-32 with "matches" or "does NOT
+  match" (recomputed here), and the SHA-256 TLV, recomputed with `sha2`
+  over the header, firmware and protected TLVs ("matches" or not; a
+  mismatch is a row of the identity check, and OxiBoot checks it again
+  after writing). USB through `nusb` (`dfu_usb.rs`). A file that is not an image says why.
+- **2 · Flash:** one button (60 px), disabled with the reason in words
+  while no image is chosen, the file is not an image or its CRC fails,
+  or the vehicle is (or was last seen) armed. A critical dialog first
+  (image, file, vehicle state; Enter never confirms). Then
+  `firmware_flash` starts `flash::Session` on its own thread and the page
+  polls `firmware_status` every 300 ms. Five steps, each marked "✓ done",
+  "● now", "✗ failed", "■ stopped" or "–":
+  1. *Restart into OxiBoot* (`PREFLIGHT_REBOOT_SHUTDOWN` param1 3; skipped
+     when OxiBoot is already on USB; refused while armed, also in the back
+     end);
+  2. *Find OxiBoot on USB* (`1209:0001`, up to 20 s, the time left shown);
+  3. *Check the image against the board* (`fwimage::check` against
+     OxiBoot's product string `OxiBoot 0.1.0 dev=413 layout=L1-570b8902
+     board=geprc-f405-hd`: kind, chip, layout, minimum OxiBoot, stamp; a
+     table with "✓ fits" / "✗ does not fit"; any misfit stops here and
+     nothing is written);
+  4. *Write the image* (DFU 1.1 to the alternate setting named
+     `firmware`, its `wTransferSize` per block; a bar with bytes, percent
+     and, after 2 s, the time left; *Cancel* sends `DFU_ABORT`, after
+     which OxiBoot stays on USB for a new write);
+  5. *Board restarts, link comes back* (up to 40 s; OxiBoot resets after
+     the last block, which `dfu.rs` takes as the expected end, as dfu-util's
+     exit 74 after "Download done").
+  A failure says why and what to do (a sticky box); OxiBoot's DFU status
+  codes are in words (`dfu::status_text`, e.g. `errTARGET`: the board
+  refused an image for another chip; nothing was erased).
+- **Show USB devices** (`firmware_usb_list`, `dfu_usb::report`): every
+  device `nusb` lists (VID:PID, product string, driver, the interfaces
+  the platform lists) and, for each `1209:0001`, whether it is OxiBoot
+  (its DFU interface) or why not. When OxiBoot is not found in step 2,
+  the error lists the `1209:0001` devices seen the same way. On Windows
+  `nusb` 0.1 lists interfaces only for composite devices; OxiBoot (one
+  interface, bound straight to WinUSB) is recognised from its
+  configuration descriptor (`dfu_usb::dfu_interface`), and a composite
+  device (the firmware's CDC, a Cube on the same VID:PID) is never
+  opened for this.
+- **Not on this page yet** (LATER lines): the board image (DFU alt 1), OxiBoot
+  itself (alt 2, Developer tools only when it comes), the Cube Orange's
+  shipped bootloader (`.apj` through `tools/bench/cube-flash.sh`).
+
 ### Logs on the vehicle
 
 Shown in ANALYZE → Logs on the vehicle (moved from the vehicle menu on

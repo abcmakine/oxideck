@@ -81,6 +81,10 @@ comment and updates its row here.
 | 5.1.2.1.1 to 5.1.2.1.3 | Which control goes with which display is obvious | fixed | Outputs: each motor row of the table names its HOLD TO RUN column; functions are changed only on Frame and outputs, linked from the page |
 | 5.7.19.3.1, 5.7.19.2.1, 5.7.19.7 | Two actions for a hazard; release to a safe state; fixed limits | fixed | Outputs → Motor idle: SPIN AT IDLE needs the propellers-off acknowledgement and a held button, stops on release, and is refused above the fixed test limit with the reason (`motorIdle`, `ui/js/vehicle.js`) |
 | 5.7.2, 5.7.3 | A hazard is cautioned where it is set | fixed | Motor idle: one caution line on what too low and too high idle do |
+| 5.7.19.3.1, 5.7.19.5.4.1 | A hazardous function needs two actions and is refused in a wrong state | fixed | Firmware update: Flash opens the critical dialog; refused while the vehicle is or was last seen armed, in the page and in the back end (`flash.rs`), with the reason |
+| 5.1.2.1.6.6, 5.1.2.1.6.8.2, 5.1.2.1.6.7 | A long process is announced, shows progress and time left, and can be aborted | fixed | Firmware update: the image's size before Flash; five steps marked in words; the write as a bar with bytes, percent and the time left; the waits with their seconds left; Cancel while it is safe to stop (`js/firmware.js`) |
+| 5.1.2.1.6.11, 5.1.2.1.6.13, 5.1.2.1.6.14 | Refusals and outcomes say why and what next, in words | fixed | Firmware update: a misfit image lists each row that does not fit and says nothing was written; DFU status codes in words (`dfu::status_text`); the end says the link is back or what to check |
+| 5.1.3.11.4.5 | A control with no function now is greyed, with the reason | fixed | Firmware update: Flash disabled with the reason beside it (no image, not an image, CRC mismatch, armed) |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems
