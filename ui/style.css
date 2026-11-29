@@ -1472,3 +1472,54 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .linkstrip { gap: var(--sp-1); margin-left: var(--sp-2); padding: 0 var(--sp-2); }
 .linkstrip .rbtn .ic { display: none; }
 .lamp { padding: 1px 4px; letter-spacing: .03em; }
+
+/* ---------- configurator live views (P2) ---------- */
+/* Start-view notice in the Overview's page head: it covers no control. */
+.phead-note { flex-basis: 100%; display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap;
+  padding: var(--sp-2) var(--sp-3); border: var(--rule) solid var(--accent); border-left-width: 4px;
+  background: var(--accent-soft); border-radius: var(--radius); }
+.phead-note span { flex: 1 1 260px; }
+/* A gap the firmware has not filled yet (docs/configurator-design.md 4). */
+.chip.gap { color: var(--warn-fg); border-color: var(--warn); border-style: dashed; }
+/* Live cards: dimmed with a sentence when their data is missing or old
+   (MIL-STD-1472H 5.12.3.4.15.1). */
+.live-card.stale canvas { opacity: .35; }
+.live-note { position: absolute; left: var(--sp-3); right: var(--sp-3); top: 50%; transform: translateY(-50%);
+  text-align: center; color: var(--text-dim); pointer-events: none; }
+.live-note:empty { display: none; }
+.att-wrap, .gyro-wrap { position: relative; }
+#att-canvas { display: block; width: 100%; height: 280px; }
+.att-vals { display: flex; align-items: baseline; gap: var(--sp-4); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
+.att-vals b { font-family: var(--mono); font-size: var(--fs-4); font-weight: var(--w-value); }
+.att-vals .btn { margin-left: auto; }
+#card-attitude { grid-column: span 2; }
+.gyro-legend { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); }
+.gyro-legend b { font-family: var(--mono); font-size: var(--fs-3); min-width: 4.5em; display: inline-block; }
+.gyro-legend .lg-roll { border-bottom: 2px solid var(--c-roll); }
+.gyro-legend .lg-pitch { border-bottom: 2px dotted var(--c-pitch); }
+.gyro-legend .lg-yaw { border-bottom: 2px dashed var(--c-vs); }
+.gyro-legend .rfield { flex-direction: row; align-items: center; gap: var(--sp-2); margin-left: auto; }
+.gyro-legend .dim { color: var(--text-dim); }
+#gyro-canvas { display: block; width: calc(100% - 2 * var(--sp-3)); height: 220px; margin: 0 var(--sp-3);
+  background: var(--bg-0); border: var(--rule) solid var(--line); }
+.gap-row { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-3); border-top: var(--rule) solid var(--line-soft); }
+.gap-row span:first-child { flex: 1; }
+.gap-row span:nth-child(2) { color: var(--text-dim); }
+/* RC channel bars: one column, 900..2100 us, ticks and the value as a
+   marker (the position, not a filled length, so 1500 reads as centred). */
+.rcbars.rcwide { grid-template-columns: 1fr; }
+.rcwide .rcbar { grid-template-columns: 150px 1fr 76px 56px; font-size: var(--fs-2); }
+.rcwide .rcbar .rct { position: relative; height: 18px; overflow: visible; background: var(--bg-2); border: var(--rule) solid var(--line); }
+.rcwide .rcbar .rct .tk { position: absolute; top: -3px; bottom: -3px; border-left: 1px solid var(--grid-major); }
+.rcwide .rcbar .rct .tk.th { border-left-style: dashed; border-color: var(--text-dim); }
+.rcwide .rcbar .rct i { position: absolute; top: -4px; bottom: -4px; width: 4px; margin-left: -2px; background: var(--accent); height: auto; border-radius: 1px; }
+.rcwide .rcbar b { font-family: var(--mono); }
+.rcwide .rcbar .rcp { color: var(--text-dim); font-size: var(--fs-1); }
+/* Stick squares. */
+.sticks { display: flex; gap: var(--sp-4); justify-content: center; flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); }
+.stick { margin: 0; text-align: center; }
+.stick figcaption { font-weight: var(--w-label); }
+.stick figcaption span { font-weight: normal; color: var(--text-dim); font-family: var(--mono); font-size: var(--fs-1); }
+.st-frame { fill: var(--bg-0); stroke: var(--line); stroke-width: 2; }
+.st-axis { stroke: var(--grid-major); stroke-width: 1; }
+.st-dot { fill: var(--accent); stroke: var(--on-accent); stroke-width: 2; }

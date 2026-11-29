@@ -56,6 +56,12 @@ comment and updates its row here.
 | 5.7.19.3.1 | A hazardous function needs two or more distinct actions | fixed | Disconnect while the vehicle is (or was last seen) armed opens the critical dialog first (`btn-connect`, `ui/js/app.js`) |
 | 5.12.3.4.12.1 | A view change the operator did not make is not forced in flight | fixed | the start view (SETUP → Overview on connect) never switches while the vehicle is or was last seen armed, nor after the operator pressed a tab (`startView`, `ui/js/app.js`) |
 | 5.1.3.11.1.2 | Every entry is visibly accepted | fixed | SETTINGS → START VIEW says "saved"; *Do not show again* answers that SETUP will not open by itself and where to turn it back on |
+| 5.1.2.2.1.5, 5.1.2.1.6.10 | A message does not hide controls or the data under it | fixed | the start-view notice sits in the Overview's page head (`#startview-note`, P2); as a message over the ribbon it covered the Reboot button |
+| 5.12.3.4.15.1 | Missing or old data is marked | fixed | the 3D attitude and the gyro graph dim and say why when ATTITUDE is older than 1 s or the link is down; the accelerometer and barometer rows say "Not sent by this firmware" (`GAP F-1`) instead of a flat line (`ui/js/live.js`) |
+| 5.1.3.1.16 | Colour coding is redundant | fixed | gyro graph: roll solid, pitch dotted, yaw dashed, also in the legend; RC switch positions in words (low / mid / high / slot n); sensor tiles "✓ healthy", "! not healthy", "– not present" |
+| 5.2.4.6.1, 5.2.4.2 | Scales with graduations in 1, 2, 5 steps; the scale is shown | meets | gyro graph labelled at 0, ±half and ±full scale with a chosen fixed scale (±10 / ±100 / ±1000 deg/s) and its window (-10 s .. now); RC bars ticked at 1000 / 1500 / 2000 µs |
+| 5.4.7.1 | Values read at 5.8 mrad | fixed | attitude digits at 24 px, gyro values at 18 px, RC values at 16 px mono |
+| 5.2.2.14.1.2 | The primary 3-D presentation is egocentric | meets | the Overview's attitude view starts behind the vehicle (nose away); *Zero yaw* keeps it so, and turns the drawing only |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems

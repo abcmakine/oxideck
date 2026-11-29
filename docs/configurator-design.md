@@ -425,7 +425,7 @@ hold-to-run row for Motor check.
 | Phase | Content | Touches |
 |---|---|---|
 | P1 (built) | Shell: grouped page menu with marks, page head, link strip (Connect moves, sensor lamps), start-view rule, SETTINGS choice | `ui/index.html`, `ui/style.css`, `ui/js/app.js` (connect, lamps from `SYS_STATUS`), `ui/js/vehicle.js` (`showSection`, menu), `src-tauri` frame: expose `SYS_STATUS` bits if not yet; `docs/ui.md`, 1472 rows |
-| P2 | Overview with 3D attitude; Radio channel bars and stick view; Sensors gyro graph | new `ui/js/attitude.js` (reuses `viewport.js` model code), `ui/js/charts.js`, `vehicle.js` |
+| P2 (built) | Overview with 3D attitude and sensor tiles; Radio channel bars and stick view; Sensors gyro graph; the start-view notice moved into the Overview's page head | new `ui/js/live.js` (3D attitude with `viewport.js`'s `buildQuad`, gyro graph), `vehicle.js` (`sensorTiles`, `sticksCard`, `rcInput`), `app.js`, `index.html`, `style.css` |
 | P3 | Motor check page (per-motor slider, hold to run, STOP) split from Actuators | `vehicle.js` / new `ui/js/motorcheck.js`, `ui/js/actuators.js`; back end `motor_test` unchanged |
 | P4 | Safety cards: crash guards, launch and airmode | `vehicle.js`, `ui/js/parammeta.js` (schema 29 snapshot) |
 | P5 | Setup flow wizard | new `ui/js/setupflow.js` (drives existing card renderers), `localStorage` per vehicle |
@@ -450,11 +450,23 @@ P5 is complete without gaps (version shown as "awaiting" until F-2).
 | 6 | Terminal | local OxiDeck commands only; a firmware shell (`SERIAL_CONTROL`) is a later Oxipilot follow-up |
 | 7 | `AIRMODE` default | 2 (Oxipilot PR 125); F-12 resolved |
 
-**On hold:** the switch-position UI for kill and return (`RC_KILL_CH`,
-`RC_RTL_CH`, on Radio or Flight modes). The owner wants PX4's and
-Betaflight's behaviour studied first, and the firmware parameters may
-change. The card stays as it is today, and no range UI is designed for it
-yet. Setup flow step 5 shows today's card for these two switches.
+**Kill and return switches: channel ranges** (owner's decision,
+2026-11-29, replacing the earlier hold). Kill and return get channel
+ranges like a hobby configurator's. The UI is its own phase, started when
+the coordinator says the firmware is merged; until then the Flight modes
+card stays as it is.
+
+- **Firmware** (being written): `RC_KILL_LO`, `RC_KILL_HI`, `RC_RTL_LO`,
+  `RC_RTL_HI`, in µs, range 900..2100, defaults 1700..2100. A function is
+  active when LO <= value < HI; HI = 2100 also covers values at and above
+  2100. LO >= HI refuses arming. On RC loss both are inactive.
+- **OxiDeck** (Radio or Flight modes card): for each function a
+  horizontal 900..2100 µs bar with the live channel value as a cursor, the
+  active band shaded, and the state "ACTIVE" or "inactive" in words and a
+  mark (not colour alone, 5.1.3.1.16). The band's two ends are dragged in
+  25 µs steps (staged, card Save as everywhere). Channel Detect stays;
+  after a detection the band is proposed around the position the switch
+  is in.
 
 Pages that depend on a firmware gap (F-1..F-11) ship without that part
 and show `GAP F-n` in its place, as the mockups do.

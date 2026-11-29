@@ -475,5 +475,6 @@ window.OxiViewport = (function () {
     return api;
   }
 
-  return { create };
+  // buildQuad is shared with the SETUP Overview's attitude view (js/live.js).
+  return { create, buildQuad };
 })();
