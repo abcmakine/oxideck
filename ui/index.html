@@ -637,8 +637,17 @@
       </div>
     </div>
     <div class="vsec" data-sec="safety" hidden>
-      <div class="phead"><h2>Safety</h2><p>What the vehicle does when the radio link or the battery fails.</p></div>
+      <div class="phead"><h2>Safety</h2><p>What the vehicle does when the radio link fails, after a crash, and when the motors may spin on the ground.</p></div>
       <div class="cards single">
+        <!-- Configurator P4 (configurator-design.md 3.10). -->
+        <section class="card" id="card-crash">
+          <div class="panel-head">CRASH GUARDS <span class="chip live">CRASH_AIR / CRASH_GND</span></div>
+          <div class="card-body" id="vh-crash"></div>
+        </section>
+        <section class="card" id="card-launch">
+          <div class="panel-head">LAUNCH AND AIRMODE <span class="chip live">LAUNCH_CTL / AIRMODE</span></div>
+          <div class="card-body" id="vh-launch"></div>
+        </section>
         <section class="card" id="card-failsafe">
           <div class="panel-head">FAILSAFE CHAIN <span class="chip part">PARAMETERS ONLY</span></div>
           <div class="card-body" id="vh-failsafe"></div>

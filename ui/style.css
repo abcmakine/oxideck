@@ -1557,6 +1557,18 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .bandlbl .blb { position: absolute; transform: translateX(-50%); }
 .bandnums { display: flex; gap: var(--sp-4); flex-wrap: wrap; margin-top: var(--sp-2); font-size: var(--fs-1); color: var(--text-dim); }
 .bandnums input { width: 80px; background: var(--bg-1); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 2px 6px; font-family: var(--mono); }
+/* ---------- Safety: crash guards, launch and airmode (configurator P4) ---------- */
+/* A choice per row: the number and name, the vehicle default marked in a
+   chip (a word, not colour), the consequence in one line under it. */
+.sfrow { display: flex; gap: var(--sp-3); align-items: flex-start; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4);
+  border-bottom: var(--rule) solid var(--line-soft); cursor: pointer; }
+.sfrow input { width: 20px; height: 20px; margin-top: 2px; flex: none; accent-color: var(--accent); }
+.sfrow b { font-weight: var(--w-label); }
+.sfrow small { display: block; color: var(--text-dim); font-size: var(--fs-1); margin-top: 2px; }
+.sfrow.sel { background: var(--accent-soft); }
+.sfrow .chip { margin-left: var(--sp-2); font-weight: normal; }
+.caution { border: 2px solid var(--warn); background: var(--warn-bg); color: var(--warn-fg); font-weight: var(--w-label); border-radius: var(--radius); }
+.sfcaution { margin: var(--sp-2) var(--sp-3); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-3); }
 /* ---------- Motor check (configurator P3) ---------- */
 /* Frame and outputs lost its test column. */
 .mrow.mhead.nospin, #vh-motors .mrow { grid-template-columns: 92px minmax(160px, 1fr) 100px auto; }

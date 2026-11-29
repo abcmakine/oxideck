@@ -621,8 +621,21 @@ card's Save writes them with the switches and slots.
 
 ### Safety
 
+Configurator P4 added the first two cards
+([configurator-design.md](configurator-design.md) 3.10). Their choices are
+radio rows (`.sfrow`: the number and name, a "vehicle default" chip from
+`js/parammeta.js`'s default, the consequence in one line under it),
+staged and written by the card's Save (card save; the bar says "Disarm
+first" while the vehicle is armed, because it takes these disarmed). A
+parameter the firmware does not have shows "not on this vehicle's
+firmware". Turning launch control on, or airmode to 2, opens a critical
+dialog first (`OxiDialog.confirm`; Cancel puts the choice back); going
+back to the vehicle's own value asks nothing.
+
 | Card | Shows | Uses |
 |---|---|---|
+| CRASH GUARDS (`vh-crash`, `crashGuards()`) | `CRASH_AIR` 0..3 (off; launch window; whole flight; whole flight and Manual in the launch window) and `CRASH_GND` 0..3 (off; no take-off within 10 s; impact latches landed and upside down disarms; impact disarms), each with its consequence; a note that PX4 behaves as 1 / 1 and that which guard disarmed is not reported in a fixed form (gap F-11) | parameters `CRASH_AIR`, `CRASH_GND` (`.liveradio`); card save |
+| LAUNCH AND AIRMODE (`vh-launch`, `launchAirmode()`) | `LAUNCH_CTL` as a switch (`.liveswitch`) with what on and off do, and while on a caution box "a stick move on the ground can spin the motors up. Keep clear of the propellers."; `AIRMODE` 0..2 (thrust only lowered; roll and pitch may raise thrust; yaw too) | parameters `LAUNCH_CTL`, `AIRMODE`; card save; the confirm dialog |
 | FAILSAFE CHAIN (`vh-failsafe`, `failsafe()`) | RC loss → Hold → Return → Land → Descend → Disarm with the vehicle's values, other triggers (static text) | Parameters `RC_TIMEOUT_T`, `FS_HOLD_T`, `RTL_CLIMB_VEL`, `RTL_RETURN_ALT`, `RTL_LOITER_T`, `FS_DESCENT_VEL`, `DISARM_IDLE_T` through `pv(name, unit)` (a missing one shows `NAME ?`) |
 
 ### Ports
