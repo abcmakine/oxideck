@@ -484,3 +484,86 @@ one.
 
 Pages that depend on a firmware gap (F-1..F-11) ship without that part
 and show `GAP F-n` in its place, as the mockups do.
+
+## 8. Redesign after the bench (2026-11-29)
+
+The owner, after the GEPRC bench: the firmware pages and the output pages
+look harder than PX4's; a hobby user must find them as easy as Betaflight's.
+Two pages are redone. Mockups: [firmware](mockups/firmware.html),
+[actuators](mockups/actuators.html) (PNG renders in `mockups/png/`).
+
+### 8.1 Firmware (replaces "Firmware update" and the ribbon's firmware buttons)
+
+- **One menu item, "Firmware"** (HARDWARE, first). The SETUP ribbon loses
+  *Flash*, *OxiBoot* and *ROM loader*; *Reboot* becomes **Restart board**
+  in a BOARD group (now wired: `PREFLIGHT_REBOOT_SHUTDOWN` 1, asks first,
+  refused while armed).
+- **Board** (top): what is connected, in plain words ("Oxipilot firmware,
+  running", the firmware check). The board's name comes from its
+  bootloader during Flash (gap F-2 until the firmware sends it).
+- **1 · Load firmware**: *Load firmware file…*, then one line: "Oxipilot
+  0.9.2 for STM32F405 boards · 412 KB" and "✓ file OK" (stamp CRC and
+  SHA-256 both checked). Layout, CRC, SHA-256 and the minimum bootloader
+  sit under a collapsed **Details**.
+- **2 · Flash**: one **Flash firmware** button (60 px, critical dialog),
+  then **one progress bar** over the whole run, the current step in plain
+  words above it ("Restarting the board…", "Waiting for the bootloader…",
+  "Checking the file fits this board…", "Writing the firmware… 63 % ·
+  about 9 s left", "Starting the new firmware…", "Done: the new firmware
+  runs, your settings are kept"), and the five steps as one line of small
+  marks under it. The bar's share per step: restart 5 %, find 10 %,
+  check 5 %, write 75 %, reconnect 5 %.
+- **Errors** in plain words with what to do ("This file is for a different
+  board (STM32H743). Nothing was changed. Load the file made for your
+  board."); the identity table under *Details*.
+- **Recovery** (collapsed, at the bottom): "Board won't start or won't
+  connect?" with a guided path: 1 flash again (a bootloader left waiting
+  is found by itself); 2 unplug and plug in; 3 the chip's built-in loader
+  (restart into it, or hold BOOT while plugging in; reinstalling the
+  bootloader from OxiDeck is later). A nested **For developers** holds the
+  board image, the bootloader update and the Cube's `.apj`, as text with
+  the command used today.
+- **Words**: "bootloader", not "OxiBoot DFU"; no "alt", "DFU", "fwstamp" or
+  "layout" outside *Details*, *Recovery* and *For developers*.
+- **Unchanged under the hood**: `fwimage.rs`, `dfu.rs`, `dfu_usb.rs`,
+  `flash.rs` (bench-proven); the page and the ribbon change.
+
+### 8.2 Actuators (replaces "Frame and outputs" and "Outputs")
+
+Modelled on the layout and behaviour of PX4's Actuators page. **Read log:**
+PX4 Guide (main), "Actuator Configuration and Testing",
+`https://docs.px4.io/main/en/config/actuators.html`, read 2026-11-29
+through a fetch summary (no code, text or images taken). What we take:
+three sections top to bottom (geometry, outputs by group, testing), the
+"Identify & assign motors" flow (one motor spins, click it on the
+picture), a function dropdown per output, protocol per output group,
+advanced per-output values collapsed, testing behind an enable switch,
+spin direction set next to the test. What we keep of ours: every P3 rule
+(propellers-off acknowledgement, a motor turns only while held, release
+stops, STOP ALL, disabled while armed), the card save, MIL-STD-1472H.
+
+- **(a) Geometry**: frame type; the picture with each motor's number,
+  position and spin (CW/CCW arrows); **Identify & assign motors…**: with
+  the propellers-off switch on, *Hold to spin* runs the next output, the
+  user clicks the motor that turned; repeated for every output, then the
+  mapping is staged (Save and reboot). A motor turns only while held.
+- **(b) Actuator outputs**: one tab per timer group (from the board's
+  metadata; one tab "Outputs" without it); the group's **protocol**
+  (`OUT_TIMk`: board default, DShot150/300/600, OneShot125, PWM Hz), then
+  one row per output: OUTn and its pin label, **Function** dropdown
+  (`OUTn_FUNC`: none, motor 1..n, board default), and its position and
+  spin as a reminder. **Advanced** (collapsed): disarmed / min / max, a
+  gap line until the firmware has them.
+- **(c) Actuator testing**: the **PROPELLERS ARE OFF** switch enables it;
+  one column per motor (a servo column once servos exist): level slider,
+  **Hold to spin**, and **Spin: Normal / Reversed** right there
+  (`MOT_REV`, staged); **Motor idle** (`MOT_IDLE` in %, with its caution)
+  and **Hold: spin a motor at idle**; **STOP ALL**.
+- **Bottom: "Not in this firmware yet"**, short lines with their gaps:
+  F-5 (all motors together), F-14 (servo functions, min / max /
+  disarmed), F-15 (servo test), F-16 (Cube MAIN outputs), F-17 (dynamic
+  idle), F-3 (group members without metadata).
+- **One Save** for the page: *Save and reboot (n)* when an output, frame,
+  protocol or direction changed (they apply at boot), *Save (n)* when only
+  the idle changed.
+- PR 57 (Outputs) is reworked into this page.
