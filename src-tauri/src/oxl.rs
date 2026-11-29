@@ -28,7 +28,8 @@
 //! (and `ARM_POS_REQ` in the header's parameter table, which needs no
 //! change here); schema 27 adds the event 37; schema 28 ends the header
 //! with the board's default function of 16 outputs (`u16` each) in place
-//! of the frame positions of 8 (a byte each). A new version is a new row, a field for what it changed
+//! of the frame positions of 8 (a byte each); schema 29 adds the events
+//! 38 to 41 (the crash guards). A new version is a new row, a field for what it changed
 //! and the read keyed on that field (`docs/log-viewer.md`, "Adding a schema
 //! version").
 //!
@@ -69,7 +70,7 @@ pub struct Layout {
     /// `NoPosition` from 26).
     pub last_reason: u8,
     /// The highest event tag (33 `TiltCutoff`; 35 `HomeSetInAir` from 26;
-    /// 37 `ReturnStalled` from 27).
+    /// 37 `ReturnStalled` from 27; 41 `UpsideDown` from 29).
     pub last_event: u8,
     /// The header ends with the board file's default function of each of
     /// 16 outputs, `u16` each (`board_functions`, 28), in place of the frame
@@ -79,7 +80,7 @@ pub struct Layout {
 
 /// The schema versions this reader understands, one row each (read from
 /// Oxipilot's `crates/log` and its book's schema history).
-pub const LAYOUTS: [Layout; 5] = [
+pub const LAYOUTS: [Layout; 6] = [
     Layout {
         schema: 24,
         step_imu_gyro_clipped: false,
@@ -123,6 +124,15 @@ pub const LAYOUTS: [Layout; 5] = [
         block_imu_flags: true,
         last_reason: 28,
         last_event: 37,
+        header_board_functions: true,
+    },
+    Layout {
+        schema: 29,
+        step_imu_gyro_clipped: true,
+        step_imu_accel_clipped: true,
+        block_imu_flags: true,
+        last_reason: 28,
+        last_event: 41,
         header_board_functions: true,
     },
 ];
@@ -499,6 +509,9 @@ const ACCEL_SIDES: [&str; 6] = [
     "left side",
     "right side",
 ];
+
+/// `RunawayTakeoff`'s axis (event 38).
+const AXES: [&str; 3] = ["roll", "pitch", "yaw"];
 
 fn name(table: &[&'static str], i: u8) -> &'static str {
     table.get(usize::from(i)).copied().unwrap_or("?")
@@ -1249,6 +1262,17 @@ fn event(r: &mut Rd<'_>, lay: &Layout) -> R<(EventKind, String)> {
             };
             (Failsafe, format!("Return stalled ({what}): landing here"))
         }
+        38 => {
+            let axis = name(&AXES, r.u8()?);
+            (Failsafe, format!("Runaway take-off ({axis}): disarmed"))
+        }
+        39 => (Info, "No take-off after arming: disarmed".into()),
+        40 => {
+            let jerk = r.u16()?;
+            let what = if r.bool()? { "disarmed" } else { "landed" };
+            (Warning, format!("Impact ({jerk} g/s): {what}"))
+        }
+        41 => (Warning, "Upside down: disarmed".into()),
         t => return Err(Bad::Tag(t)),
     })
 }
