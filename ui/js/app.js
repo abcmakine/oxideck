@@ -389,8 +389,11 @@
     $("st-gnss").className = "dot" + (rep(f, "gnss") ? (f.gnss_sats >= 8 ? " ok" : " warn") : "");
     // status bar: always the latest frame
     const lf = history[history.length - 1];
-    $("sb-link").textContent = LINK_LABEL[lf.link] + " · " + (lf.source !== "none" && linkInfo && linkInfo.kind !== "none"
-      ? LINK_KIND[linkInfo.kind] + (linkInfo.target ? " " + linkTarget(linkInfo) : "") : lf.source);
+    // The source after the state is the link strip's too: a narrow window
+    // drops it here (style.css) to keep the board in view.
+    const sbLink = esc(LINK_LABEL[lf.link]) + '<span class="sbsrc"> · ' + esc(lf.source !== "none" && linkInfo && linkInfo.kind !== "none"
+      ? LINK_KIND[linkInfo.kind] + (linkInfo.target ? " " + linkTarget(linkInfo) : "") : lf.source) + "</span>";
+    if ($("sb-link").dataset.html !== sbLink) { $("sb-link").dataset.html = sbLink; $("sb-link").innerHTML = sbLink; }
     // Dark cockpit: no source is the calm start (grey); only a chosen
     // source without data draws the eye.
     $("sb-link-dot").className = "dot " + (lf.source === "none" ? "" : lf.link === "Connected" ? "ok" : lf.link === "Waiting" ? "warn" : "bad");
@@ -465,11 +468,39 @@
     $("btn-stop").classList.toggle("sending", stopping);
     showAnswers();
     $("sb-runtime").textContent = "t = " + fmtTime(lf.time_us);
+    showBoard(lf);
     // Parameter download on connect: commands wait until it is complete.
     const pt = lf.params_total, pr = lf.params_received;
     const sp = $("sb-params");
     sp.textContent = pt > 0 ? (pr < pt ? "loading " + pr + "/" + pt + paramsLeft(lf) : pt + " loaded") : lf.source === "none" ? "-" : "waiting";
     sp.className = pt > 0 && pr >= pt ? "ok" : lf.source === "none" ? "" : "warn";
+  }
+
+  // The board and its firmware, always in the status bar while a source
+  // is open: "GEPRC F405 HD · Oxipilot 0.1.0". Older firmware does not say
+  // (it says so); after a lost link the last one stays, dimmed.
+  let boardPolled = 0;
+  function showBoard(lf) {
+    const now = performance.now();
+    if (now - boardPolled > 1000) { boardPolled = now; window.OxiBoardId.poll(); }
+    const item = $("sb-board-item"), b = $("sb-board");
+    const open = lf.source !== "none";
+    item.hidden = !open;
+    if (!open) return;
+    const i = window.OxiBoardId.get();
+    const live = lf.link === "Connected";
+    const t = window.OxiBoardId.label(i) || (live && lf.params_total > 0 ? "board and version not reported" : "board: waiting");
+    // Two parts: the board name may be cut short in a narrow window, the
+    // version never is.
+    const nm = i ? (i.board ? window.OxiBoardId.boardName(i.board) : i.no_board_image ? "no board image" : "") : t;
+    const vr = i && i.version ? i.version : "";
+    const html = '<span class="sbname">' + esc(nm) + "</span>" + (vr ? '<span class="sbver">' + (nm ? " · " : "") + '<span class="sbword">Oxipilot </span>' + esc(vr) + "</span>" : "");
+    if (b.dataset.html !== html) { b.dataset.html = html; b.innerHTML = html; }
+    b.className = i && live ? "" : "stale";
+    // The whole label leads the tooltip: a narrow window cuts it short.
+    const tip = !i ? "This firmware does not report its board and version (it predates AUTOPILOT_VERSION)."
+      : t + " — " + (live ? "" : "last seen before the link was lost; ") + "board " + (i.board || "not said") + ", Oxipilot " + (i.version || "?") + (i.commit ? " (" + i.commit + (i.dirty ? ", local changes" : "") + ")" : "");
+    if (item.title !== tip) item.title = tip;
   }
 
   let pending = false;

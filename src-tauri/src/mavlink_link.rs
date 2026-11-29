@@ -69,6 +69,7 @@
 //! gives the table our position, MSL altitude and ground velocity.
 //! Only the fields the message's flags mark valid are used ([`adsb_report`]).
 
+use crate::identity::BoardIdentity;
 use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
 use crate::port_opener::{PortLink, PortOpener};
 use crate::preflight::{Checklist, Preflight, VehicleView};
@@ -461,6 +462,8 @@ pub struct MavlinkState {
     traffic: TrafficTable,
     /// The vehicle's last `COMPONENT_METADATA`.
     metadata: Option<MetadataRef>,
+    /// Which board it is and what it runs.
+    identity: BoardIdentity,
 }
 
 /// Most STATUSTEXT kinds remembered.
@@ -512,7 +515,13 @@ impl MavlinkState {
             logs: LogClient::default(),
             traffic: TrafficTable::new(),
             metadata: None,
+            identity: BoardIdentity::default(),
         }
+    }
+
+    /// Which board the vehicle is and what it runs, as said so far.
+    pub fn board_identity(&self) -> &BoardIdentity {
+        &self.identity
     }
 
     /// The vehicle's last `COMPONENT_METADATA` (general file URI and CRC).
@@ -971,6 +980,7 @@ impl MavlinkState {
                 let sev = st.severity as u8;
                 self.preflight.status(now_us, &msg);
                 self.logs.on_status_text(&msg);
+                self.identity.on_status_text(&msg);
                 if self.status_queue.len() >= STATUS_QUEUE_MAX {
                     self.status_queue.remove(0);
                 }
@@ -1025,6 +1035,32 @@ impl MavlinkState {
                     );
                 }
                 self.metadata = Some(r);
+            }
+            MavMessage::AUTOPILOT_VERSION(v) => {
+                // Only the autopilot's own (a camera or gimbal answers too).
+                if self.target.is_none_or(|t| t == (header.system_id, header.component_id)) {
+                    let custom: [u8; 8] = v.flight_custom_version;
+                    let changed = self.identity.on_autopilot_version(
+                        v.flight_sw_version,
+                        custom,
+                        v.uid,
+                        v.vendor_id,
+                        v.product_id,
+                        v.board_version,
+                    );
+                    if changed {
+                        let i = &self.identity;
+                        self.push(
+                            now_us,
+                            EventKind::Link,
+                            format!(
+                                "Vehicle firmware: Oxipilot {}{}",
+                                i.version.as_deref().unwrap_or("?"),
+                                i.commit.as_deref().map(|c| format!(" ({c})")).unwrap_or_default()
+                            ),
+                        );
+                    }
+                }
             }
             MavMessage::LOG_ENTRY(e) => self.logs.on_entry(now_us, e),
             MavMessage::LOG_DATA(d) => self.logs.on_data(now_us, d),
@@ -1159,6 +1195,9 @@ impl MavlinkState {
     /// The link was lost: the vehicle may come back restarted, so what the
     /// checklist knew is dropped and a log transfer stops.
     pub fn link_lost(&mut self) {
+        // What it said stays shown; it is asked again on return (the
+        // board may come back with new firmware).
+        self.identity.answered = false;
         self.preflight.clear();
         self.traffic.clear_own();
         self.logs.on_link_lost();
@@ -1426,6 +1465,29 @@ pub fn motor_test(target: (u8, u8), output: u8, percent: f32, timeout_s: f32) ->
     })
 }
 
+/// Asks for `AUTOPILOT_VERSION`: `MAV_CMD_REQUEST_MESSAGE` param1 148, or
+/// on every other try the older `MAV_CMD_REQUEST_AUTOPILOT_CAPABILITIES`
+/// (Oxipilot answers both; the older command is kept for that).
+#[allow(deprecated)]
+pub fn request_autopilot_version(target: (u8, u8), older: bool) -> MavMessage {
+    MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
+        param1: if older { 1.0 } else { 148.0 },
+        command: if older {
+            MavCmd::MAV_CMD_REQUEST_AUTOPILOT_CAPABILITIES
+        } else {
+            MavCmd::MAV_CMD_REQUEST_MESSAGE
+        },
+        target_system: target.0,
+        target_component: target.1,
+        ..COMMAND_LONG_DATA::DEFAULT
+    })
+}
+
+/// How often `AUTOPILOT_VERSION` is asked for until it comes.
+pub const VERSION_RETRY_US: u64 = 1_500_000;
+/// How many times per link (older firmware never answers).
+pub const VERSION_TRIES: u8 = 6;
+
 /// `MAV_CMD_REQUEST_MESSAGE` for `COMPONENT_METADATA` (param1 397).
 pub fn request_component_metadata(target: (u8, u8)) -> MavMessage {
     MavMessage::COMMAND_LONG(COMMAND_LONG_DATA {
@@ -1599,6 +1661,8 @@ pub struct MavlinkSource {
     /// Other components whose parameter list was asked for, kept complete
     /// like the autopilot's (component id -> download state).
     followed: BTreeMap<u8, Follow>,
+    /// `AUTOPILOT_VERSION` asked for on this link: when last, how often.
+    version_ask: Option<(u64, u8)>,
 }
 
 /// List requests sent to a component that never answered before it counts
@@ -1781,7 +1845,27 @@ impl MavlinkSource {
             stop_from_us: 0,
             stop_sent_us: 0,
             followed: BTreeMap::new(),
+            version_ask: None,
         }
+    }
+
+    /// Asks for `AUTOPILOT_VERSION` once the vehicle is known, again every
+    /// [`VERSION_RETRY_US`] until it answers, at most [`VERSION_TRIES`]
+    /// times per link.
+    fn ask_version(&mut self) {
+        let Some(t) = self.state.target() else {
+            return;
+        };
+        if self.state.board_identity().answered {
+            return;
+        }
+        let now = self.time_us;
+        let (last, tries) = self.version_ask.unwrap_or((0, 0));
+        if tries >= VERSION_TRIES || (tries > 0 && now.saturating_sub(last) < VERSION_RETRY_US) {
+            return;
+        }
+        self.version_ask = Some((now, tries + 1));
+        let _ = self.send(&request_autopilot_version(t, tries % 2 == 1));
     }
 
     /// Downloads the parameter list once the vehicle is known: the whole
@@ -2241,6 +2325,7 @@ impl TelemetrySource for MavlinkSource {
                 self.state.forget_params();
                 self.state.link_lost();
                 self.param_sync = None;
+                self.version_ask = None;
                 // Components asked for are read again on return.
                 for f in self.followed.values_mut() {
                     *f = Follow::default();
@@ -2256,6 +2341,7 @@ impl TelemetrySource for MavlinkSource {
             let _ = self.send(&gcs_heartbeat());
         }
         if link == LinkState::Connected {
+            self.ask_version();
             self.sync_params();
         }
         self.pump_logs();
@@ -2295,6 +2381,10 @@ impl TelemetrySource for MavlinkSource {
 
     fn component_metadata(&self) -> Option<MetadataRef> {
         self.state.component_metadata().cloned()
+    }
+
+    fn board_identity(&self) -> Option<BoardIdentity> {
+        Some(self.state.board_identity().clone())
     }
 
     fn component_params(&self, component: u8) -> Option<ComponentParams> {

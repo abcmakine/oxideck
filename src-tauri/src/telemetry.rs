@@ -599,6 +599,11 @@ pub trait TelemetrySource: Send {
     fn component_metadata(&self) -> Option<MetadataRef> {
         None
     }
+    /// Which board the vehicle is and what it runs (`None`: a source
+    /// without a vehicle).
+    fn board_identity(&self) -> Option<crate::identity::BoardIdentity> {
+        None
+    }
     /// Ticket of the command the last successful [`command`](Self::command)
     /// sent, when the vehicle is expected to answer it (`COMMAND_ACK`);
     /// its answer comes later from [`drain_results`](Self::drain_results).

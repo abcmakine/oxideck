@@ -374,7 +374,7 @@ additions:
 | Id | Gap | Wanted | Used by |
 |---|---|---|---|
 | F-1 | No raw sensor stream | `SCALED_IMU` (#26: accelerometer, gyro and compass) and `SCALED_PRESSURE` (#29), 10–25 Hz on USB, only when asked | Sensors graphs, Overview tiles |
-| F-2 | No identity message | `AUTOPILOT_VERSION` (#148): version, board, UID, capabilities; answer to `REQUEST_MESSAGE` 148 | Overview, Setup flow step 1, Firmware result, per-vehicle memory |
+| F-2 | No identity message | `AUTOPILOT_VERSION` (#148): version, board, UID, capabilities; answer to `REQUEST_MESSAGE` 148 | Overview, Setup flow step 1, Firmware result, per-vehicle memory. **OxiDeck side built** (status bar, Overview, Vehicle details, Firmware page; `identity.rs`); closes with Oxipilot 0.1.0, which sends it and the version line. Per-vehicle memory still keys on the firmware line |
 | F-3 | Metadata files are not served | MAVLink FTP (`FILE_TRANSFER_PROTOCOL` #110) for `general.json` and `actuators.json` | Frame and outputs, Setup flow step 2 |
 | F-4 | No parameter metadata over the link | parameter metadata in `COMPONENT_METADATA` (units, ranges, defaults) | Terminal `diff`, Parameters, every card's range check |
 | F-5 | Motor test runs one output only | `DO_MOTOR_TEST` param5 (motor count), or a documented "no" | Motor check "All motors" |
