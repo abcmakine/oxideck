@@ -431,7 +431,7 @@ hold-to-run row for Motor check.
 | P1 (built) | Shell: grouped page menu with marks, page head, link strip (Connect moves, sensor lamps), start-view rule, SETTINGS choice | `ui/index.html`, `ui/style.css`, `ui/js/app.js` (connect, lamps from `SYS_STATUS`), `ui/js/vehicle.js` (`showSection`, menu), `src-tauri` frame: expose `SYS_STATUS` bits if not yet; `docs/ui.md`, 1472 rows |
 | P2 (built) | Overview with 3D attitude and sensor tiles; Radio channel bars and stick view; Sensors gyro graph; the start-view notice moved into the Overview's page head; the Overview reordered after the owner's review (six cards; full checklist and board / estimator detail on pages of their own; rows that only said "not reported" grouped into one gap line) | new `ui/js/live.js` (3D attitude with `viewport.js`'s `buildQuad`, gyro graph), `vehicle.js` (`sensorTiles`, `sticksCard`, `rcInput`), `app.js`, `index.html`, `style.css` |
 | P3 (built) | Motor check page (per-motor slider, hold to run, STOP ALL, direction answer, picture to assign) split from Actuators | `vehicle.js` (`motorCheck`, levels, keys), `index.html`, `style.css`; back end `motor_test` unchanged |
-| P4 | Safety cards: crash guards, launch and airmode | `vehicle.js`, `ui/js/parammeta.js` (schema 29 snapshot) |
+| P4 (built) | Safety cards: crash guards, launch and airmode, with the confirm for launch control on / airmode 2 | `vehicle.js` (`crashGuards`, `launchAirmode`, `.liveradio` / `.liveswitch`), `index.html`, `style.css`; `parammeta.js` already had the four entries |
 | P5 | Setup flow wizard | new `ui/js/setupflow.js` (drives existing card renderers), `localStorage` per vehicle |
 | P6 | Terminal with dump, diff, restore | new `ui/js/terminal.js`; `src-tauri/src/lib.rs` file save/open commands for text files |
 | P7 | Frame presets | new `ui/js/presets.js`, `ui/presets/*.json` (from Oxipilot, F-7) |
@@ -455,7 +455,8 @@ P5 is complete without gaps (version shown as "awaiting" until F-2).
 | 7 | `AIRMODE` default | 2 (Oxipilot PR 125); F-12 resolved |
 
 **Kill and return switches: channel ranges** (owner's decision,
-2026-11-29, replacing the earlier hold). Kill and return get channel
+2026-11-29, replacing the earlier hold; **built** on the Flight modes card
+once the firmware landed, Oxipilot PR 129). Kill and return get channel
 ranges like a hobby configurator's. The UI is its own phase, started when
 the coordinator says the firmware is merged; until then the Flight modes
 card stays as it is.
@@ -471,6 +472,18 @@ card stays as it is.
   25 µs steps (staged, card Save as everywhere). Channel Detect stays;
   after a detection the band is proposed around the position the switch
   is in.
+
+**Motor check becomes Outputs** (owner's decision after the GEPRC bench,
+2026-11-29). Once a board has servo or other non-motor outputs (the Cube
+Orange: six motor outputs plus AUX), the Motor check page grows into an
+**Outputs** control page: one row per output (OUT1..OUT16, as many as the
+board reports) with its function (`OUTn_FUNC`) and timer group
+(`OUT_TIMn`); motor outputs keep the hold-to-run test; non-motor
+functions get a test where the firmware has one (a servo slider, min /
+trim / max, reverse); what the firmware lacks is a GAP line. Every Motor
+check safety rule stays: the propellers-off acknowledgement, release
+stops, controls disabled while armed. Built as its own PR after this
+one.
 
 Pages that depend on a firmware gap (F-1..F-11) ship without that part
 and show `GAP F-n` in its place, as the mockups do.
