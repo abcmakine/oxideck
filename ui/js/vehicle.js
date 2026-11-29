@@ -471,30 +471,37 @@ window.OxiVehicle = (function () {
       return "";
     };
 
-    // Picture of the frame, seen from above, nose up. Each motor shows the
-    // output(s) driving it above the rotor and the expected spin inside.
-    // After a test, the rotors are buttons: click the one that turned.
+    // Picture of the frame, seen from above, nose up, numbered like the
+    // mockup and QGC: each rotor shows its MOTOR number big with the
+    // output(s) driving it small under it, the expected spin as an arrow
+    // round the rotor and only "CW" / "CCW" under it (one numbering in the
+    // picture; the position's name is in the tooltip and the output
+    // table). After a test, the rotors are buttons: click the one that
+    // turned.
     function frameSvg(byPos) {
       const pick = lastSpun && propsOff;
       const pos = positions();
-      const rr = pos.length > 6 ? 24 : pos.length > 4 ? 30 : 40;
-      let g = '<svg class="mframe" viewBox="-10 -10 340 320">';
+      const rr = pos.length > 6 ? 22 : pos.length > 4 ? 28 : 36;
+      let g = '<svg class="mframe" viewBox="-10 -10 340 330">';
       for (const [, , x, y] of pos) g += '<line class="arm" x1="160" y1="150" x2="' + x + '" y2="' + y + '"/>';
       g += '<rect class="body" x="132" y="122" width="56" height="56" rx="8"/>';
       g += '<path class="nose" d="M160 104l-10 14h20z"/><text class="lbl" x="160" y="150">FRONT</text>';
       for (const [code, name, x, y, dir] of pos) {
         const outs = byPos[code] || [];
         const spin = outs.includes(spinning);
-        g += '<g class="mpos' + (pick ? " pick" : "") + '" data-pos="' + code + '">';
-        g += '<circle class="rotor' + (spin ? " spin" : "") + '" cx="' + x + '" cy="' + y + '" r="' + rr + '"/>';
-        // Expected spin: three quarters of a circle with an arrow head.
         const cw = dir === "cw";
-        const r = Math.round(rr * 0.55), sx = x, sy = y - r, ex = cw ? x - r : x + r, ey = y;
+        g += '<g class="mpos' + (pick ? " pick" : "") + '" data-pos="' + code + '"><title>Motor ' + code + " · " + esc(name) + " · " +
+          (cw ? "clockwise" : "counter-clockwise") + " · " + (outs.length ? outs.map((k) => "OUT" + k).join(" + ") : "no output") + "</title>";
+        g += '<circle class="rotor' + (spin ? " spin" : "") + (outs.length ? "" : " none") + '" cx="' + x + '" cy="' + y + '" r="' + rr + '"/>';
+        // Expected spin: three quarters of a ring just outside the rotor,
+        // from the top round to the side moving upwards, with an arrow head.
+        const r = rr + 6, sx = x, sy = y - r, ex = cw ? x - r : x + r, ey = y;
         g += '<path class="dir" d="M' + sx + " " + sy + " A" + r + " " + r + " 0 1 " + (cw ? 1 : 0) + " " + ex + " " + ey + '"/>';
-        // Both arcs end on the side moving upwards: an upward arrow head.
-        g += '<path class="dirhead" d="M' + (ex - 6) + " " + (ey + 8) + "L" + ex + " " + ey + "L" + (ex + 6) + " " + (ey + 8) + '"/>';
-        g += '<text class="out" x="' + x + '" y="' + (y - rr - 10) + '">' + (outs.length ? outs.map((k) => "OUT" + k).join(" + ") : "no output") + "</text>";
-        g += '<text class="lbl" x="' + x + '" y="' + (y + rr + 12) + '">' + code + " " + esc(name) + " · " + (cw ? "CW" : "CCW") + "</text>";
+        g += '<path class="dirhead" d="M' + (ex - 5) + " " + (ey + 7) + "L" + ex + " " + ey + "L" + (ex + 5) + " " + (ey + 7) + '"/>';
+        g += '<text class="mnum" x="' + x + '" y="' + (y - rr * 0.12) + '" style="font-size:' + Math.round(rr * 0.95) + 'px">' + code + "</text>";
+        const ol = outs.length ? outs.map((k) => "OUT" + k).join("+") : "no OUT";
+        g += '<text class="out" x="' + x + '" y="' + (y + rr * 0.55) + '" style="font-size:' + Math.max(9, Math.round(rr * (ol.length > 5 ? 0.3 : 0.38))) + 'px">' + ol + "</text>";
+        g += '<text class="lbl" x="' + x + '" y="' + (y + rr + 18) + '">' + (cw ? "CW" : "CCW") + "</text>";
         g += "</g>";
       }
       return g + "</svg>";

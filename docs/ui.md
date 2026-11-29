@@ -670,8 +670,12 @@ outputs* and *Outputs* into one page, laid out like PX4's Actuators page
 (behaviour and layout only). Top to bottom:
 
 - **Geometry** (`geometry`): *Frame* (`#m-frame`, `FRAME_TYPE`) and the
-  picture (`frameSvg`: each motor's number, position, the output(s)
-  driving it and the expected spin, CW/CCW arrows). **Identify & assign
+  picture (`frameSvg`, numbered like the mockup and QGC: each rotor
+  shows its motor number big with the output(s) driving it small under
+  it, the expected spin as an arrow round the rotor and only CW / CCW
+  under it; the position's name is in its tooltip and in the output
+  table, so there is one numbering in the picture and no caption can run
+  into another or into FRONT). **Identify & assign
   motors…** (`#act-ident`; enabled with the link, disarmed and the
   propellers-off switch on): for each motor output in turn (`ident`), a
   *Hold to spin OUTn* button (the same hold-to-run test: it turns only

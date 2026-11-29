@@ -515,11 +515,13 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .mframe .arm { stroke: var(--line); stroke-width: 8; stroke-linecap: round; }
 .mframe .body { fill: var(--bg-2); stroke: var(--line); }
 .mframe .nose { fill: var(--text); }
-.mframe .rotor { fill: none; stroke: var(--text-dim); stroke-width: 1.5; }
+.mframe .rotor { fill: var(--bg-1); stroke: var(--text-dim); stroke-width: 1.5; }
 .mframe .rotor.spin { stroke: var(--warn); stroke-width: 3; fill: var(--warn-bg); stroke-dasharray: 6 3; }
 .mframe .dir, .mframe .dirhead { fill: none; stroke: var(--c-2); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .mframe text { font-family: var(--mono); text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
-.mframe text.out { fill: var(--text); font-size: var(--fs-3); font-weight: 600; }
+.mframe text.mnum { fill: var(--text); font-weight: 700; font-family: var(--font); }
+.mframe text.out { fill: var(--text-dim); font-weight: 600; }
+.mframe .rotor.none { stroke-dasharray: 4 3; }
 .mframe text.lbl { fill: var(--text-dim); font-size: var(--fs-1); }
 .mframe .mpos.pick { cursor: pointer; }
 .mframe .mpos.pick:hover .rotor { stroke: var(--accent); fill: var(--accent-soft); }
@@ -1666,7 +1668,7 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .acthead { margin: var(--sp-4) var(--sp-3) var(--sp-2); padding-bottom: var(--sp-1); font-size: var(--fs-3); font-weight: var(--w-label);
   border-bottom: var(--rule) solid var(--line); letter-spacing: .04em; }
 .actgeo { display: flex; gap: var(--sp-4); align-items: flex-start; flex-wrap: wrap; padding: 0 var(--sp-3); }
-.actgeo .mframe { max-width: 340px; }
+.actgeo .mframe { max-width: 400px; }
 .actident { flex: 1 1 300px; padding-top: var(--sp-2); }
 .actident #act-ident { min-height: 52px; }
 .acttabs { display: flex; gap: var(--sp-1); flex-wrap: wrap; padding: 0 var(--sp-3) var(--sp-2); }
