@@ -546,6 +546,150 @@ window.OxiVehicle = (function () {
         (dup && cur > 0 ? '<span class="mdup">motor ' + cur + " also on " + dup + "</span>" : "") + "</div>";
     }
 
+    // ---------- Actuators (owner's redesign after the bench, 2026-11-29) ----------
+    // One page modelled on the layout and behaviour of PX4's Actuators page
+    // (configurator-design.md 8.2): (a) geometry with Identify & assign,
+    // (b) actuator outputs by timer group with a function per output,
+    // (c) actuator testing with each motor's spin direction and the idle;
+    // what the firmware lacks is listed at the bottom. Every Motor check
+    // rule stays: the propellers-off acknowledgement, a motor turns only
+    // while its button is held, release stops, STOP ALL, disabled while armed.
+    let actTab = 0;           // the output group shown
+    let ident = null;         // Identify & assign: { list: [outputs], i }
+    let identMsg = "";
+    const PROTOCOLS = [[0, "Board default"], [-5, "DShot150"], [-4, "DShot300"], [-3, "DShot600"], [-1, "OneShot125"], [50, "PWM 50 Hz"], [400, "PWM 400 Hz"], [490, "PWM 490 Hz"]];
+    const motorOuts = () => motorOutputs().filter((k) => outCode(k) > 0).sort((a, b) => outCode(a) - outCode(b) || a - b);
+
+    function geometry(byPos, pos) {
+      const fcur = val("FRAME_TYPE") >= 0 ? val("FRAME_TYPE") : 0;
+      let fopts = "";
+      frameList().forEach(([i, name]) => { fopts += '<option value="' + i + '"' + (fcur === i ? " selected" : "") + ">" + esc(name) + "</option>"; });
+      let h = '<div class="actgeo"><div><div class="mthr"><span>Frame' + mark("FRAME_TYPE") + '</span><select id="m-frame" class="mselect-frame">' + fopts + "</select></div>" +
+        frameSvg(byPos) + "</div><div class=\"actident\">";
+      const armed = linked() && !!frame.armed;
+      if (!ident) {
+        const why = !linked() ? "needs the vehicle connected" : armed ? "the vehicle is armed" : !propsOff ? "switch PROPELLERS ARE OFF on in Actuator testing below first" : "";
+        h += '<button class="btn primary" id="act-ident"' + (why ? " disabled" : "") + ">Identify &amp; assign motors…</button>" +
+          '<div class="pnote">' + esc(why || "Spins each output in turn while you hold the button; you click the motor that turned on the picture. The outputs are assigned for you (Save and reboot keeps them).") + "</div>";
+      } else {
+        const k = ident.list[ident.i];
+        const on = spinning === k;
+        h += "<b>Output " + (ident.i + 1) + " of " + ident.list.length + ": OUT" + k + "</b>" +
+          '<div class="pnote">Hold the button, watch which motor turns, let go, then click that motor on the picture.</div>' +
+          '<div class="mstop"><button class="spinbtn mhold' + (on ? " on" : "") + '" data-out="' + k + '"' + (propsOff && linked() && !armed ? "" : " disabled") + ">" + (on ? "SPINNING OUT" + k : "HOLD TO SPIN OUT" + k) + "</button>" +
+          '<button class="btn" id="act-ident-skip">Skip</button><button class="btn" id="act-ident-stop">Stop identifying</button></div>' +
+          (lastSpun === k ? '<div class="pnote"><b>Now click the motor that turned.</b></div>' : "");
+      }
+      if (identMsg) h += '<div class="pnote">' + esc(identMsg) + "</div>";
+      const bad = pos.filter(([c]) => (byPos[c] || []).length !== 1).map(([c, n]) => c + " " + n);
+      if (bad.length) h += '<div class="mbad">Arming is refused until each motor has exactly one output: ' + esc(bad.join(", ")) + ".</div>";
+      return h + "</div></div>";
+    }
+
+    function outputsSection(pos) {
+      // Tabs: the board's timer groups (metadata), else one list.
+      const groups = meta ? meta.groups.map((g, i) => ({ label: g.label || "Group " + (i + 1), outs: g.channels.map((c) => c.output).filter((k) => ("OUT" + k + "_FUNC") in params), proto: g.protocol }))
+        : [{ label: "Outputs", outs: boardOutputs().filter((k) => ("OUT" + k + "_FUNC") in params) }];
+      if (actTab >= groups.length) actTab = 0;
+      let h = '<div class="acttabs" role="tablist">' + groups.map((g, i) => '<button class="acttab' + (i === actTab ? " sel" : "") + '" role="tab" aria-selected="' + (i === actTab) + '" data-tab="' + i + '">' +
+        esc(g.label) + (g.outs.length ? " · OUT" + g.outs[0] + (g.outs.length > 1 ? "–" + g.outs[g.outs.length - 1] : "") : "") + "</button>").join("") + "</div>";
+      const g = groups[actTab];
+      const inUse = outtimInUse()[actTab];
+      const tim = "OUT_TIM" + (actTab + 1);
+      if (meta && tim in params) {
+        const cur = Number(val(tim));
+        let po = "";
+        for (const [v, l] of PROTOCOLS.concat(PROTOCOLS.some(([v]) => v === cur) ? [] : [[cur, timName(cur)]])) po += '<option value="' + v + '"' + (v === cur ? " selected" : "") + ">" + esc(l) + "</option>";
+        h += '<div class="mthr"><span>Protocol' + mark(tim) + '</span><select class="livesel" data-name="' + tim + '">' + po + "</select>" +
+          "<span>all outputs of the group share it" + (inUse ? "; running now: " + esc(inUse.name) + (inUse.bad ? " (refused, board protocol kept)" : "") : "") + "</span></div>";
+      }
+      for (const k of g.outs) {
+        const name = "OUT" + k + "_FUNC";
+        const raw = val(name);
+        const posName = (c) => (pos.find(([p]) => p === c) || [0, ""])[1];
+        let opts = "";
+        const fns = meta ? meta.functions : [[-1, "Board default"], [0, "None"]].concat(pos.map(([c]) => [c, "Motor " + c]));
+        for (const [code, label] of fns) {
+          let text = label;
+          if (code === -1) text += defaultOut(k) > 0 ? " (motor " + defaultOut(k) + ")" : " (none)";
+          else if (code > 0 && code <= 12 && !posName(code) && raw !== code) continue;
+          opts += '<option value="' + code + '"' + (raw === code ? " selected" : "") + ">" + esc(text) + "</option>";
+        }
+        const m = outCode(k);
+        const p = pos.find(([c]) => c === m);
+        const lbl = outLabel(k);
+        h += '<div class="actrow"><b>OUT' + k + (lbl ? " <small>" + esc(lbl) + "</small>" : "") + "</b>" +
+          '<select class="mselect" data-out="' + k + '" data-name="' + name + '" aria-label="Function of OUT' + k + '">' + opts + "</select>" + mark(name) +
+          '<span class="note">' + (p ? esc(p[1]) + " · " + (p[4] === "cw" ? "CW" : "CCW") : "") + "</span></div>";
+      }
+      h += '<details class="actadv"><summary>Advanced: disarmed / min / max values</summary><div class="pnote">Not in this firmware yet (see the list at the bottom).</div></details>';
+      return h;
+    }
+
+    function testingSection() {
+      const outs = motorOuts();
+      const pos = positions();
+      const rev = val("MOT_REV") || 0;
+      const armed = linked() && !!frame.armed;
+      const canSpin = propsOff && linked() && !armed;
+      let h = '<label class="mprops' + (propsOff ? " on" : "") + '"><input type="checkbox" id="m-props"' + (propsOff ? " checked" : "") + "> PROPELLERS ARE OFF · enable testing</label>";
+      if (!linked()) h += '<div class="mbad">No link to the vehicle: the motors cannot be tested.</div>';
+      else if (armed) h += '<div class="mbad"><b>The vehicle is armed.</b> Testing is refused while armed; disarm first.</div>';
+      let copts = "";
+      for (const c of THR_CAPS) copts += '<option value="' + c + '"' + (c === throttleCap ? " selected" : "") + ">" + c + " %</option>";
+      h += '<div class="mthr"><span>Test limit</span><select id="m-cap" title="Highest test level for every motor">' + copts + "</select>" +
+        "<span>A slider sets the level; a motor turns only while its button is held, one at a time.</span></div>";
+      h += '<div class="mcols">';
+      for (const k of outs) {
+        const m = outCode(k);
+        const pn = (pos.find(([c]) => c === m) || [0, ""])[1];
+        const lv = levelOf(k);
+        const us = linked() && frame.motor_out ? frame.motor_out[k - 1] || 0 : 0;
+        const live = us > 0 ? Math.max(0, Math.min(100, (us - 1000) / 10)) : 0;
+        const on = spinning === k && spinPct == null;
+        const bit = k <= 16 ? 1 << (k - 1) : 0;
+        h += '<div class="mcol' + (on ? " on" : "") + '">' +
+          "<b>Motor " + m + "</b><small>OUT" + k + (pn ? " · " + esc(pn) : "") + "</small>" +
+          '<span class="mlv" id="m-lv-' + k + '">' + lv + " %</span>" +
+          '<div class="mbars"><input type="range" class="mlevel" data-out="' + k + '" min="1" max="' + throttleCap + '" value="' + lv + '"' +
+          (canSpin && !spinning ? "" : " disabled") + ' aria-label="Test level of motor ' + m + '">' +
+          '<span class="mout" title="What the output gets now"><i style="height:' + live.toFixed(0) + '%"></i></span></div>' +
+          '<button class="spinbtn mhold' + (on ? " on" : "") + '" data-out="' + k + '"' + (canSpin ? "" : " disabled") + ">" + (on ? "SPINNING" : "HOLD TO SPIN") + "</button>" +
+          (bit ? '<label class="mspinlbl">Spin<select class="mspin" data-bit="' + (k - 1) + '" aria-label="Spin direction of motor ' + m + '">' +
+            '<option value="0"' + (rev & bit ? "" : " selected") + ">Normal</option><option value=\"1\"" + (rev & bit ? " selected" : "") + ">Reversed</option></select></label>" : "") +
+          "</div>";
+      }
+      h += "</div>";
+      // Motor idle, here as in the hobby configurators' motor pages.
+      if ("MOT_IDLE" in params) {
+        const pct = idlePct();
+        if (!outs.includes(idleOut)) idleOut = outs[0] || 0;
+        const why = !canSpin ? "" : !(pct > 0) ? "MOT_IDLE is not a number" : pct > throttleCap ? "idle " + pct + " % is above the test limit " + throttleCap + " %" : "";
+        let mo = "";
+        for (const k of outs) mo += '<option value="' + k + '"' + (k === idleOut ? " selected" : "") + ">Motor " + outCode(k) + "</option>";
+        const on = spinning && spinPct != null;
+        h += '<div class="prow idlerow"><span>Motor idle' + mark("MOT_IDLE") + '</span><label><input type="number" class="idlepct" min="2" max="20" step="0.5" value="' +
+          (pct == null ? "" : pct) + '"' + (armed ? " disabled" : "") + "> %</label></div>";
+        h += '<div class="idlespin"><select id="idle-out"' + (spinning ? " disabled" : "") + ' aria-label="Motor to spin at idle">' + mo + "</select>" +
+          '<button class="spinbtn mhold idlebtn' + (on ? " on" : "") + '" data-out="' + idleOut + '" data-idle="1"' + (!canSpin || why || !idleOut ? " disabled" : "") + ">" +
+          (on ? "SPINNING AT IDLE" : "HOLD: SPIN AT IDLE") + "</button><span>" + esc(why || "Too low and a motor can stop in a fast descent; too high and the vehicle will not come down at low throttle.") + "</span></div>";
+      }
+      h += '<div class="mstop"><button class="btn mstopall" id="m-stopall"' + (propsOff && linked() ? "" : " disabled") + ">STOP ALL</button>" +
+        "<span>Release stops a motor; Escape and Space do too. Disabled while armed.</span></div>";
+      if (motorMsg) h += '<div class="pnote">' + esc(motorMsg) + "</div>";
+      return h;
+    }
+
+    function gapsSection() {
+      let h = gapLine("Spin all motors together", "the vehicle tests one output at a time", "F-5", "DO_MOTOR_TEST with a motor count (param5)");
+      h += gapLine("Servo functions, min / max / disarmed / fail values, reverse", "not in this firmware yet", "F-14", "OUTn_DIS / MIN / MAX / FAIL, OUT_REV and the servo codes (ADR-0048 AO4)");
+      h += gapLine("Servo test slider", "no test command for a non-motor output", "F-15", "DO_SET_SERVO, or a servo mode of DO_MOTOR_TEST");
+      h += gapLine("Dynamic idle (held by motor rpm)", "not in this firmware", "F-17", "bidirectional DShot rpm in the idle rule");
+      if (meta && /cube/i.test(String(meta.board.name || meta.board.uid || ""))) h += gapLine("MAIN 1..8 (IO co-processor)", "not driven by this firmware", "F-16", "ADR-0048 AO8");
+      if (!meta) h += gapLine("Output groups and pin names", "need the board's metadata from the vehicle", "F-3", "MAVLink FTP for actuators.json");
+      return h;
+    }
+
     function motors() {
       if (!("OUT1_FUNC" in params)) {
         return metaBlock() + row("Outputs", NA("no OUTn_FUNC from the vehicle (firmware before ADR-0015, or parameters still loading)"));
@@ -553,45 +697,15 @@ window.OxiVehicle = (function () {
       if (frameErrors.length) {
         return row("Actuators", "frame table error in this OxiDeck build (" + frameErrors.join(", ") + "): motor setup disabled", "bad");
       }
-      const outs = motorOutputs();
       const byPos = {};
-      for (const k of outs) { const c = outCode(k); (byPos[c] = byPos[c] || []).push(k); }
+      for (const k of motorOutputs()) { const c = outCode(k); (byPos[c] = byPos[c] || []).push(k); }
       const pos = positions();
-      const bad = pos.filter(([c]) => (byPos[c] || []).length !== 1).map(([c, n]) => c + " " + n);
-      const rev = val("MOT_REV") || 0;
-      const armed = linked() && !!frame.armed;
-      const canSpin = propsOff && linked() && !armed;
-      let h = metaBlock();
-      if (armed) h += '<div class="mbad"><b>The vehicle is armed.</b> The motor test is refused while armed; disarm first.</div>';
-      const fcur = val("FRAME_TYPE") >= 0 ? val("FRAME_TYPE") : 0;
-      let fopts = "";
-      frameList().forEach(([i, name]) => { fopts += '<option value="' + i + '"' + (fcur === i ? " selected" : "") + ">" + esc(name) + "</option>"; });
-      h += '<div class="mthr"><span>Frame' + mark("FRAME_TYPE") + '</span><select id="m-frame" class="mselect-frame">' + fopts + "</select>" +
-        (meta && meta.frames[frameCode()] ? "<span>geometry from the vehicle's metadata</span>" : "<span>geometry from OxiDeck's own table</span>") + "</div>";
-      h += "<ol class=\"msteps\"><li>Spin each motor on the " + '<button class="btn" data-goto="motorcheck">Outputs</button>' + " page and see which one turns.</li>" +
-        "<li>Pick each output's motor in the list below (or click the motor in the picture on Outputs).</li>" +
-        "<li>If it turned against the arrow, tick <i>reversed</i>. <i>Save and reboot</i> writes the changes, stores them and restarts the vehicle: functions and the frame apply at the next boot. Test again afterwards. <i>Reversed</i> only acts on outputs that carry digital ESC commands; on brushed outputs it does nothing and the board file states the spin.</li></ol>";
-      h += frameSvg(byPos);
-      if (outs.some((k) => val("OUT" + k + "_FUNC") === -1)) {
-        h += '<div class="pnote">An output set to -1 (board default) follows the motor order in the board file, which the metadata does not carry: the picture assumes the common Betaflight numbering for quad X (output n = motor n for the other frames). ' +
-          "On Outputs, run an output and click the motor that turned; that writes the position explicitly.</div>";
-      }
-      if (bad.length) h += '<div class="mbad">Arming is refused until each motor has exactly one output: ' + esc(bad.join(", ")) + ".</div>";
-      h += '<div class="mrow mhead nospin"><span>Output</span><span>Function</span><span>Direction' + mark("MOT_REV") + "</span></div>";
-      const dupOf = (k) => { const c = outCode(k); return (byPos[c] || []).filter((j) => j !== k).map((j) => "OUT" + j).join(", "); };
-      if (meta) {
-        for (const g of meta.groups) {
-          const gouts = g.channels.map((c) => c.output).filter((k) => outs.includes(k));
-          h += '<div class="mgroup"><b>' + esc(g.label) + "</b> <span>" + esc(OA.protoName(g.protocol)) + (g.bidirectional ? ", bidirectional capable" : "") +
-            "</span> <small>all outputs of a group share its protocol and rate" + (g.protocols.length ? " (the timer can run " + esc(g.protocols.map(OA.protoName).join(", ")) + ")" : "") + "</small></div>";
-          if (!gouts.length) h += '<div class="pnote">No OUTn_FUNC parameter for these outputs.</div>';
-          for (const k of gouts) h += outRow(k, pos, rev, canSpin, dupOf(k));
-        }
-      } else {
-        for (const k of outs) h += outRow(k, pos, rev, canSpin, dupOf(k));
-      }
-      h += cardBar("vh-motors") + liveSave();
-      h += '<div class="pnote">The direction goes to the ESCs as DShot commands; nothing is written into the ESCs.</div>';
+      let h = '<h3 class="acthead">Geometry</h3>' + geometry(byPos, pos);
+      h += '<h3 class="acthead">Actuator outputs</h3>' + outputsSection(pos);
+      h += '<h3 class="acthead">Actuator testing</h3>' + testingSection();
+      h += '<h3 class="acthead">Not in this firmware yet</h3>' + gapsSection();
+      h += metaBlock();
+      h += cardBar("vh-motors");
       return h;
     }
 
@@ -638,51 +752,6 @@ window.OxiVehicle = (function () {
       const named = meta && meta.functions.find(([c]) => c === raw);
       return { text: named ? named[1] : "function " + raw, kind: raw >= 33 ? "servo" : "other" };
     }
-    function outputsTable() {
-      const outs = boardOutputs();
-      const inUse = outtimInUse();
-      let h = head("ALL OUTPUTS");
-      h += '<div class="pnote">' + outs.length + " output" + (outs.length === 1 ? "" : "s") + " on this board, " +
-        (meta ? "from the board's metadata." : outs.length && linked() && frame.motor_out && frame.motor_out.some((u) => u > 0) ? "from what the vehicle drives (SERVO_OUTPUT_RAW, outputs 1..8; outputs 9..16 need the board's metadata)." : "assumed from the frame (the vehicle reports none yet).") +
-        " Functions are changed on " + '<button class="btn" data-goto="motors">Frame and outputs</button>' + ".</div>";
-      // Timer groups: protocol set (OUT_TIMk) and in use (the vehicle's line).
-      const nGroups = meta ? meta.groups.length : inUse.length;
-      if (nGroups) {
-        h += '<div class="otgroups">';
-        for (let g = 1; g <= nGroups; g++) {
-          const set = ("OUT_TIM" + g) in params ? timName(Number(val("OUT_TIM" + g))) : "not reported";
-          const use = inUse[g - 1];
-          const members = meta ? meta.groups[g - 1].channels.map((c) => "OUT" + c.output).join(", ") : "";
-          h += '<div class="otg"><b>Group ' + g + (meta && meta.groups[g - 1].label ? " · " + esc(meta.groups[g - 1].label) : "") + "</b>" +
-            "<span>set: " + esc(set) + mark("OUT_TIM" + g) + "</span>" +
-            "<span>" + (use ? "in use: " + esc(use.name) + (use.bad ? ' <b class="bad">! refused, board protocol kept</b>' : "") : '<i class="na">in use: not reported</i>') + "</span>" +
-            (members ? "<span>" + esc(members) + "</span>" : "") + "</div>";
-        }
-        h += "</div>";
-      }
-      if (!meta) h += gapLine("Which outputs share a timer group", "needs the board's metadata from the vehicle", "F-3", "MAVLink FTP for actuators.json; until then the developer tools can load it by hand");
-      h += '<div class="otrow othead"><span>Output</span><span>Function</span><span>Group</span><span>Now</span><span>Test</span></div>';
-      let servo = false;
-      for (const k of outs) {
-        const f = funcText(k);
-        const mc = metaChannel(k);
-        const us = linked() && frame.motor_out ? frame.motor_out[k - 1] || 0 : 0;
-        let test;
-        if (f.kind === "motor") test = "HOLD TO RUN M" + outCode(k) + " above";
-        else if (f.kind === "none") test = '<i class="na">no function</i>';
-        else { test = '<span class="chip gap" title="No servo test command in this firmware">GAP F-15</span>'; servo = true; }
-        h += '<div class="otrow' + (spinning === k ? " on" : "") + '"><b>OUT' + k + (mc && mc.ch.label ? " <small>" + esc(mc.ch.label) + "</small>" : "") + "</b>" +
-          "<span>" + esc(f.text) + mark("OUT" + k + "_FUNC") + "</span><span>" + (mc ? mc.group : '<i class="na">?</i>') + "</span>" +
-          '<span class="mono">' + (us > 0 ? us + " µs" : "-") + "</span><span>" + test + "</span></div>";
-      }
-      // What the firmware does not have yet, said once each (not faked).
-      h += gapLine("Servo functions, min / trim / max, fail value, reverse", servo ? "these outputs have none in this firmware" : "not in this firmware yet", "F-14", "OUTn_DIS / MIN / MAX / FAIL, OUT_REV and the servo codes (ADR-0048 AO4)");
-      h += gapLine("Servo test (slider)", "no test command for a non-motor output", "F-15", "DO_SET_SERVO, or a servo mode of DO_MOTOR_TEST");
-      if (meta && /cube/i.test(String(meta.board.name || meta.board.uid || ""))) {
-        h += gapLine("MAIN 1..8 (IO co-processor)", "not driven by this firmware", "F-16", "ADR-0048 AO8: the Cube's MAIN outputs become OUT7..OUT14 once the IO co-processor is driven");
-      }
-      return h;
-    }
     function gapLine(k, text, gap, why) {
       return '<div class="otgap"><span>' + esc(k) + "</span><span>" + esc(text) + '</span><span class="chip gap" title="' + esc(why) + '">GAP ' + esc(gap) + "</span></div>";
     }
@@ -695,90 +764,6 @@ window.OxiVehicle = (function () {
     // never above the test limit, disabled while armed).
     const idlePct = () => { const v = Number(val("MOT_IDLE")); return Number.isFinite(v) ? Math.round(v * 1000) / 10 : null; };
     let idleOut = 0;          // the output SPIN AT IDLE runs (0: the first motor)
-    function motorIdle() {
-      if (!("MOT_IDLE" in params)) return row("MOT_IDLE", NA("not on this vehicle's firmware"));
-      const pct = idlePct();
-      const outs = motorOutputs().filter((k) => outCode(k) > 0).sort((a, b) => outCode(a) - outCode(b) || a - b);
-      if (!outs.includes(idleOut)) idleOut = outs[0] || 0;
-      const armed = linked() && !!frame.armed;
-      const why = !linked() ? "no link to the vehicle" : armed ? "the vehicle is armed" : !propsOff ? "tick PROPELLERS ARE OFF in the card above first"
-        : !(pct > 0) ? "MOT_IDLE is not a number" : pct > throttleCap ? "idle " + pct + " % is above the test limit " + throttleCap + " %: raise the limit above" : "";
-      let h = '<div class="prow idlerow"><span>Motor idle' + mark("MOT_IDLE") + '</span><label><input type="number" class="idlepct" min="2" max="20" step="0.5" value="' +
-        (pct == null ? "" : pct) + '"' + (armed ? " disabled" : "") + "> % of full command</label></div>";
-      h += '<div class="caution sfcaution">&#9670; Too low and a motor can stop in a fast descent; too high and the vehicle will not come down at low throttle.</div>';
-      let mo = "";
-      for (const k of outs) mo += '<option value="' + k + '"' + (k === idleOut ? " selected" : "") + ">M" + outCode(k) + " · OUT" + k + "</option>";
-      const on = spinning && spinPct != null;
-      h += '<div class="idlespin"><select id="idle-out"' + (spinning ? " disabled" : "") + ">" + mo + "</select>" +
-        '<button class="spinbtn mhold idlebtn' + (on ? " on" : "") + '" data-out="' + idleOut + '" data-idle="1"' + (why || !idleOut ? " disabled" : "") + ">" +
-        (on ? "RUNNING AT IDLE" : "HOLD: SPIN AT IDLE") + "</button><span>" + esc(why || "Runs the chosen motor at " + pct + " % (the staged value) while held.") + "</span></div>";
-      h += '<div class="otgap"><span>Dynamic idle (held by motor rpm)</span><span>not in this firmware</span><span class="chip gap" title="An rpm-based idle needs bidirectional DShot rpm in the idle rule">GAP F-17</span></div>';
-      return h + cardBar("vh-idle");
-    }
-
-    // Motor check (configurator-design.md 3.4, phase P3). Locked until the
-    // propellers-off box is ticked (the first tick in a session asks
-    // first); then one column per motor output: a level slider (sets the
-    // level only), the live output, and HOLD TO RUN, which runs that one
-    // output while held (a dead-man control: release, Escape, Space, window
-    // blur, arming or a lost link stop it). STOP ALL sends 0 % to every
-    // output. MIL-STD-1472H 5.7.19.3.1 (two distinct actions), 5.7.19.2.1
-    // (one action to a safe state), 5.1.2.2.3.11 (stop always reachable).
-    function motorCheck() {
-      if (!("OUT1_FUNC" in params)) return row("Outputs", NA("no OUTn_FUNC from the vehicle (firmware before ADR-0015, or parameters still loading)"));
-      // Columns in motor order (M1, M2 ...), not output order.
-      const outs = motorOutputs().filter((k) => outCode(k) > 0).sort((a, b) => outCode(a) - outCode(b) || a - b);
-      const pos = positions();
-      const byPos = {};
-      for (const k of motorOutputs()) { const c = outCode(k); (byPos[c] = byPos[c] || []).push(k); }
-      const rev = val("MOT_REV") || 0;
-      const armed = linked() && !!frame.armed;
-      const canSpin = propsOff && linked() && !armed;
-      let h = '<label class="mprops' + (propsOff ? " on" : "") + '"><input type="checkbox" id="m-props"' + (propsOff ? " checked" : "") + "> PROPELLERS ARE OFF</label>";
-      h += '<div class="pnote">Tick it with every propeller removed. The first tick in a session asks first; leaving this page, arming or losing the link clears it.</div>';
-      if (!linked()) h += '<div class="mbad">No link to the vehicle: the motors cannot be tested.</div>';
-      else if (armed) h += '<div class="mbad"><b>The vehicle is armed.</b> The motor test is refused while armed; disarm first.</div>';
-      let copts = "";
-      for (const c of THR_CAPS) copts += '<option value="' + c + '"' + (c === throttleCap ? " selected" : "") + ">" + c + " %</option>";
-      h += '<div class="mthr"><span>Test limit</span><select id="m-cap" title="Highest test level for every motor">' + copts + "</select>" +
-        "<span>Sliders set the level only. A motor turns only while its button is held, one at a time.</span></div>";
-      h += '<div class="mcols">';
-      for (const k of outs) {
-        const m = outCode(k);
-        const pn = (pos.find(([c]) => c === m) || [0, ""])[1];
-        const lv = levelOf(k);
-        const us = linked() && frame.motor_out ? frame.motor_out[k - 1] || 0 : 0;
-        const live = us > 0 ? Math.max(0, Math.min(100, (us - 1000) / 10)) : 0;
-        const on = spinning === k;
-        h += '<div class="mcol' + (on ? " on" : "") + (lastSpun === k ? " last" : "") + '">' +
-          "<b>M" + m + "</b><small>OUT" + k + (pn ? " · " + esc(pn) : "") + "</small>" +
-          '<span class="mlv" id="m-lv-' + k + '">' + lv + " %</span>" +
-          '<div class="mbars"><input type="range" class="mlevel" data-out="' + k + '" min="1" max="' + throttleCap + '" value="' + lv + '"' +
-          (canSpin && !spinning ? "" : " disabled") + ' aria-label="Test level of M' + m + '">' +
-          '<span class="mout" title="What the output gets now (SERVO_OUTPUT_RAW)"><i style="height:' + live.toFixed(0) + '%"></i></span></div>' +
-          '<span class="mus">' + (us > 0 ? us + " µs" : "-") + "</span>" +
-          '<button class="spinbtn mhold' + (on ? " on" : "") + '" data-out="' + k + '"' + (canSpin ? "" : " disabled") + ">" +
-          (on ? "RUNNING M" + m : "HOLD TO RUN M" + m) + "</button></div>";
-      }
-      h += "</div>";
-      h += '<div class="mstop"><button class="btn mstopall" id="m-stopall"' + (propsOff && linked() ? "" : " disabled") + ">STOP ALL</button>" +
-        '<button class="btn" disabled title="The vehicle tests one output at a time">Run all motors</button>' +
-        '<span>The vehicle tests one output at a time</span><span class="chip gap" title="Needs DO_MOTOR_TEST with a motor count (param5) from the vehicle">GAP F-5</span></div>';
-      if (lastSpun && propsOff) {
-        const bit = lastSpun <= 8 ? 1 << (lastSpun - 1) : 0;
-        h += '<div class="mask"><b>OUT' + lastSpun + " just ran.</b> Did it turn as the arrow in the picture shows?" +
-          (bit ? '<button class="btn mdir" data-dir="drawn">As drawn</button><button class="btn mdir" data-dir="opposite">Opposite</button>'
-            : '<span class="na">no MOT_REV bit for this output</span>') +
-          " Then click the motor that turned in the picture, if it is not the one shown.</div>";
-        h += frameSvg(byPos);
-      }
-      h += outputsTable();
-      h += cardBar("vh-motorcheck");
-      h += '<div class="pnote">HOLD TO RUN sends MAV_CMD_DO_MOTOR_TEST for that output (1-based, board order) at its level, again every 250 ms while held (each lasts 0.5 s), and 0 % when it is let go. ' +
-        "The limit and the repeat timing are fixed in OxiDeck. <i>Opposite</i> flips the output's MOT_REV bit; <i>Save and reboot</i> writes it. " + (motorMsg ? esc(motorMsg) : "") + "</div>";
-      return h;
-    }
-
     // ---------- card edits: staged, written by the card's Save ----------
     // A card control only stages its value in `pending` (MIL-STD-1472H
     // 5.1.3.11.1.1 user pacing, 5.1.3.11.1.4 explicit completion action);
@@ -803,16 +788,17 @@ window.OxiVehicle = (function () {
       "vh-modes": (n) => /^RC_(ARM|MODE|RTL|KILL)_CH$|^RC_MAP_|^RC_MODE\d$|^RC_(RTL|KILL)_(LO|HI)$/.test(n),
       "vh-rates": (n) => /^ACRO_/.test(n),
       "vh-tuning": (n) => TUNING_FIELDS.some(([f]) => f === n),
-      "vh-motors": (n) => /^(FRAME_TYPE|MOT_REV|OUT\d+_FUNC)$/.test(n),
-      "vh-motorcheck": (n) => /^(MOT_REV|OUT\d+_FUNC)$/.test(n),
-      "vh-idle": (n) => n === "MOT_IDLE",
+      "vh-motors": (n) => /^(FRAME_TYPE|MOT_REV|MOT_IDLE|OUT\d+_FUNC|OUT_TIM\d)$/.test(n),
       "vh-vtx": (n) => /^VTX_/.test(n),
       "vh-crash": (n) => n === "CRASH_AIR" || n === "CRASH_GND",
       "vh-launch": (n) => n === "AIRMODE" || n === "LAUNCH_CTL",
     };
     // Applied only at the next boot: Save also stores, and the vehicle restarts.
     // OUTn_FUNC and FRAME_TYPE apply at the next boot (ADR-0048 3.3 rule 2).
-    const REBOOT_CARDS = { "vh-ports": true, "vh-rcproto": true, "vh-motors": true, "vh-motorcheck": true };
+    const REBOOT_CARDS = { "vh-ports": true, "vh-rcproto": true, "vh-motors": true };
+    // A card needs the restart only when a staged value applies at boot:
+    // on Actuators the idle alone applies at once.
+    const needsReboot = (id) => !!REBOOT_CARDS[id] && (id !== "vh-motors" || cardPending(id).some((n) => n !== "MOT_IDLE"));
     const updatesOf = (name) => { const p = plist.find((x) => x.name === name); return p ? p.updates || 0 : 0; };
     const same = CS.same;
     // Stages a value; one equal to the vehicle's is no change.
@@ -835,13 +821,13 @@ window.OxiVehicle = (function () {
     // Save / Revert and the pending count, once per editing card.
     const cardBar = (id) => CS.barHtml({
       id, n: cardPending(id).length, bad: cardErrors(id).length, busy: !!busyCard[id], linked: linked(),
-      label: REBOOT_CARDS[id] ? "Save and reboot" : "Save", msg: cardMsg[id],
-      why: (id === "vh-motors" || id === "vh-idle" || id === "vh-motorcheck" || id === "vh-crash" || id === "vh-launch") && linked() && frame.armed ? "Disarm first: the vehicle refuses these while armed" : "",
+      label: needsReboot(id) ? "Save and reboot" : "Save", msg: cardMsg[id],
+      why: (id === "vh-motors" || id === "vh-crash" || id === "vh-launch") && linked() && frame.armed ? "Disarm first: the vehicle refuses these while armed" : "",
     });
     async function saveCard(id) {
       const names = cardPending(id);
       if (!names.length || busyCard[id] || cardErrors(id).length || !linked()) return false;
-      if (id === "vh-motors" || id === "vh-motorcheck") stopSpin();
+      if (id === "vh-motors") stopSpin();
       busyCard[id] = true;
       cardMsg[id] = "";
       key = ""; render();
@@ -859,7 +845,7 @@ window.OxiVehicle = (function () {
       busyCard[id] = false;
       const ok = names.filter((n) => results[n] && results[n].s === "ok").length;
       cardMsg[id] = ok + " of " + names.length + " confirmed by the vehicle";
-      if (REBOOT_CARDS[id]) {
+      if (needsReboot(id)) {
         if (ok < names.length) cardMsg[id] += "; nothing stored, no restart";
         else {
           const err = await window.OxiBridge.saveParams();
@@ -944,7 +930,7 @@ window.OxiVehicle = (function () {
       // Repeated while held: a lost link ends the test within 0.5 s.
       spinTimer = setInterval(spinSend, 250);
       shownHtml["vh-motors"] = null;
-      shownHtml["vh-motorcheck"] = null;
+      shownHtml["vh-motors"] = null;
       render();
     }
     function stopSpin() {
@@ -967,7 +953,7 @@ window.OxiVehicle = (function () {
     });
     // A level slider is not redrawn while it is dragged.
     document.addEventListener("pointerdown", (e) => { if (e.target.classList && e.target.classList.contains("mlevel")) levelDrag = true; });
-    document.addEventListener("pointerup", () => { if (levelDrag) { levelDrag = false; shownHtml["vh-motorcheck"] = null; key = ""; render(); } });
+    document.addEventListener("pointerup", () => { if (levelDrag) { levelDrag = false; shownHtml["vh-motors"] = null; key = ""; render(); } });
     document.addEventListener("click", async (e) => {
       if (e.target && e.target.classList && e.target.classList.contains("accelcal")) {
         if (accelBusy || !linked() || frame.armed) return;
@@ -1058,17 +1044,37 @@ window.OxiVehicle = (function () {
         key = ""; render();
         return;
       }
-      if (e.target && e.target.classList && e.target.classList.contains("mdir") && lastSpun && lastSpun <= 8) {
-        const bit = 1 << (lastSpun - 1);
-        const cur = val("MOT_REV") || 0;
-        // As drawn: nothing to change. Opposite: flip the output's bit.
-        if (e.target.dataset.dir === "opposite") stage("MOT_REV", cur ^ bit);
-        motorMsg = e.target.dataset.dir === "opposite" ? "OUT" + lastSpun + ": direction flipped (staged)" : "OUT" + lastSpun + ": direction as drawn";
+      const tab = e.target.closest && e.target.closest(".acttab");
+      if (tab) { actTab = Number(tab.dataset.tab); key = ""; render(); return; }
+      if (e.target && e.target.id === "act-ident") {
+        const list = motorOutputs();
+        if (!propsOff || !linked() || frame.armed || !list.length) return;
+        ident = { list, i: 0 };
+        identMsg = "";
+        lastSpun = 0;
+        key = ""; render();
+        return;
+      }
+      if (e.target && (e.target.id === "act-ident-skip" || e.target.id === "act-ident-stop")) {
+        if (!ident) return;
+        if (e.target.id === "act-ident-stop" || ident.i + 1 >= ident.list.length) {
+          identMsg = e.target.id === "act-ident-stop" ? "Identifying stopped; what was assigned stays staged." : "All outputs gone through; Save and reboot keeps the assignment.";
+          ident = null;
+        } else ident.i += 1;
+        lastSpun = 0;
         key = ""; render();
         return;
       }
       const g = e.target.closest && e.target.closest(".mpos.pick");
-      if (g && lastSpun) assignMotor(lastSpun, Number(g.dataset.pos));
+      if (g && lastSpun) {
+        assignMotor(lastSpun, Number(g.dataset.pos));
+        if (ident && ident.list[ident.i] === lastSpun) {
+          if (ident.i + 1 >= ident.list.length) { ident = null; identMsg = "All outputs assigned (staged): Save and reboot keeps them."; }
+          else ident.i += 1;
+          lastSpun = 0;
+          key = ""; render();
+        }
+      }
     });
     document.addEventListener("input", (e) => {
       if (e.target.classList && e.target.classList.contains("mlevel")) {
@@ -1107,18 +1113,18 @@ window.OxiVehicle = (function () {
         }
         propsOff = on;
         if (!propsOff) { stopSpin(); lastSpun = 0; }
-        key = ""; shownHtml["vh-motors"] = null; shownHtml["vh-motorcheck"] = null; render();
+        key = ""; shownHtml["vh-motors"] = null; shownHtml["vh-motors"] = null; render();
       }
       if (t.classList && t.classList.contains("idlepct")) {
         const v = t.value.trim() === "" ? NaN : Number(t.value) / 100;
         stage("MOT_IDLE", Number.isFinite(v) ? Math.round(v * 10000) / 10000 : NaN);
-        shownHtml["vh-idle"] = null; key = ""; render();
+        shownHtml["vh-motors"] = null; key = ""; render();
         return;
       }
-      if (t.id === "idle-out") { idleOut = Number(t.value); shownHtml["vh-idle"] = null; key = ""; render(); return; }
+      if (t.id === "idle-out") { idleOut = Number(t.value); shownHtml["vh-motors"] = null; key = ""; render(); return; }
       if (t.id === "m-cap") {
         throttleCap = Number(t.value);
-        shownHtml["vh-idle"] = null;
+        shownHtml["vh-motors"] = null;
         throttlePct = Math.min(throttlePct, throttleCap);
         key = ""; render();
       }
@@ -1131,6 +1137,13 @@ window.OxiVehicle = (function () {
       }
       if (t.id === "m-frame") { stage("FRAME_TYPE", Number(t.value)); key = ""; render(); }
       if (t.classList && t.classList.contains("mselect")) assignMotor(Number(t.dataset.out), Number(t.value));
+      if (t.classList && t.classList.contains("mspin")) {
+        const bit = 1 << Number(t.dataset.bit);
+        const cur = val("MOT_REV") || 0;
+        stage("MOT_REV", t.value === "1" ? cur | bit : cur & ~bit);
+        key = ""; render();
+        return;
+      }
       if (t.classList && t.classList.contains("revbox")) {
         const bit = 1 << Number(t.dataset.bit);
         const cur = val("MOT_REV") || 0;
@@ -1947,7 +1960,7 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, levels, idleOut, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
+      const k = JSON.stringify([lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, levels, idleOut, actTab, ident, identMsg, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
       if (k === key) return;
       key = k;
       // Only touch a card whose content changed: live RC bars must not
@@ -1955,7 +1968,7 @@ window.OxiVehicle = (function () {
       const put = (id, html) => {
         if (shownHtml[id] === html) return;
         if (id === "vh-modes" && bandDrag) return;
-        if (id === "vh-motorcheck" && levelDrag) return;
+        if (id === "vh-motors" && levelDrag) return;
         shownHtml[id] = html;
         $(id).innerHTML = html.split("<b></b>").join(naHtml());
       };
@@ -1974,8 +1987,6 @@ window.OxiVehicle = (function () {
       put("vh-gyro", gyro());
       put("vh-accel", accel());
       put("vh-motors", motors());
-      put("vh-motorcheck", motorCheck());
-      put("vh-idle", motorIdle());
       put("vh-vtx", vtx());
       put("vh-preflight", preflightCard());
       put("vh-logs", logsCard());
@@ -2104,8 +2115,8 @@ window.OxiVehicle = (function () {
     function showSection(name) {
       if (!document.querySelector('.vsec[data-sec="' + name + '"]')) name = "summary";
       // The motor test's safety switch never outlives the section.
-      if (name === "vtx" || name === "motors" || name === "motorcheck") shownHtml["vh-" + name] = null;
-      if (section === "motorcheck" && name !== "motorcheck") { propsOff = false; lastSpun = 0; stopSpin(); }
+      if (name === "vtx" || name === "motors") shownHtml["vh-" + name] = null;
+      if (section === "motors" && name !== "motors") { propsOff = false; lastSpun = 0; ident = null; identMsg = ""; stopSpin(); }
       section = name;
       for (const b of document.querySelectorAll("#vnav button[data-sec]")) b.classList.toggle("active", b.dataset.sec === name);
       for (const d of document.querySelectorAll(".vsec")) d.hidden = d.dataset.sec !== name;
@@ -2128,7 +2139,7 @@ window.OxiVehicle = (function () {
         paramRangeError(n, Number(pending[n])) ? "bad" : ""]).concat(...others.map((c) => c.rows()));
       const why = (ids.length && !linked() ? "no link to the vehicle" : ids.some((id) => cardErrors(id).length) ? "a value is not valid" : "") ||
         others.map((c) => c.blocked()).find(Boolean) || "";
-      const labels = ids.filter((id) => REBOOT_CARDS[id]).map(() => "Save and reboot").concat(others.map((c) => c.label)).filter((l) => l && l !== "Save");
+      const labels = ids.filter((id) => needsReboot(id)).map(() => "Save and reboot").concat(others.map((c) => c.label)).filter((l) => l && l !== "Save");
       const buttons = [["stay", "Stay", false], ["discard", "Discard changes", false]];
       if (!why) buttons.push(["save", labels[0] || "Save", true]);
       const a = await window.OxiDialog.choose({

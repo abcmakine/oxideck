@@ -1660,3 +1660,22 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .fwusb span { color: var(--text-dim); font-size: var(--fs-1); }
 .fwusblist { margin: 0 var(--sp-3) var(--sp-2); padding: var(--sp-2) var(--sp-3); max-height: 260px; overflow: auto; white-space: pre-wrap;
   background: var(--bg-0); border: var(--rule) solid var(--line); border-radius: var(--radius); font-size: var(--fs-1); }
+
+/* ---------- Actuators (owner's redesign, configurator-design.md 8.2) ---------- */
+.actcards { grid-template-columns: minmax(280px, 1000px); }
+.acthead { margin: var(--sp-4) var(--sp-3) var(--sp-2); padding-bottom: var(--sp-1); font-size: var(--fs-3); font-weight: var(--w-label);
+  border-bottom: var(--rule) solid var(--line); letter-spacing: .04em; }
+.actgeo { display: flex; gap: var(--sp-4); align-items: flex-start; flex-wrap: wrap; padding: 0 var(--sp-3); }
+.actgeo .mframe { max-width: 340px; }
+.actident { flex: 1 1 300px; padding-top: var(--sp-2); }
+.actident #act-ident { min-height: 52px; }
+.acttabs { display: flex; gap: var(--sp-1); flex-wrap: wrap; padding: 0 var(--sp-3) var(--sp-2); }
+.acttab { padding: var(--sp-2) var(--sp-3); background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); cursor: pointer; min-height: 40px; }
+.acttab.sel { border-color: var(--accent); background: var(--accent-soft); font-weight: var(--w-label); }
+.actrow { display: grid; grid-template-columns: 120px minmax(200px, 320px) auto 1fr; gap: var(--sp-3); align-items: center; padding: var(--sp-1) var(--sp-3); border-bottom: var(--rule) solid var(--line-soft); }
+.actrow b small { color: var(--text-dim); font-weight: normal; }
+.actrow select { background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 4px 6px; min-height: 36px; }
+.mcol .mspinlbl { display: flex; gap: var(--sp-1); align-items: center; font-size: var(--fs-1); color: var(--text-dim); }
+.mcol .mspin { background: var(--bg-2); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 2px 4px; }
+.actadv { margin: var(--sp-2) var(--sp-3); }
+.actadv > summary { cursor: pointer; color: var(--text-dim); padding: var(--sp-1) 0; }

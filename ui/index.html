@@ -509,8 +509,7 @@
       <button data-sec="checklist">Pre-flight checklist<span class="mk" data-mk="checklist"></span></button>
       <div class="vnav-head">HARDWARE</div>
       <button data-sec="firmware">Firmware update</button>
-      <button data-sec="motors">Frame and outputs</button>
-      <button data-sec="motorcheck">Outputs</button>
+      <button data-sec="motors">Actuators</button>
       <button data-sec="sensors">Sensors and calibration<span class="mk" data-mk="sensors"></span></button>
       <button data-sec="ports">Serial ports</button>
       <button data-sec="power" disabled title="Later: needs BATTERY_STATUS and current parameters from the vehicle (gap F-8); the BAT_* parameters are in Parameters">Battery<span class="mk">(later)</span></button>
@@ -703,20 +702,6 @@
         </section>
       </div>
     </div>
-    <div class="vsec" data-sec="motorcheck" hidden>
-      <div class="phead"><h2>Outputs</h2><p>Every output the board drives: its function and timer group, and a test for each motor, propellers off.</p></div>
-      <div class="cards single">
-        <section class="card" id="card-motorcheck">
-          <div class="panel-head">OUTPUTS <span class="chip live">DO_MOTOR_TEST / SERVO_OUTPUT_RAW / OUTn_FUNC / OUT_TIMn</span></div>
-          <div class="card-body" id="vh-motorcheck"></div>
-        </section>
-        <section class="card" id="card-idle">
-          <div class="panel-head">MOTOR IDLE <span class="chip live">MOT_IDLE</span></div>
-          <div class="card-body" id="vh-idle"></div>
-        </section>
-      </div>
-    </div>
-    <!-- Firmware update (js/firmware.js; src-tauri flash.rs, fwimage.rs, dfu.rs). -->
     <div class="vsec" data-sec="firmware" hidden>
       <div class="phead"><h2>Firmware update</h2><p>Choose an Oxipilot image and write it to the board through OxiBoot, in one press.</p></div>
       <div class="cards single">
@@ -735,10 +720,10 @@
       </div>
     </div>
     <div class="vsec" data-sec="motors" hidden>
-      <div class="phead"><h2>Frame and outputs</h2><p>The frame, and which output drives which motor and in which direction.</p></div>
-      <div class="cards single">
+      <div class="phead"><h2>Actuators</h2><p>The frame, which output drives which motor, and testing them, on one page.</p></div>
+      <div class="cards single actcards">
         <section class="card" id="card-motors">
-          <div class="panel-head">ACTUATORS <span class="chip live">COMPONENT_METADATA / OUTn_FUNC / MOT_REV</span></div>
+          <div class="panel-head">ACTUATORS <span class="chip live">OUTn_FUNC / OUT_TIMn / MOT_REV / MOT_IDLE</span></div>
           <div class="card-body" id="vh-motors"></div>
         </section>
       </div>
