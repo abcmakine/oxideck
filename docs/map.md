@@ -165,7 +165,7 @@ in that file on this computer; it is never sent back to the page (the
 field shows "stored", an empty field keeps it, a tick removes it) and is
 not part of the cache path.
 
-![Providers (outdated tab names: FLIGHT is now FLY)](screenshots/map-providers.png)
+![SETTINGS → Map → Providers](screenshots/map-providers.png)
 
 ## Terrain elevation
 

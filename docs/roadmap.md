@@ -101,7 +101,7 @@ first flight, first.
    rules (64 items, height 0..1000 m, take-off > 0, hold 0..3600 s, first
    item take-off on the ground, unreachable items) and the F13 default fence
    (300 m / 120 m / 5 m) drawn dashed. Upload / Download / Start disabled.
-   Screenshot (outdated, old MISSION tab): `docs/screenshots/mission.png`.
+   Screenshot: `docs/screenshots/mission.png`.
    *To wire:* MISSION_* in `mavlink_link.rs`; NED → lat/lon needs the
    vehicle's origin (GLOBAL_POSITION_INT at arm, or HOME_POSITION once the
    controller sends it); download fills the editor; MISSION_CURRENT
@@ -111,7 +111,7 @@ first flight, first.
    BROWNOUT flagged with the UnexpectedReset arming consequence), firmware
    CRC stamp, parameter storage, baro, loop timing against the 1 ms period.
    Version and board identity "awaiting". Screenshot:
-   `docs/screenshots/vehicle.png` (outdated, old VEHICLE tab).
+   `docs/screenshots/vehicle.png`.
    *Controller ask:* AUTOPILOT_VERSION (version, board UID), a board-info
    message from the board image; structured status instead of text parsing.
 3. **SETUP tab, pre-flight checklist** (replaced the arming checks card,

@@ -8,7 +8,7 @@ event list. Oxipilot roadmap E6. The log comes from the vehicle
 (ANALYZE → Logs on the vehicle, or Oxipilot's `logget`), from a USB stream capture, or
 from the SITL (`sim-runner --log`).
 
-![The log viewer with a SITL flight (outdated: shows the old LOG tab, now ANALYZE → Flight log)](screenshots/log-viewer.png)
+![ANALYZE → Flight log with a SITL flight](screenshots/log-viewer.png)
 
 *The page with the full SITL log of `tests/data/viewer_flight.toml`: the
 back end's real answers for that file (summary and a whole-log window),
