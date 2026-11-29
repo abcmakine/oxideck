@@ -389,7 +389,9 @@ sideways scrolling:
 - **Port list** (`refreshPorts`): every 1.5 s while the serial source is
   selected, and when the list is opened. Keeps the current choice if it is
   still present, else the last used port (`localStorage` `oxideck.port`),
-  else a newly appeared one.
+  else a newly appeared one. Not while a flash runs (`firmware.busy()`):
+  the board is in its bootloader then, so the choice stays on its port and
+  the source button reads *USB bootloader* instead of another COM port.
 - **Browser tree** (`.tree .node[data-sel]`): `vehicle`, `imu`, `baro`,
   `gnss`, `mag`, `wp:home`; the selection picks what `renderProps(f)`
   writes into `#props-body`.

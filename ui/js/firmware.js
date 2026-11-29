@@ -220,6 +220,8 @@ window.OxiFirmware = (function () {
 
     return {
       update(f, armedLatch) { frame = f; armedSeen = !!armedLatch; render(); },
+      // A flash is under way: the board is off its serial port meanwhile.
+      busy: running,
     };
   }
   return { create };
