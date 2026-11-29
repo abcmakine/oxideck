@@ -3,7 +3,7 @@
 name = "oxideck"
 description = "OxiDeck: Oxipilot yer kontrol istasyonu prototipi (Tauri v2, demo telemetri)."
 license = "GPL-3.0-or-later"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.94"
 repository = "https://github.com/abcmakine/oxideck"
