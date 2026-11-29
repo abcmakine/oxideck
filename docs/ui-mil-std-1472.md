@@ -63,6 +63,10 @@ comment and updates its row here.
 | 5.4.7.1 | Values read at 5.8 mrad | fixed | attitude digits at 24 px, gyro values at 18 px, RC values at 16 px mono |
 | 5.2.2.14.1.2 | The primary 3-D presentation is egocentric | meets | the Overview's attitude view starts behind the vehicle (nose away); *Zero yaw* keeps it so, and turns the drawing only |
 | 5.1.2.2.1, 5.2.2.10.4, 5.2.2.14.1.7 | Information grouped by task, headed, with little clutter | fixed | the Overview shows six cards in two rows (attitude, sensors; arming, board and firmware, setup steps); the full checklist and the board / estimator detail are pages of their own; rows that only said "not reported" or "awaiting" are one line naming the firmware gap (`gapRow`, `ui/js/vehicle.js`) |
+| 5.7.19.3.1, 5.12.3.4.12.7 | A setting that can make the vehicle hazardous cannot be chosen by accident | fixed | Safety: turning launch control on or airmode to 2 (motors can spin at zero throttle) opens the critical dialog first; Cancel puts the choice back (`launchAirmode`, `ui/js/vehicle.js`, P4) |
+| 5.7.2, 5.7.3 | A hazard is cautioned where it is set | fixed | Safety: while launch control is on, a caution box says a stick move on the ground can spin the motors up |
+| 5.1.3.11.1.1, 5.1.3.11.1.2 | Entries are paced by the user and visibly accepted | fixed | crash guard, launch and airmode choices are staged and written by the card's Save, with each value's answer (card save); refused while armed, with the reason |
+| 5.1.2.2.1.5, 5.1.3.1.16 | Same form for the same kind of choice; not colour alone | fixed | the four settings share one radio-row form; the selected row is filled and checked, the vehicle default is a chip with the words |
 | 5.4.1.2 | Every control is labeled with what it does | meets | link strip buttons carry words (*Connect*, the source) without icons; each SETUP page has a head with its name and purpose (`.phead`) |
 
 ### 5.12 Remote and automated systems

@@ -146,6 +146,62 @@ window.OxiVehicle = (function () {
       const v = params[name];
       return v == null ? '<span class="pv na">' + name + " ?</span>" : '<span class="pv">' + name + " " + (+v.toFixed(2)) + " " + unit + "</span>";
     }
+    // Safety: crash guards, launch control and airmode (configurator-design.md
+    // 3.10, phase P4). Each choice is a radio row with its consequence in
+    // one line; the vehicle's default is marked. Staged, written by the
+    // card's Save (refused while armed: the vehicle takes these disarmed).
+    const CRASH_AIR_OPTS = [
+      [0, "Off", "No tilt cut-off in the air."],
+      [1, "Launch window", "A tilt beyond 60° (or STAB_TILT_MAX + 20) for 0.3 s disarms, from arming until 4 s after the take-off, in the self-levelling modes."],
+      [2, "Whole flight", "As 1, for the whole flight in the self-levelling modes."],
+      [3, "Whole flight, Manual launch too", "As 2, and in Manual (rate) during the launch window."],
+    ];
+    const CRASH_GND_OPTS = [
+      [0, "Off", "No guards on the ground."],
+      [1, "No take-off", "Disarms when no take-off follows within 10 s of arming."],
+      [2, "Impact and upside down", "As 1; an impact with the throttle stick down latches landed; lying upside down for 1 s disarms, in every mode."],
+      [3, "Impact disarms", "As 2, but an impact disarms instead of latching landed."],
+    ];
+    const AIRMODE_OPTS = [
+      [0, "Thrust only lowered", "Roll and pitch give way at low thrust."],
+      [1, "Roll and pitch may raise thrust", "Yaw never raises it."],
+      [2, "Yaw too", "Full authority at zero throttle on every axis; a large yaw demand raises the thrust."],
+    ];
+    const metaDefault = (name) => { const m = (window.OxiParamMeta || {})[name]; return m ? m.d : null; };
+    function radioRows(name, opts) {
+      if (!(name in params)) return row(name, NA("not on this vehicle's firmware"));
+      const cur = Number(val(name));
+      const def = metaDefault(name);
+      let h = '<div class="pgroup-head">' + name + mark(name) + "</div>";
+      for (const [v, label, line] of opts) {
+        h += '<label class="sfrow' + (cur === v ? " sel" : "") + '"><input type="radio" class="liveradio" name="r-' + name + '" data-name="' + name + '" value="' + v + '"' +
+          (cur === v ? " checked" : "") + "><span><b>" + v + " · " + esc(label) + "</b>" +
+          (def === v ? ' <span class="chip">vehicle default</span>' : "") + "<small>" + esc(line) + "</small></span></label>";
+      }
+      return h;
+    }
+    function crashGuards() {
+      let h = radioRows("CRASH_AIR", CRASH_AIR_OPTS) + radioRows("CRASH_GND", CRASH_GND_OPTS);
+      h += '<div class="pnote">PX4 behaves as CRASH_AIR 1 and CRASH_GND 1; the vehicle default (0, 0) is Betaflight\'s. ' +
+        "Which guard disarmed is not reported in a fixed form yet (gap F-11): read the vehicle's message in the event log.</div>";
+      return h + cardBar("vh-crash");
+    }
+    function launchAirmode() {
+      let h = "";
+      if ("LAUNCH_CTL" in params) {
+        const on = !!Number(val("LAUNCH_CTL"));
+        const def = metaDefault("LAUNCH_CTL");
+        h += '<div class="pgroup-head">LAUNCH_CTL' + mark("LAUNCH_CTL") + "</div>";
+        h += '<label class="sfrow' + (on ? " sel" : "") + '"><input type="checkbox" class="liveswitch" data-name="LAUNCH_CTL"' + (on ? " checked" : "") +
+          "><span><b>Launch control " + (on ? "on" : "off") + "</b>" + (def === (on ? 1 : 0) ? ' <span class="chip">vehicle default</span>' : "") +
+          "<small>On: on the ground with a manual throttle (Stabilize, Manual) the sticks can lean or yaw the vehicle at zero throttle. Off: the motors stay at idle with the throttle down, whatever the sticks do.</small></span></label>";
+        if (on) h += '<div class="caution sfcaution">&#9670; On: a stick move on the ground can spin the motors up. Keep clear of the propellers.</div>';
+      } else h += row("LAUNCH_CTL", NA("not on this vehicle's firmware"));
+      h += radioRows("AIRMODE", AIRMODE_OPTS);
+      h += '<div class="pnote">On the ground, launch control decides whether airmode applies. Turning launch control on, or airmode to 2, asks first.</div>';
+      return h + cardBar("vh-launch");
+    }
+
     function failsafe() {
       const n = (title, body, extra) => '<div class="fs-node' + (extra || "") + '"><b>' + title + "</b><small>" + body + "</small></div>";
       const a = (t) => '<div class="fs-arrow">' + t + "</div>";
@@ -579,6 +635,8 @@ window.OxiVehicle = (function () {
       "vh-tuning": (n) => TUNING_FIELDS.some(([f]) => f === n),
       "vh-motors": (n) => /^(FRAME_TYPE|MOT_REV|OUT\d+_FUNC)$/.test(n),
       "vh-vtx": (n) => /^VTX_/.test(n),
+      "vh-crash": (n) => n === "CRASH_AIR" || n === "CRASH_GND",
+      "vh-launch": (n) => n === "AIRMODE" || n === "LAUNCH_CTL",
     };
     // Applied only at the next boot: Save also stores, and the vehicle restarts.
     // OUTn_FUNC and FRAME_TYPE apply at the next boot (ADR-0048 3.3 rule 2).
@@ -605,7 +663,7 @@ window.OxiVehicle = (function () {
     const cardBar = (id) => CS.barHtml({
       id, n: cardPending(id).length, bad: cardErrors(id).length, busy: !!busyCard[id], linked: linked(),
       label: REBOOT_CARDS[id] ? "Save and reboot" : "Save", msg: cardMsg[id],
-      why: id === "vh-motors" && linked() && frame.armed ? "Disarm first: the vehicle refuses these while armed" : "",
+      why: (id === "vh-motors" || id === "vh-crash" || id === "vh-launch") && linked() && frame.armed ? "Disarm first: the vehicle refuses these while armed" : "",
     });
     async function saveCard(id) {
       const names = cardPending(id);
@@ -1298,7 +1356,7 @@ window.OxiVehicle = (function () {
         stage("VTX_BAND", 0); stage("VTX_FREQ", b.freqs[ci]);
       }
     }
-    document.addEventListener("change", (e) => {
+    document.addEventListener("change", async (e) => {
       const t = e.target;
       if (t.id === "vtx-band") {
         const v = Number(t.value);
@@ -1317,6 +1375,27 @@ window.OxiVehicle = (function () {
         key = ""; render();
       }
       if (t.classList && t.classList.contains("livebox")) { stage(t.dataset.name, t.checked ? 1 : 0); key = ""; render(); }
+      // Safety choices; the two that let the motors spin at zero throttle
+      // ask first (MIL-STD-1472H 5.7.19.3.1).
+      if (t.classList && (t.classList.contains("liveradio") || t.classList.contains("liveswitch"))) {
+        const name = t.dataset.name;
+        const v = t.classList.contains("liveswitch") ? (t.checked ? 1 : 0) : Number(t.value);
+        const risky = (name === "LAUNCH_CTL" && v === 1) || (name === "AIRMODE" && v === 2);
+        if (risky && Number(params[name]) !== v && window.OxiDialog) {
+          const ok = await window.OxiDialog.confirm({
+            title: name === "LAUNCH_CTL" ? "LAUNCH CONTROL ON?" : "AIRMODE 2?",
+            text: name === "LAUNCH_CTL"
+              ? "With launch control on, a stick move on the ground can spin the motors up at zero throttle. Keep clear of the propellers whenever the vehicle is armed."
+              : "Airmode 2 gives full authority at zero throttle on every axis: a large yaw demand raises the thrust, and with launch control on the motors can spin up on the ground.",
+            rows: [[name, fmt(params[name]) + " -> " + v], ["Vehicle", linked() ? (frame.armed ? "ARMED: Save is refused until disarmed" : "disarmed") : "no link", linked() && !frame.armed ? "" : "warn"]],
+            confirm: name === "LAUNCH_CTL" ? "Turn it on" : "Set airmode 2", danger: true,
+          });
+          if (!ok) { shownHtml[name === "LAUNCH_CTL" || name === "AIRMODE" ? "vh-launch" : "vh-crash"] = null; key = ""; render(); return; }
+        }
+        stage(name, v);
+        key = ""; render();
+        return;
+      }
       if (t.id === "vtx-file" && t.files && t.files[0]) {
         const file = t.files[0];
         const rd = new FileReader();
@@ -1559,6 +1638,8 @@ window.OxiVehicle = (function () {
       put("vh-preflight", preflightCard());
       put("vh-logs", logsCard());
       put("vh-failsafe", failsafe());
+      put("vh-crash", crashGuards());
+      put("vh-launch", launchAirmode());
       put("vh-est", estimator());
       put("vh-events", coreEvents());
       put("vh-compliance", compliance());
