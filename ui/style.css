@@ -1533,6 +1533,30 @@ span.rfield { text-transform: none; letter-spacing: 0; }
 .prow.gaprow { grid-template-columns: auto 1fr; gap: var(--sp-3); }
 .prow.gaprow b { text-align: right; }
 
+/* ---------- Kill and return bands (Flight modes; configurator, owner's decision) ---------- */
+.bandrow { padding: var(--sp-2) var(--sp-3) var(--sp-3) var(--sp-4); border-bottom: var(--rule) solid var(--line-soft); }
+.bandhead { display: flex; align-items: baseline; gap: var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-2); }
+.bandhead > span:not(.bstate) { color: var(--text-dim); font-size: var(--fs-1); }
+/* The state in words and a mark (filled square ACTIVE, open square inactive), not colour alone. */
+.bstate { margin-left: auto; font-family: var(--mono); color: var(--text-dim); }
+.bstate.on { color: var(--on-warn); background: var(--warn); padding: 0 var(--sp-2); border-radius: var(--radius); font-weight: var(--w-strong); }
+/* 900..2100 us: ticks at 1000 / 1500 / 2000, dashed at the 1300 / 1700 switch thresholds. */
+.bandbar { position: relative; height: 30px; margin: 0 12px; background: var(--bg-2); border: var(--rule) solid var(--line); border-radius: var(--radius); touch-action: none; }
+.bandbar .btk { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--grid-major); }
+.bandbar .btk.th { border-left-style: dashed; border-color: var(--text-dim); }
+.bandbar .bband { position: absolute; top: 3px; bottom: 3px; background: var(--accent-soft); border: 2px solid var(--accent);
+  background-image: repeating-linear-gradient(45deg, transparent 0 6px, var(--accent-soft) 6px 12px); }
+.bandbar .bband.on { border-color: var(--warn-fg); }
+.bandbar .bcur { position: absolute; top: -6px; bottom: -6px; width: 4px; margin-left: -2px; background: var(--text); border-radius: 1px; pointer-events: none; }
+/* A band end: a 24 x 40 px grip, centred on its value. */
+.bandbar .bh { position: absolute; top: -6px; width: 24px; height: 40px; margin-left: -12px; padding: 0; cursor: ew-resize;
+  background: var(--accent); border: 2px solid var(--on-accent); border-radius: var(--radius); }
+.bandbar .bh:focus-visible { outline: 3px solid var(--text); outline-offset: 1px; }
+.bandbar .bh:disabled { background: var(--bg-3); cursor: default; }
+.bandlbl { position: relative; height: 18px; margin: 4px 12px 0; font-size: var(--fs-1); color: var(--text-dim); font-family: var(--mono); }
+.bandlbl .blb { position: absolute; transform: translateX(-50%); }
+.bandnums { display: flex; gap: var(--sp-4); flex-wrap: wrap; margin-top: var(--sp-2); font-size: var(--fs-1); color: var(--text-dim); }
+.bandnums input { width: 80px; background: var(--bg-1); color: var(--text); border: var(--rule) solid var(--line); border-radius: var(--radius); padding: 2px 6px; font-family: var(--mono); }
 /* ---------- Safety: crash guards, launch and airmode (configurator P4) ---------- */
 /* A choice per row: the number and name, the vehicle default marked in a
    chip (a word, not colour), the consequence in one line under it. */

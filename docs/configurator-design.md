@@ -452,7 +452,8 @@ P5 is complete without gaps (version shown as "awaiting" until F-2).
 | 7 | `AIRMODE` default | 2 (Oxipilot PR 125); F-12 resolved |
 
 **Kill and return switches: channel ranges** (owner's decision,
-2026-11-29, replacing the earlier hold). Kill and return get channel
+2026-11-29, replacing the earlier hold; **built** on the Flight modes card
+once the firmware landed, Oxipilot PR 129). Kill and return get channel
 ranges like a hobby configurator's. The UI is its own phase, started when
 the coordinator says the firmware is merged; until then the Flight modes
 card stays as it is.

@@ -2,7 +2,7 @@
 // Parameter metadata (type, default, range, unit, one-line meaning) for the
 // SETUP -> Parameters editor. MAVLink carries only a parameter's name and
 // value, so this is a snapshot of the Oxipilot parameter definitions
-// (crates/*/src/**/params*.rs, commit ec14aeb; AIRMODE and LAUNCH_CTL from oxipilot PR 125; CRASH_AIR and CRASH_GND from the oxipilot crash guards), taken as data: a parameter
+// (crates/*/src/**/params*.rs, commit ec14aeb; AIRMODE and LAUNCH_CTL from oxipilot PR 125; CRASH_AIR and CRASH_GND from the oxipilot crash guards; RC_KILL_LO/HI and RC_RTL_LO/HI from oxipilot PR 129), taken as data: a parameter
 // the table does not know is shown without metadata and is not range-checked.
 "use strict";
 
@@ -83,7 +83,9 @@ window.OxiParamMeta = {
   RATE_Y_I: {"t": "f32", "d": 0.1, "lo": 0.0, "hi": 1.0, "m": "Yaw rate I"},
   RATE_Y_P: {"t": "f32", "d": 0.2, "lo": 0.0, "hi": 3.0, "m": "Yaw rate P"},
   RC_ARM_CH: {"t": "i32", "d": 5.0, "lo": 0.0, "hi": 16.0, "m": "Arm switch channel: arms on low-to-high with throttle low, disarms when low on the ground or at low throttle", "disarmed": 1},
-  RC_KILL_CH: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 16.0, "m": "Kill switch channel: high stops the motors at once, also in the air; arming is refused while it is high", "disarmed": 1},
+  RC_KILL_CH: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 16.0, "m": "Kill switch channel (0: none): in its band (RC_KILL_LO..RC_KILL_HI) stops the motors at once, also in the air; arming is refused while it is on", "disarmed": 1},
+  RC_KILL_HI: {"t": "i32", "d": 2100.0, "lo": 900.0, "hi": 2100.0, "u": "us", "m": "Kill switch on below this pulse (exclusive); 2100 also takes every pulse at and above 2100", "disarmed": 1},
+  RC_KILL_LO: {"t": "i32", "d": 1700.0, "lo": 900.0, "hi": 2100.0, "u": "us", "m": "Kill switch on from this pulse (inclusive); on while RC_KILL_LO <= pulse < RC_KILL_HI. LO >= HI refuses arming", "disarmed": 1},
   RC_MAP_PITCH: {"t": "i32", "d": 2.0, "lo": 1.0, "hi": 16.0, "m": "Receiver channel of the pitch stick", "disarmed": 1},
   RC_MAP_ROLL: {"t": "i32", "d": 1.0, "lo": 1.0, "hi": 16.0, "m": "Receiver channel of the roll stick", "disarmed": 1},
   RC_MAP_THR: {"t": "i32", "d": 3.0, "lo": 1.0, "hi": 16.0, "m": "Receiver channel of the throttle stick", "disarmed": 1},
@@ -97,7 +99,9 @@ window.OxiParamMeta = {
   RC_MODE_CH: {"t": "i32", "d": 6.0, "lo": 0.0, "hi": 16.0, "m": "Mode switch channel; six positions, RC_MODE1..6"},
   RC_NEED: {"t": "i32", "d": 1.0, "lo": 0.0, "hi": 1.0, "m": "Which link supervises the flight: 1 the RC transmitter, arming needs its frames and the throttle stick low; 0 the ground station, arming needs its HEARTBEAT wit", "disarmed": 1},
   RC_PROTO: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 2.0, "m": "Receiver protocol on the RC port, from the next boot: 0 board default, 1 CRSF / ExpressLRS, 2 SBUS", "disarmed": 1},
-  RC_RTL_CH: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 16.0, "m": "Return switch channel: high starts Return, low gives the mode switch back", "disarmed": 1},
+  RC_RTL_CH: {"t": "i32", "d": 0.0, "lo": 0.0, "hi": 16.0, "m": "Return switch channel (0: none): in its band (RC_RTL_LO..RC_RTL_HI) starts Return, out of it gives the mode switch back", "disarmed": 1},
+  RC_RTL_HI: {"t": "i32", "d": 2100.0, "lo": 900.0, "hi": 2100.0, "u": "us", "m": "Return switch on below this pulse (exclusive); 2100 also takes every pulse at and above 2100", "disarmed": 1},
+  RC_RTL_LO: {"t": "i32", "d": 1700.0, "lo": 900.0, "hi": 2100.0, "u": "us", "m": "Return switch on from this pulse (inclusive); on while RC_RTL_LO <= pulse < RC_RTL_HI. LO >= HI refuses arming", "disarmed": 1},
   RC_TIMEOUT_T: {"t": "f32", "d": 0.5, "lo": 0.1, "hi": 5.0, "u": "s", "m": "RC lost after this long without frames", "disarmed": 1},
   RID_REQUIRED: {"t": "bool", "d": 1.0, "lo": 0, "hi": 1, "m": "Whether arming needs a confirmed Remote ID broadcast, from the next boot", "disarmed": 1},
   RTL_CLIMB_VEL: {"t": "f32", "d": 3.0, "lo": 0.5, "hi": 8.0, "u": "m/s", "m": "Return: climb rate"},
