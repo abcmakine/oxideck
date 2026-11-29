@@ -506,6 +506,7 @@
     <nav id="vnav" class="vnav">
       <div class="vnav-head">START</div>
       <button data-sec="summary" class="active">Overview<span class="mk" data-mk="summary"></span></button>
+      <button data-sec="checklist">Pre-flight checklist<span class="mk" data-mk="checklist"></span></button>
       <div class="vnav-head">HARDWARE</div>
       <button data-sec="motors">Frame and outputs</button>
       <button data-sec="sensors">Sensors and calibration<span class="mk" data-mk="sensors"></span></button>
@@ -522,9 +523,10 @@
       <button data-sec="osd">OSD layout</button>
       <div class="vnav-head">ADVANCED</div>
       <button data-sec="params">Parameters</button>
+      <button data-sec="details">Vehicle details</button>
     </nav>
     <div class="vsec" data-sec="summary">
-      <div class="phead"><h2>Overview</h2><p>The vehicle at a glance: board and firmware, what still blocks arming.</p>
+      <div class="phead"><h2>Overview</h2><p>The vehicle at a glance: attitude, sensors, what blocks arming, the next setup step.</p>
         <!-- Start-view notice (app.js startView): here in the page head, so
              it covers no control (P2; it was a message over the ribbon). -->
         <div id="startview-note" class="phead-note" role="status" hidden>
@@ -547,13 +549,38 @@
           <div class="panel-head">SENSORS <span class="chip live">SYS_STATUS</span></div>
           <div class="card-body" id="vh-sensortiles"></div>
         </section>
-        <section class="card" id="card-board">
-          <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
-          <div class="card-body" id="vh-board"></div>
+        <!-- Compact cards (owner's review of P1: fewer, ordered rows). The
+             full checklist and the board / estimator detail have pages of
+             their own (Pre-flight checklist, Vehicle details). -->
+        <section class="card" id="card-ovcheck">
+          <div class="panel-head">ARMING <span class="chip live">CHECKLIST</span></div>
+          <div class="card-body" id="vh-ovcheck"></div>
         </section>
+        <section class="card" id="card-ovboard">
+          <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
+          <div class="card-body" id="vh-ovboard"></div>
+        </section>
+        <section class="card" id="card-ovsteps">
+          <div class="panel-head">SETUP STEPS</div>
+          <div class="card-body" id="vh-ovsteps"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="checklist" hidden>
+      <div class="phead"><h2>Pre-flight checklist</h2><p>Every item OxiDeck checks before arming, and why one is not ready.</p></div>
+      <div class="cards single">
         <section class="card" id="card-preflight">
           <div class="panel-head">PRE-FLIGHT CHECKLIST <span class="chip part">PARTLY REPORTED</span></div>
           <div class="card-body" id="vh-preflight"></div>
+        </section>
+      </div>
+    </div>
+    <div class="vsec" data-sec="details" hidden>
+      <div class="phead"><h2>Vehicle details</h2><p>Everything the vehicle reports about its board, firmware and estimator.</p></div>
+      <div class="cards">
+        <section class="card" id="card-board">
+          <div class="panel-head">BOARD AND FIRMWARE <span class="chip live">STATUSTEXT</span></div>
+          <div class="card-body" id="vh-board"></div>
         </section>
         <section class="card" id="card-est">
           <div class="panel-head">ESTIMATOR AND SENSORS <span class="chip plan">AWAITING CONTROLLER</span></div>
