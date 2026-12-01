@@ -94,7 +94,11 @@ pub fn version_line(text: &str) -> Option<VersionLine> {
     let rest = text.trim().strip_prefix("Oxipilot ")?;
     let (version, rest) = rest.split_once(' ')?;
     let numbers: Vec<&str> = version.split('.').collect();
-    if numbers.len() != 3 || !numbers.iter().all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())) {
+    if numbers.len() != 3
+        || !numbers
+            .iter()
+            .all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+    {
         return None;
     }
     let rest = rest.trim_start().strip_prefix('(')?;
@@ -103,8 +107,9 @@ pub fn version_line(text: &str) -> Option<VersionLine> {
         Some(h) => (h, true),
         None => (build, false),
     };
-    let commit = (!hash.is_empty() && hash != "unknown" && hash.bytes().all(|c| c.is_ascii_alphanumeric()))
-        .then(|| hash.to_ascii_lowercase());
+    let commit =
+        (!hash.is_empty() && hash != "unknown" && hash.bytes().all(|c| c.is_ascii_alphanumeric()))
+            .then(|| hash.to_ascii_lowercase());
     let board = board.trim();
     let board = (!board.is_empty() && board != "no board image").then(|| board.to_string());
     Some(VersionLine {
