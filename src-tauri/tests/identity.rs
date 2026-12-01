@@ -134,7 +134,11 @@ mod state {
         assert_eq!(i.commit.as_deref(), Some("b844767a"));
         assert_eq!(i.uid.as_deref(), Some("0034002132335104"));
         assert_eq!(i.board, None);
-        st.apply(2, &header(1), &text("Oxipilot 0.1.0 (b844767a) geprc-f405-hd"));
+        st.apply(
+            2,
+            &header(1),
+            &text("Oxipilot 0.1.0 (b844767a) geprc-f405-hd"),
+        );
         let i = st.board_identity();
         assert_eq!(i.board.as_deref(), Some("geprc-f405-hd"));
         assert!(!i.no_board_image);
