@@ -283,7 +283,7 @@ end stay as they are.
 | `src-tauri/tests/terrain.rs` | Terrain: encodings, tile edges, missing tiles, voids, the antimeridian, high latitudes, profiles, AGL refusals, the service from its cache; one ignored network test. |
 | `src-tauri/tests/map.rs` | Tile math, provider files and user providers, the cache (expiry, eviction, offline areas), the offline planner and download, the map service from its cache without a network; one ignored test fetching one tile per bundled provider. |
 | `src-tauri/tests/flight_log.rs` | The log viewer: a real schema-25 SITL log against Oxipilot's `logdec` values, schema 24 and 25 layouts built frame by frame, unknown schemas refused, damage, frames before the header, repeated headers, the reduction and the cursor. |
-| `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
+| `src-tauri/tests/sitl.rs` | Parameters, status lines and mode reporting, the vehicle class from `MAV_TYPE`; ignored end-to-end tests against Oxipilot's SITL and against a board on a serial port. |
 | `ui/index.html` | The page: title bar and tabs, ribbon, 3D view and instruments, the Details panel (browser tree, properties), timeline, emergency group, SETUP pages, SETTINGS page, ANALYZE menu, status bar. |
 | `ui/style.css` | The two themes (Glass cockpit, Sunlight) as tokens, and every component's style (ribbon, cards, motor and RC bars, alert area, primary flight data). |
 | `ui/js/theme.js` | The theme choice (System / Dark / Light) and the accent, stored; tells the views that keep colours to repaint. |
@@ -296,7 +296,8 @@ end stay as they are.
 | `ui/js/osd.js` | SETUP → Video / OSD: the vehicle's analog OSD layout (MAVLink component 157) on a 30 x 16 character grid, drag and arrow keys, shown / hidden, video standard and font, Save. |
 | `ui/js/vehicle.js` | SETUP tab (and ANALYZE → Logs on the vehicle): board and firmware status from STATUSTEXT, arming checks, failsafe chain, ports, radio and switches (Detect), rates, accelerometer and gyro calibration, motors and the Motor check page, VTX, parameter editor. Talks to the vehicle through `bridge.js`. |
 | `ui/js/mission.js` | PLAN tab: a local mission plan on the NED grid with checks and a height profile; nothing is uploaded yet. |
-| `ui/js/viewport.js` | The three.js 3D scene: grid, model, trail, range rings, mission route, camera modes (moves at most 60°/s). |
+| `ui/js/vehicleclass.js` | The vehicle class from the frame (`vehicle`, from the HEARTBEAT's `MAV_TYPE`): its name, its map / PFD symbol (an arrow, or a plane outline for a fixed wing) and change notifications for the views. |
+| `ui/js/viewport.js` | The three.js 3D scene: grid, model (the quad, or a plane for a fixed wing), trail, range rings, mission route, camera modes (moves at most 60°/s). |
 | `ui/js/boardid.js` | The board and its firmware in plain words ("GEPRC F405 HD · Oxipilot 0.1.0") for the status bar, the Overview and the Firmware page, and version comparison. |
 | `ui/js/live.js` | SETUP's live views: the Overview's 3D attitude (the same quad model) and the Sensors page's gyro graph. |
 | `ui/js/terrain.js` | Terrain for the page: the HUD's AGL, ground heights for the map, the mission profile ([docs/map.md](docs/map.md#terrain-elevation)). |

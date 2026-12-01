@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Live views of the configurator SETUP pages (docs/configurator-design.md
 // 3.1, 3.5, phase P2):
-//   - the Overview's 3D attitude (the FLY view's quad model, turned by the
-//     vehicle's ATTITUDE), with roll, pitch and yaw as digits;
+//   - the Overview's 3D attitude (the FLY view's model, the quad or the
+//     plane for a fixed wing, turned by the vehicle's ATTITUDE), with
+//     roll, pitch and yaw as digits;
 //   - the Sensors page's live gyro graph (ATTITUDE roll/pitch/yaw speed,
 //     10 s window, pause, fixed scale).
 // Each draws only while its page is shown. Missing or old data is said in
@@ -32,10 +33,24 @@ window.OxiLive = (function () {
       const sun = new T.DirectionalLight(0xffffff, 1.1);
       sun.position.set(2, 4, 3);
       scene.add(sun);
-      model = window.OxiViewport.buildQuad(new T.Color(css("--accent") || "#3DD6F5"));
-      model.scale.setScalar(4);
-      model.rotation.order = "YXZ";   // yaw, then pitch, then roll (intrinsic)
+      // The FLY view's model for this vehicle class: a plane or the quad.
+      const VC = window.OxiVehicleClass;
+      const makeModel = (cls) => {
+        const m = window.OxiViewport.buildModel(cls, new T.Color(css("--accent") || "#3DD6F5"));
+        m.scale.setScalar(4);
+        m.rotation.order = "YXZ";   // yaw, then pitch, then roll (intrinsic)
+        return m;
+      };
+      model = makeModel(VC.get());
       scene.add(model);
+      VC.onChange((cls) => {
+        const next = makeModel(cls);
+        next.rotation.copy(model.rotation);
+        scene.remove(model);
+        model = next;
+        scene.add(model);
+        dirty = true;
+      });
       // A level ring under the vehicle: the reference the tilt is read against.
       const ring = new T.Mesh(new T.RingGeometry(1.45, 1.5, 64), new T.MeshBasicMaterial({ color: new T.Color(css("--text-dim") || "#888"), side: T.DoubleSide }));
       ring.rotation.x = -Math.PI / 2;

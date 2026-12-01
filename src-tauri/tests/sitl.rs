@@ -173,6 +173,75 @@ fn only_reported_fields_are_flagged_as_data() {
     assert_eq!(s.frame().mode, FlightMode::SafetyOverride);
 }
 
+fn heartbeat_of(t: MavType) -> MavMessage {
+    let mut hb = heartbeat();
+    if let MavMessage::HEARTBEAT(h) = &mut hb {
+        h.mavtype = t;
+    }
+    hb
+}
+
+#[test]
+fn a_fixed_wing_heartbeat_gives_a_plane_with_its_own_modes() {
+    let mut s = MavlinkState::new();
+    assert_eq!(s.frame().vehicle, VehicleClass::Unknown);
+    s.apply_datagram(1, &frame(&heartbeat_of(MavType::MAV_TYPE_FIXED_WING)));
+    let f = s.frame();
+    assert_eq!(f.vehicle, VehicleClass::FixedWing);
+    assert_eq!(f.mav_type, 1);
+    // Oxipilot ADR-0052 section 4: Manual, then Stabilize.
+    assert_eq!(f.modes, &[FlightMode::Manual, FlightMode::Stabilize]);
+    // The JSON the UI reads.
+    let j = serde_json::to_value(f).unwrap();
+    assert_eq!(j["vehicle"], "FixedWing");
+    assert_eq!(j["modes"], serde_json::json!(["Manual", "Stabilize"]));
+    let events = s.drain_events_for_test();
+    assert!(
+        events
+            .iter()
+            .any(|e| e.text == "Vehicle type: Plane (MAV_TYPE 1)")
+    );
+}
+
+#[test]
+fn multirotor_types_keep_the_multirotor_modes() {
+    for t in [
+        MavType::MAV_TYPE_QUADROTOR,
+        MavType::MAV_TYPE_HEXAROTOR,
+        MavType::MAV_TYPE_OCTOROTOR,
+        MavType::MAV_TYPE_TRICOPTER,
+    ] {
+        let mut s = MavlinkState::new();
+        s.apply_datagram(1, &frame(&heartbeat_of(t)));
+        assert_eq!(s.frame().vehicle, VehicleClass::Multirotor, "{t:?}");
+        assert!(s.frame().modes.contains(&FlightMode::PositionHold));
+        assert!(s.frame().modes.contains(&FlightMode::ReturnToLaunch));
+    }
+    let mut s = MavlinkState::new();
+    s.apply_datagram(1, &frame(&heartbeat_of(MavType::MAV_TYPE_VTOL_TILTROTOR)));
+    assert_eq!(s.frame().vehicle, VehicleClass::Other);
+}
+
+#[test]
+fn a_plane_refuses_a_multirotor_mode_before_sending_it() {
+    let vehicle = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut src = MavlinkUdpSource::bind("127.0.0.1:0").unwrap();
+    let mut pkt = frame(&heartbeat_of(MavType::MAV_TYPE_FIXED_WING));
+    pkt.extend(frame(&param_value("RTL_RETURN_ALT", 30.0, 0)));
+    pkt.extend(frame(&param_value("FS_HOLD_T", 5.0, 1)));
+    vehicle.send_to(&pkt, src.local_addr().unwrap()).unwrap();
+    let ok = pump(&mut src, 2.0, |_, f| {
+        f.vehicle == VehicleClass::FixedWing && f.params_received == 2
+    });
+    assert!(ok, "the plane's heartbeat and parameters did not arrive");
+    let e = src
+        .command(Command::SetMode(FlightMode::PositionHold))
+        .unwrap_err();
+    assert_eq!(e, "Position hold is not a mode of this vehicle (Plane)");
+    src.command(Command::SetMode(FlightMode::Stabilize))
+        .unwrap();
+}
+
 /// Oxipilot ADR-0042: param1 3 stays in OxiBoot (firmware update), the
 /// chip's ROM loader is the explicit param1 97.
 #[test]

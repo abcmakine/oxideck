@@ -452,6 +452,11 @@ add `case "preflight": return { state, ready, items: [...] };` and
 (the shapes of `preflight::Checklist` and `vehicle_logs::LogStatus`) to
 show them; `#analyze/vehicle-logs` opens ANALYZE → Logs on the vehicle directly.
 
+The stub's frame has no vehicle class, so the UI shows the multirotor
+default; add `vehicle: "FixedWing", mav_type: 1, modes: ["Manual", "Stabilize"]`
+to the frame to see a plane (the map and 3D symbol, the PFD's TYPE row,
+the ribbon, the SETUP pages).
+
 Change the frame (`armed`, `rc_channels`, `reported`...) or the parameter
 list to put a card into the state you want; set `outcomes` (or never
 emit) to test refusals and timeouts. SETUP cards read STATUSTEXT from

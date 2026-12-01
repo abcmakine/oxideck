@@ -524,6 +524,29 @@
       b.value = i.target;
     } else $("source-addr").value = i.target;
   }
+  // The vehicle class (frame.vehicle, js/vehicleclass.js): the ribbon
+  // shows the modes this vehicle has (frame.modes, from the back end's one
+  // table); a button marked data-only is for that class alone (the plane's
+  // Manual: a multirotor's Manual is rate mode, not offered here). The
+  // PFD's TYPE row names the class in words beside its symbol.
+  const VC = window.OxiVehicleClass;
+  let modesShown = null;
+  function vehicleClass(f) {
+    VC.fromFrame(f);
+    const cls = VC.get();
+    const modes = f.source !== "none" && Array.isArray(f.modes) ? f.modes : null;
+    const k = cls + "|" + (modes ? modes.join(",") : "");
+    if (k === modesShown) return;
+    modesShown = k;
+    for (const b of document.querySelectorAll("#mode-buttons .rbtn")) {
+      const only = b.dataset.only;
+      b.hidden = only ? only !== cls : !!modes && !modes.includes(b.dataset.mode);
+    }
+    const pv = $("pfd-veh");
+    pv.innerHTML = cls === "Unknown" ? "-" : VC.svg(cls, 20) + esc(VC.LABEL[cls].toUpperCase());
+    pv.className = cls === "Unknown" ? "stale" : "veh";
+    pv.title = cls === "Unknown" ? "No vehicle HEARTBEAT yet" : VC.LABEL[cls] + " (MAV_TYPE " + f.mav_type + ")";
+  }
   function onFrame(f) {
     // Time can go back when the source changes: reset the history.
     if (lastFrame && (f.time_us < lastFrame.time_us || f.source !== lastFrame.source)) {
@@ -536,6 +559,7 @@
     if (isLive(f) && !startArmed) { startArmed = true; startPending = performance.now(); }
     if (isLive(f)) { armedLatch = f.armed; lastLiveMs = performance.now(); }
     modeWatch(f, sourceChanged);
+    vehicleClass(f);
     lastFrame = f;
     if (sourceChanged) syncLink();
     showLink(f);
@@ -818,9 +842,19 @@
   for (const b of document.querySelectorAll("#mode-buttons .rbtn")) {
     b.addEventListener("click", async () => {
       const mode = b.dataset.mode, label = MODE_LABEL[mode] || mode;
+      const plane = VC.isPlane(VC.get());
       if (mode === "Stabilize" && armedLatch) {
         const ok = await window.OxiDialog.confirm({ title: "SWITCH TO STABILIZE", danger: true, confirm: "STABILIZE",
-          text: "Stabilize holds attitude only: height and position come from the RC sticks. Without a pilot on the sticks the vehicle drifts and can fall.",
+          text: plane
+            ? "Stabilize holds the wings level only: height, speed and throttle come from the RC sticks. Without a pilot on the sticks the plane can stall or descend."
+            : "Stabilize holds attitude only: height and position come from the RC sticks. Without a pilot on the sticks the vehicle drifts and can fall.",
+          rows: stateRows() });
+        if (!ok) return;
+      }
+      // The plane's Manual levels nothing: asked first as well.
+      if (mode === "Manual" && armedLatch) {
+        const ok = await window.OxiDialog.confirm({ title: "SWITCH TO MANUAL", danger: true, confirm: "MANUAL",
+          text: "Manual drives the control surfaces and the motor straight from the RC sticks: nothing levels the plane. Without a pilot on the sticks it falls.",
           rows: stateRows() });
         if (!ok) return;
       }
@@ -955,7 +989,8 @@
     const armed = !!(lf && lf.source !== "none" && armedLatch) || !!(flyStatus && flyStatus.stopping_motors);
     const fly = $("app").dataset.view === "flight";
     $("em-land").hidden = !armed;
-    $("em-rtl").hidden = !armed;
+    // A vehicle without a Return mode (the plane, Oxipilot ADR-0052) has no RETURN button.
+    $("em-rtl").hidden = !armed || !!(lf && Array.isArray(lf.modes) && lf.source !== "none" && !lf.modes.includes("ReturnToLaunch"));
     $("btn-stop").hidden = !fly && !armed;
     $("emerg").hidden = $("em-land").hidden && $("btn-stop").hidden;
   }

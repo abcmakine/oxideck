@@ -109,6 +109,46 @@ window.OxiViewport = (function () {
     return g;
   }
 
+  // --- plane model (a fixed wing, Oxipilot ADR-0052) -----------------------
+  // Same size on screen as the quad and the same userData, so the views
+  // swap one for the other: the wing, the fuselage and the tail in grey,
+  // the nose and the wing tips in the accent colour (the front, as the
+  // quad's front motors), the propeller disc at the nose.
+  function buildPlane(accent) {
+    const g = new T.Group();
+    const body = new T.MeshStandardMaterial({ color: 0x6b7480, metalness: 0.2, roughness: 0.6 });
+    const dark = new T.MeshStandardMaterial({ color: 0x3a3d42, metalness: 0.1, roughness: 0.8 });
+    const acc = new T.MeshStandardMaterial({ color: accent, metalness: 0.1, roughness: 0.5 });
+    const edge = new T.LineBasicMaterial({ color: 0x15161a });
+    const add = (geo, mat, x, y, z) => {
+      const m = new T.Mesh(geo, mat);
+      m.add(new T.LineSegments(new T.EdgesGeometry(geo, 30), edge));
+      m.position.set(x, y, z);
+      g.add(m);
+      return m;
+    };
+    // Fuselage along -Z (the body's forward direction), nose cone ahead.
+    add(new T.BoxGeometry(0.05, 0.05, 0.42), body, 0, 0, 0.02);
+    const nose = add(new T.ConeGeometry(0.03, 0.07, 12), acc, 0, 0, -0.225);
+    nose.rotation.x = -Math.PI / 2;
+    // Wing, a little ahead of the middle; accent tips mark left and right.
+    add(new T.BoxGeometry(0.56, 0.012, 0.09), body, 0, 0.022, -0.04);
+    for (const sx of [-1, 1]) add(new T.BoxGeometry(0.03, 0.014, 0.09), acc, sx * 0.295, 0.022, -0.04);
+    // Tailplane and fin.
+    add(new T.BoxGeometry(0.2, 0.01, 0.055), dark, 0, 0.012, 0.2);
+    add(new T.BoxGeometry(0.01, 0.08, 0.06), dark, 0, 0.055, 0.2);
+    // Propeller disc at the nose (shown turning while armed, as the quad's).
+    const disc = new T.MeshBasicMaterial({ color: color("--text-dim"), transparent: true, opacity: 0.15, side: T.DoubleSide, depthWrite: false });
+    const d = new T.Mesh(new T.CircleGeometry(0.09, 40), disc);
+    d.position.set(0, 0, -0.262);
+    g.add(d);
+    g.scale.setScalar(MODEL_SCALE);
+    g.userData = { rotors: [d], accMat: acc, discMat: disc };
+    return g;
+  }
+  // The model for a vehicle class (js/vehicleclass.js).
+  const buildModel = (cls, accent) => (cls === "FixedWing" ? buildPlane : buildQuad)(accent);
+
   // `ui`: { arrow, scale, overlays } - the off-screen arrow, the grid size
   // label, and a selector for the fixed boxes drawn over the view (the
   // primary flight data, compass, traffic list, control bar...):
@@ -182,8 +222,17 @@ window.OxiViewport = (function () {
     scene.add(missionGroup);
 
     // The vehicle's front in the ownship colour; the trail in the track grey.
-    const quad = buildQuad(color("--own"));
+    // A plane for a fixed wing, the quad otherwise (js/vehicleclass.js).
+    let quad = buildModel(window.OxiVehicleClass ? window.OxiVehicleClass.get() : "Unknown", color("--own"));
     scene.add(quad);
+    if (window.OxiVehicleClass) window.OxiVehicleClass.onChange((cls) => {
+      const next = buildModel(cls, quad.userData.accMat.color);
+      next.position.copy(quad.position);
+      next.rotation.copy(quad.rotation);
+      scene.remove(quad);
+      quad = next;
+      scene.add(quad);
+    });
 
     // Trail
     const trailPos = new Float32Array(TRAIL_MAX * 3);
@@ -475,6 +524,7 @@ window.OxiViewport = (function () {
     return api;
   }
 
-  // buildQuad is shared with the SETUP Overview's attitude view (js/live.js).
-  return { create, buildQuad };
+  // buildQuad / buildModel are shared with the SETUP Overview's attitude
+  // view (js/live.js).
+  return { create, buildQuad, buildModel };
 })();
