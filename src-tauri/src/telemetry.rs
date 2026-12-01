@@ -70,6 +70,56 @@ impl FlightMode {
     }
 }
 
+/// The vehicle class, from the autopilot HEARTBEAT's `MAV_TYPE`. It picks
+/// the symbol the UI draws, the modes offered and which setup pages apply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VehicleClass {
+    /// No autopilot HEARTBEAT yet.
+    Unknown,
+    /// Quadrotor, hexarotor and the other rotor counts.
+    Multirotor,
+    /// A plane (`MAV_TYPE_FIXED_WING`; Oxipilot ADR-0052).
+    FixedWing,
+    /// Any other type (helicopter, VTOL, rover...): drawn generically, no
+    /// class-specific page.
+    Other,
+}
+
+impl VehicleClass {
+    /// Name shown in the UI and the event log.
+    pub fn label(self) -> &'static str {
+        match self {
+            VehicleClass::Unknown => "Unknown",
+            VehicleClass::Multirotor => "Multirotor",
+            VehicleClass::FixedWing => "Plane",
+            VehicleClass::Other => "Other vehicle",
+        }
+    }
+
+    /// The modes the operator may command on this class, in ribbon order.
+    /// The one table to change when a class gains a mode.
+    ///
+    /// Plane: Oxipilot ADR-0052 section 4 orders its modes Manual (FW2),
+    /// Stabilize (FW5), then AltHold (FW8); it fixes no new numbers, so the
+    /// shared `custom_mode` contract applies (1 Manual, 2 Stabilize).
+    /// AltHold is left out until FW8 flies. Everything else keeps the
+    /// multirotor list it always had.
+    pub fn modes(self) -> &'static [FlightMode] {
+        match self {
+            VehicleClass::FixedWing => &[FlightMode::Manual, FlightMode::Stabilize],
+            VehicleClass::Unknown | VehicleClass::Multirotor | VehicleClass::Other => &[
+                FlightMode::Manual,
+                FlightMode::Stabilize,
+                FlightMode::AltHold,
+                FlightMode::PositionHold,
+                FlightMode::Mission,
+                FlightMode::ReturnToLaunch,
+                FlightMode::Land,
+            ],
+        }
+    }
+}
+
 /// Flight phase (display only). No source reports one today (MAVLink has
 /// no phase message); the frame keeps the field so the JSON stays stable
 /// for the UI and the MCP interface.
@@ -150,6 +200,13 @@ pub struct TelemetryFrame {
     pub armed: bool,
     /// Flight mode.
     pub mode: FlightMode,
+    /// The vehicle class from the autopilot HEARTBEAT (`Unknown` before).
+    pub vehicle: VehicleClass,
+    /// The HEARTBEAT's `MAV_TYPE` number (0 before one arrived).
+    pub mav_type: u8,
+    /// The modes the operator may command on this class
+    /// ([`VehicleClass::modes`]); the ribbon shows these.
+    pub modes: &'static [FlightMode],
     /// Flight phase.
     pub phase: FlightPhase,
     /// Roll (right wing down positive).
@@ -232,6 +289,9 @@ impl TelemetryFrame {
             link: LinkState::Waiting,
             armed: false,
             mode: FlightMode::Stabilize,
+            vehicle: VehicleClass::Unknown,
+            mav_type: 0,
+            modes: VehicleClass::Unknown.modes(),
             phase: FlightPhase::Unknown,
             roll_rad: 0.0,
             pitch_rad: 0.0,
@@ -551,6 +611,8 @@ pub struct FlyStatus {
     pub armed: bool,
     /// The reported mode's name (`None`: no HEARTBEAT yet).
     pub mode: Option<String>,
+    /// The vehicle class (`Unknown` before the first HEARTBEAT).
+    pub vehicle: VehicleClass,
     /// Height above home from LOCAL_POSITION_NED, m (`None`: never sent).
     pub height_m: Option<f32>,
     /// Age of that height, s.

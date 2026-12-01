@@ -609,7 +609,10 @@ JS are camelCase (Tauri converts them: `timeoutS` → `timeout_s`).
 `TelemetryFrame` JSON fields (see `telemetry.rs` for the docs of each):
 `time_us`, `source` (`"none"`, `"mavlink-udp"`, `"mavlink-serial"`),
 `link` (`Connected` / `Waiting` / `Disconnected`), `armed`, `mode`
-(FlightMode name), `phase` (always `Unknown` over MAVLink), `roll_rad`,
+(FlightMode name), `vehicle` (`Unknown` / `Multirotor` / `FixedWing` /
+`Other`, from the HEARTBEAT's `MAV_TYPE`), `mav_type` (the number, 0
+before a HEARTBEAT), `modes` (the FlightMode names the operator may
+command on this class, `VehicleClass::modes`), `phase` (always `Unknown` over MAVLink), `roll_rad`,
 `pitch_rad`, `yaw_rad`, `pos_ned_m[3]`, `vel_ned_mps[3]`, `battery_v`,
 `battery_pct`, `rc_ok`, `rc_channels[16]` (65535 = unused), `rc_count`,
 `rate_rps[3]`, `motor_out[8]`, `rc_lq_pct` (255 = unknown), `gnss_sats`,
@@ -631,7 +634,7 @@ UI must show "not reported", never the value.
 | `src-tauri/tests/log_and_mcp.rs` | nothing; one `#[ignore]` test needs a board (`OXIDECK_TEST_PORT`) | recorder files, arming interlock without a log, MCP over a real socket |
 | `src-tauri/tests/preflight_and_logs.rs` | nothing (one loopback UDP test) | every checklist item from present, missing, stale and refused data; the log client against a fake vehicle that drops and reorders entries and chunks: list, download, frozen size of the running boot, changed list, armed refusal, arming mid-download, cancel, silence, foreign chunks; the whole path through `MavlinkUdpSource` to a file |
 | `src-tauri/tests/flight_log.rs` | nothing (a fixture in `tests/data/`); one `#[ignore]` test reads `OXIDECK_TEST_OXL` | the `.oxl` decoder and the viewer model: a real schema-25 log against `logdec`'s values, schema 24 / 25 layouts, unknown schemas refused, damage, headers, reduction, cursor |
-| `src-tauri/tests/sitl.rs` | nothing, except two `#[ignore]` tests: Oxipilot `sim-runner --mavlink 127.0.0.1:14560`, or a board on `OXIDECK_TEST_PORT` | parameters, STATUSTEXT, `reported` flags, end to end |
+| `src-tauri/tests/sitl.rs` | nothing, except two `#[ignore]` tests: Oxipilot `sim-runner --mavlink 127.0.0.1:14560`, or a board on `OXIDECK_TEST_PORT` | parameters, STATUSTEXT, `reported` flags, the vehicle class from `MAV_TYPE` (a plane's modes, a multirotor mode refused for a plane), end to end |
 
 The library has `test = false` (`src-tauri/Cargo.toml`): a `#[cfg(test)]`
 module inside `src/` would never be compiled or run, so there are none;

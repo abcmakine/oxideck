@@ -27,9 +27,12 @@ window.OxiMap = (function () {
   const load = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const fmtBytes = (b) => b >= 1e9 ? (b / 1e9).toFixed(2) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(1) + " MB" : Math.round(b / 1e3) + " kB";
   const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-  // The vehicle: an arrow along its heading, filled in --own with an
-  // --own-edge outline so it reads on light and dark tiles alike.
-  const OWNSHIP = '<i><svg viewBox="0 0 30 30" width="30" height="30"><path d="M15 2 L26 27 L15 20 L4 27 Z"/></svg></i>';
+  // The vehicle along its heading: an arrow, or a plane outline for a
+  // fixed wing (js/vehicleclass.js), filled in --own with an --own-edge
+  // outline so it reads on light and dark tiles alike.
+  const VC = window.OxiVehicleClass;
+  const vehicleIcon = (cls) => L.divIcon({ className: "map-vehicle", html: "<i>" + VC.svg(cls, VC.mapSize(cls)) + "</i>",
+    iconSize: [VC.mapSize(cls), VC.mapSize(cls)] });
   const fmtTime = (s) => s >= 3600 ? (s / 3600).toFixed(1) + " h" : s >= 60 ? Math.round(s / 60) + " min" : s + " s";
 
   function create(el, panel) {
@@ -84,7 +87,8 @@ window.OxiMap = (function () {
       missionMarks = L.layerGroup().addTo(map);
       areaRects = L.layerGroup().addTo(map);
       homeMarker = L.marker([0, 0], { icon: L.divIcon({ className: "map-home", html: "H", iconSize: [20, 20] }), interactive: false, keyboard: false });
-      vehicleMarker = L.marker([0, 0], { icon: L.divIcon({ className: "map-vehicle", html: OWNSHIP, iconSize: [30, 30] }), interactive: false, keyboard: false, zIndexOffset: 1000 });
+      vehicleMarker = L.marker([0, 0], { icon: vehicleIcon(VC.get()), interactive: false, keyboard: false, zIndexOffset: 1000 });
+      VC.onChange((cls) => { vehicleMarker.setIcon(vehicleIcon(cls)); draw(); });
       noFix = document.createElement("div");
       noFix.className = "map-nofix";
       noFix.textContent = "No position from the vehicle (GLOBAL_POSITION_INT with a fix)";

@@ -29,6 +29,9 @@
 //! ADR-0011): 0 Disarmed, 1 Manual, 2 Stabilize, 3 AltHold, 4 PositionHold,
 //! 5 Mission, 6 Return, 7 Land, 8 SafetyOverride. Mode changes are sent as
 //! `MAV_CMD_DO_SET_MODE` (param1 = custom mode enabled, param2 = number).
+//! The numbers are the same for every vehicle class; which of them can be
+//! commanded depends on the class ([`VehicleClass::modes`]), taken from the
+//! HEARTBEAT's `MAV_TYPE` ([`vehicle_class`]).
 //!
 //! **Parameters:** as soon as the vehicle's HEARTBEAT is seen the whole list
 //! is requested (`PARAM_REQUEST_LIST`), as Mission Planner and QGroundControl
@@ -69,15 +72,15 @@
 //! gives the table our position, MSL altitude and ground velocity.
 //! Only the fields the message's flags mark valid are used ([`adsb_report`]).
 
-use crate::identity::BoardIdentity;
 use crate::crtp_tunnel::{CarrierLink, GattCarrier, LinkStats};
+use crate::identity::BoardIdentity;
 use crate::port_opener::{PortLink, PortOpener};
 use crate::preflight::{Checklist, Preflight, VehicleView};
 use crate::telemetry::FlyStatus;
 use crate::telemetry::{
     AckOutcome, Command, CommandResult, ComponentParams, ComponentState, Event, EventKind,
     FlightMode, FlightPhase, LinkState, MetadataRef, ParamEntry, SensorBits, StatusText,
-    TelemetryFrame, TelemetrySource,
+    TelemetryFrame, TelemetrySource, VehicleClass,
 };
 use crate::traffic::{AdsbReport, AltDatum, OwnShip, TrafficTable};
 use crate::vehicle_logs::{LogClient, LogCommand, LogPhase, LogStatus};
@@ -230,6 +233,23 @@ pub fn mode_from_custom(custom_mode: u32) -> Option<FlightMode> {
         7 => Some(FlightMode::Land),
         8 => Some(FlightMode::SafetyOverride),
         _ => None,
+    }
+}
+
+/// HEARTBEAT `MAV_TYPE` -> vehicle class. VTOL types are `Other`: the
+/// plane pages would be wrong for them and so would the multirotor ones.
+pub fn vehicle_class(t: MavType) -> VehicleClass {
+    match t {
+        MavType::MAV_TYPE_FIXED_WING => VehicleClass::FixedWing,
+        MavType::MAV_TYPE_QUADROTOR
+        | MavType::MAV_TYPE_COAXIAL
+        | MavType::MAV_TYPE_HEXAROTOR
+        | MavType::MAV_TYPE_OCTOROTOR
+        | MavType::MAV_TYPE_TRICOPTER
+        | MavType::MAV_TYPE_DECAROTOR
+        | MavType::MAV_TYPE_DODECAROTOR
+        | MavType::MAV_TYPE_GENERIC_MULTIROTOR => VehicleClass::Multirotor,
+        _ => VehicleClass::Other,
     }
 }
 
@@ -755,6 +775,22 @@ impl MavlinkState {
                         ),
                     });
                 }
+                let class = vehicle_class(hb.mavtype);
+                self.frame.mav_type = hb.mavtype as u8;
+                if class != self.frame.vehicle {
+                    self.frame.vehicle = class;
+                    self.frame.modes = class.modes();
+                    self.events.push(Event {
+                        time_us: now_us,
+                        kind: EventKind::Link,
+                        text: format!(
+                            "Vehicle type: {} (MAV_TYPE {})",
+                            class.label(),
+                            hb.mavtype as u8
+                        ),
+                    });
+                }
+                let f = &mut self.frame;
                 let armed = hb
                     .base_mode
                     .contains(MavModeFlag::MAV_MODE_FLAG_SAFETY_ARMED);
@@ -1038,7 +1074,10 @@ impl MavlinkState {
             }
             MavMessage::AUTOPILOT_VERSION(v) => {
                 // Only the autopilot's own (a camera or gimbal answers too).
-                if self.target.is_none_or(|t| t == (header.system_id, header.component_id)) {
+                if self
+                    .target
+                    .is_none_or(|t| t == (header.system_id, header.component_id))
+                {
                     let custom: [u8; 8] = v.flight_custom_version;
                     let changed = self.identity.on_autopilot_version(
                         v.flight_sw_version,
@@ -1056,7 +1095,10 @@ impl MavlinkState {
                             format!(
                                 "Vehicle firmware: Oxipilot {}{}",
                                 i.version.as_deref().unwrap_or("?"),
-                                i.commit.as_deref().map(|c| format!(" ({c})")).unwrap_or_default()
+                                i.commit
+                                    .as_deref()
+                                    .map(|c| format!(" ({c})"))
+                                    .unwrap_or_default()
                             ),
                         );
                     }
@@ -2509,6 +2551,7 @@ impl TelemetrySource for MavlinkSource {
         Some(FlyStatus {
             armed: f.armed,
             mode: f.reported.mode.then(|| f.mode.label().to_string()),
+            vehicle: f.vehicle,
             height_m: h.map(|(m, _)| m),
             height_age_s: age,
             battery_v: f.reported.battery.then_some(f.battery_v),
@@ -2539,6 +2582,11 @@ impl TelemetrySource for MavlinkSource {
                 "mode 0 (Disarmed) is not a mode the vehicle accepts; disarming is the Disarm command"
                     .into(),
             ),
+            Command::SetMode(m) if !self.state.frame().modes.contains(m) => Err(format!(
+                "{} is not a mode of this vehicle ({})",
+                m.label(),
+                self.state.frame().vehicle.label()
+            )),
             // Like Mission Planner / QGroundControl: act on the vehicle only
             // once its parameters are known. Disarm (forced or not) and the
             // bootloader reboot never wait.

@@ -273,6 +273,14 @@ li.open > .node .tw::before { transform: rotate(90deg); transform-origin: 2px 4p
 .bar { height: 5px; background: var(--bg-3); border-radius: var(--radius); margin: 2px 10px 6px 16px; overflow: hidden; }
 .bar > i { display: block; height: 100%; background: var(--text-dim); }
 .pnote { padding: 8px 12px; color: var(--text-faint); }
+/* A multirotor-only page shown for a plane: said in words, at text contrast. */
+.classnote { margin: 8px 12px; padding: 8px 12px; border-left: 4px solid var(--text-dim); color: var(--text); background: var(--bg-2); }
+.classnote b { display: block; margin-bottom: 4px; }
+/* The vehicle type (PFD TYPE row, SETUP Overview): the map's symbol
+   (js/vehicleclass.js) and the name in words. */
+b.veh { display: inline-flex; align-items: center; gap: var(--sp-1); }
+b.veh svg { flex: none; }
+b.veh path { fill: var(--own); stroke: var(--own-edge); stroke-width: 2; stroke-linejoin: round; }
 .alert { margin: 6px 10px; padding: 5px 8px; border-left: 3px solid var(--warn); background: var(--warn-bg); }
 .alert.bad { border-left-color: var(--bad); background: var(--bad-bg); }
 

@@ -698,7 +698,18 @@ window.OxiVehicle = (function () {
       return h;
     }
 
+    // The vehicle class (js/vehicleclass.js). Pages that only make sense
+    // for a multirotor say so for a plane instead of showing a quad's frame,
+    // motor test or rate gains (Oxipilot ADR-0052: no plane setup pages yet).
+    const VC = window.OxiVehicleClass;
+    const plane = () => VC.isPlane(VC.get());
+    function multirotorOnly(what) {
+      return '<div class="classnote"><b>Multirotor page: not shown for a plane.</b> ' + what +
+        " The vehicle reports itself as a plane (MAV_TYPE " + esc(String(frame ? frame.mav_type : "?")) + "). " +
+        "Plane setup pages come with Oxipilot's plane stages (ADR-0052); until then use Parameters.</div>";
+    }
     function motors() {
+      if (plane()) return multirotorOnly("Its frame picture, motor order and spin directions and the motor test are for a multirotor's motors, not a plane's servos and motor.");
       if (!("OUT1_FUNC" in params)) {
         return metaBlock() + row("Outputs", NA("no OUTn_FUNC from the vehicle (firmware before ADR-0015, or parameters still loading)"));
       }
@@ -1166,6 +1177,10 @@ window.OxiVehicle = (function () {
     // PX4 / QGroundControl style: each function gets a channel, found by
     // moving the switch ("Detect"); the mode switch has six slots.
     const MODES = [[1, "Manual (rate)"], [2, "Stabilize"], [3, "AltHold"], [4, "PositionHold"], [5, "Mission"], [6, "Return"]];
+    // A plane's slots offer its own modes (Oxipilot ADR-0052 section 4;
+    // the numbers of the shared custom_mode contract, the back end's
+    // VehicleClass::modes). A slot holding another number shows it as such.
+    const PLANE_MODES = [[1, "Manual"], [2, "Stabilize"]];
     // Same bands as the vehicle: midpoints of the common six-position pulses.
     const SLOT_EDGES = [1230, 1360, 1490, 1620, 1750];
     const modePos = (us) => SLOT_EDGES.filter((e) => us >= e).length;
@@ -1361,7 +1376,9 @@ window.OxiVehicle = (function () {
         const name = "RC_MODE" + i;
         const cur = val(name);
         let o = "";
-        for (const [code, label] of MODES) o += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + label + "</option>";
+        const list = plane() ? PLANE_MODES : MODES;
+        if (cur != null && !list.some(([code]) => code === cur)) o += '<option value="' + cur + '" selected>' + esc(String(cur)) + " (not a mode of this vehicle)</option>";
+        for (const [code, label] of list) o += '<option value="' + code + '"' + (cur === code ? " selected" : "") + ">" + label + "</option>";
         const lo = i === 1 ? "" : SLOT_EDGES[i - 2], hi = i === 6 ? "" : SLOT_EDGES[i - 1] - 1;
         h += '<div class="swrow slot' + (pos === i - 1 ? " live" : "") + '"><b>Slot ' + i + mark(name) + "</b>" +
           '<select class="livesel" data-name="' + name + '">' + o + "</select><span>" +
@@ -1526,6 +1543,7 @@ window.OxiVehicle = (function () {
     const HOVER_DEFAULT = 0.5;
     const hoverUnlearned = () => typeof params.THR_HOVER === "number" && Math.abs(params.THR_HOVER - HOVER_DEFAULT) < 1e-4;
     function tuning() {
+      if (plane()) return multirotorOnly("The rate-loop gains, filters and hover thrust here are a multirotor's; a plane's are the FW_* parameters.");
       const have = TUNING_FIELDS.filter(([n]) => n in params);
       if (!have.length) return row("Tuning", NA("no rate-loop parameters from the vehicle (firmware before ADR-0030, or parameters still loading)"));
       let h = '<div class="pnote">The vehicle flies the autopilot\'s base values as they are. These are the parameters to look at <b>if the base values do not hold</b>; ' +
@@ -1548,6 +1566,7 @@ window.OxiVehicle = (function () {
       return h;
     }
     function rates() {
+      if (plane()) return multirotorOnly("These are a multirotor's stick rates (ACRO_RATE / ACRO_EXPO).");
       if (!("ACRO_RATE" in params)) return row("Rates", NA("no ACRO_RATE from the vehicle (yet)"));
       const live = linked() && frame.rc_count > 0;
       const stick = (n) => {
@@ -1903,6 +1922,7 @@ window.OxiVehicle = (function () {
       const rc = resetCause();
       const boot = lines.boot ? lines.boot.replace(/[,;] reset: .*/, "") : "";
       let h = row("Status", boot, "").replace("<b></b>", naHtml("waiting for the boot line"));
+      if (VC.get() !== "Unknown") h += row("Vehicle type", { html: '<b class="veh">' + VC.svg(VC.get(), 20) + esc(VC.LABEL[VC.get()]) + "</b>" });
       h += rc ? row("Reset cause", rc, /WATCHDOG|BROWNOUT/.test(rc) ? "bad" : "good") : row("Reset cause", NA("with the boot line"));
       const fw = lines.firmware;
       const stamp = fw ? fw.replace(/^firmware /i, "").replace(/; .*/, "") : "";
@@ -1994,9 +2014,10 @@ window.OxiVehicle = (function () {
     }
 
     function render() {
-      const k = JSON.stringify([window.OxiBoardId.get(), lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, levels, idleOut, actTab, ident, identMsg, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
+      const k = JSON.stringify([window.OxiBoardId.get(), lines, params, pending, results, cardMsg, busyCard, frame && frame.motor_out, gyroBusy, gyroMsg, accelBusy, accelMsg, accelDone, frame && frame.rate_rps && frame.rate_rps.map((r) => r.toFixed(3)), detect && detect.name, detectMsg, checklist, logState, logMsg, vtxTable.name, vtxMsg, vtxSel.band, propsOff, spinning, lastSpun, motorMsg, throttleCap, levels, idleOut, actTab, ident, identMsg, OA.developer(), metaRef, metaCrc, metaWhy, metaMsg, liveMsg, Object.keys(liveReq), [...unsaved], VC.get(), frame && [frame.link, frame.source, frame.armed, frame.logging, frame.vehicle_critical, frame.gnss_sats, frame.reported, frame.rc_channels, frame.rc_count, frame.rc_lq_pct, frame.sensors, frame.time_us - frame.sensors_us > 3e6, frame.battery_v.toFixed(1)]]);
       if (k === key) return;
       key = k;
+      for (const m of document.querySelectorAll("#vnav .mronly")) m.hidden = !plane();
       // Only touch a card whose content changed: live RC bars must not
       // rebuild (and close) a select the user has open in another card.
       const put = (id, html) => {
