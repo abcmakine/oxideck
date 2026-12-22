@@ -18,7 +18,8 @@
 window.OxiViewport = (function () {
   const T = window.THREE;
   const MODEL_SCALE = 4; // visual enlargement so a 450 mm frame is visible at 5 m
-  const TRAIL_MAX = 4000;
+  const TRAIL_MAX = 20000; // points; at 0.1 m apart and 5 m/s, about 7 minutes
+  const TRAIL_STEP_M = 0.1;
   const RADIUS_MAX = 3000;
   const CHASE_PHI = 1.13; // camera 25 degrees above the horizon
   // Camera turns: at most 60 deg/s (MIL-STD-1472H 5.2.1.1.3), at least
@@ -338,8 +339,64 @@ window.OxiViewport = (function () {
     new ResizeObserver(resize).observe(canvas);
     resize();
 
-    let lastPos = null;
+    let lastPos = null; // the drawn position (camera follow, off-screen arrow)
+    let trailLast = null; // the last sample put on the trail
     let spin = 0;
+    // Drawn pose. Telemetry comes at about 10 Hz; drawing each sample as it
+    // arrives makes the model jump every 100 ms. The last sample is carried
+    // forward (for at most POSE_AHEAD_S): the position along its velocity,
+    // the attitude along the turn rate between the last two samples. The
+    // drawn pose approaches that with time constant POSE_TAU_S (slerp for
+    // the attitude), carried one time constant further so a steady motion
+    // is drawn without lag. A jump over POSE_SNAP_M (a reset, GNSS coming back) and
+    // browsing the past are drawn as they are. The trail is laid behind
+    // the drawn model; the numbers keep the samples themselves.
+    const POSE_TAU_S = 0.08;
+    const POSE_AHEAD_S = 0.3;
+    const POSE_SNAP_M = 20;
+    const POSE_RATE_MAX = 4 * Math.PI; // rad/s; a faster turn between samples is not carried
+    const poseSample = {
+      p: new T.Vector3(), v: new T.Vector3(), q: new T.Quaternion(),
+      axis: new T.Vector3(), rate: 0, atMs: 0, timeUs: null, live: false, armed: false,
+    };
+    const posePrevQ = new T.Quaternion();
+    const poseTurn = new T.Quaternion();
+    const poseTarget = new T.Quaternion();
+    let poseDrawn = null; // { p, q } once there is a sample
+    const poseEuler = new T.Euler();
+    const poseAhead = new T.Vector3();
+    function placeModel(p, q) {
+      quad.position.copy(p);
+      quad.position.y += 0.06 * MODEL_SCALE;
+      quad.quaternion.copy(q);
+      const a = dropGeo.attributes.position;
+      a.setXYZ(0, p.x, p.y, p.z); a.setXYZ(1, p.x, 0, p.z); a.needsUpdate = true;
+      drop.computeLineDistances();
+      shadow.position.set(p.x, 0.003, p.z);
+      lastPos = p.clone();
+    }
+    function stepPose(dt) {
+      if (!poseDrawn || !poseSample.live) return;
+      const ahead = Math.min(POSE_AHEAD_S, Math.max(0, (performance.now() - poseSample.atMs) / 1000)) + POSE_TAU_S;
+      poseAhead.copy(poseSample.v).multiplyScalar(ahead).add(poseSample.p);
+      poseTurn.setFromAxisAngle(poseSample.axis, poseSample.rate * ahead);
+      poseTarget.multiplyQuaternions(poseTurn, poseSample.q);
+      const k = 1 - Math.exp(-dt / POSE_TAU_S);
+      poseDrawn.p.lerp(poseAhead, k);
+      poseDrawn.q.slerp(poseTarget, k);
+      placeModel(poseDrawn.p, poseDrawn.q);
+      if (poseSample.armed) addTrail(poseDrawn.p);
+    }
+    // The trail follows the drawn pose, so it is as smooth as the model.
+    function addTrail(p) {
+      if (trailLast && trailLast.distanceToSquared(p) < TRAIL_STEP_M * TRAIL_STEP_M) return;
+      if (trailN >= TRAIL_MAX) { trailPos.copyWithin(0, 3); trailN--; }
+      trailPos[trailN * 3] = p.x; trailPos[trailN * 3 + 1] = p.y; trailPos[trailN * 3 + 2] = p.z;
+      trailN++;
+      trailGeo.setDrawRange(0, trailN);
+      trailGeo.attributes.position.needsUpdate = true;
+      trailLast = trailLast ? trailLast.copy(p) : p.clone();
+    }
     const api = {
       follow: true,
       onFollowChange: null,
@@ -411,32 +468,48 @@ window.OxiViewport = (function () {
         if (ui && ui.scale) ui.scale.hidden = !opts.grid;
         drop.visible = opts.dropline; shadow.visible = opts.dropline;
       },
-      clearTrail() { trailN = 0; trailGeo.setDrawRange(0, 0); },
+      clearTrail() { trailN = 0; trailLast = null; trailGeo.setDrawRange(0, 0); },
       // Applies the frame to the scene. With live=false the trail is not extended (browsing the past).
       update(f, live) {
         const p = nedToThree(f.pos_ned_m);
         lastYaw = f.yaw_rad;
-        quad.position.copy(p);
-        quad.position.y += 0.06 * MODEL_SCALE;
         // three Euler 'YXZ' = yaw, pitch, roll (see the mapping at the top of the file)
-        quad.rotation.set(f.pitch_rad, -f.yaw_rad, -f.roll_rad, "YXZ");
+        poseEuler.set(f.pitch_rad, -f.yaw_rad, -f.roll_rad, "YXZ");
+        // A redraw of the same sample (a theme change, say) does not restart the carry.
+        if (f.time_us !== poseSample.timeUs || !live) {
+          const gapS = poseSample.timeUs === null ? 0 : (f.time_us - poseSample.timeUs) / 1e6;
+          posePrevQ.copy(poseSample.q);
+          poseSample.timeUs = f.time_us;
+          poseSample.atMs = performance.now();
+          poseSample.p.copy(p);
+          poseSample.q.setFromEuler(poseEuler);
+          // Turn rate from the last two samples (world frame).
+          poseSample.rate = 0;
+          if (live && gapS > 0 && gapS <= 0.5) {
+            poseTurn.copy(posePrevQ).invert().premultiply(poseSample.q);
+            if (poseTurn.w < 0) { poseTurn.x = -poseTurn.x; poseTurn.y = -poseTurn.y; poseTurn.z = -poseTurn.z; poseTurn.w = -poseTurn.w; }
+            const ang = 2 * Math.acos(Math.min(1, poseTurn.w));
+            const sn = Math.sqrt(Math.max(0, 1 - poseTurn.w * poseTurn.w));
+            const rate = ang / gapS;
+            if (sn > 1e-6 && rate <= POSE_RATE_MAX) {
+              poseSample.axis.set(poseTurn.x / sn, poseTurn.y / sn, poseTurn.z / sn);
+              poseSample.rate = rate;
+            }
+          }
+          const v = f.vel_ned_mps;
+          if (live && v && v.every(Number.isFinite)) poseSample.v.copy(nedToThree(v)); else poseSample.v.set(0, 0, 0);
+        }
+        poseSample.live = live;
+        if (!poseDrawn || !live || poseDrawn.p.distanceTo(p) > POSE_SNAP_M) {
+          poseDrawn = { p: p.clone(), q: poseSample.q.clone() };
+          placeModel(poseDrawn.p, poseDrawn.q);
+        }
         spin += f.armed ? 0.6 : 0;
         for (const d of quad.userData.rotors) d.material.opacity = f.armed ? 0.16 + 0.04 * Math.sin(spin) : 0.06;
-        // height line
-        const a = dropGeo.attributes.position;
-        a.setXYZ(0, p.x, p.y, p.z); a.setXYZ(1, p.x, 0, p.z); a.needsUpdate = true;
-        drop.computeLineDistances();
-        shadow.position.set(p.x, 0.003, p.z);
-        if (live && f.armed) {
-          if (!lastPos || lastPos.distanceToSquared(p) > 0.0004) {
-            if (trailN >= TRAIL_MAX) { trailPos.copyWithin(0, 3); trailN--; }
-            trailPos[trailN * 3] = p.x; trailPos[trailN * 3 + 1] = p.y; trailPos[trailN * 3 + 2] = p.z;
-            trailN++;
-            trailGeo.setDrawRange(0, trailN);
-            trailGeo.attributes.position.needsUpdate = true;
-          }
-        }
-        lastPos = p;
+        poseSample.armed = f.armed;
+        // While the view does not draw (a minimized window), the samples
+        // themselves keep the trail going.
+        if (live && f.armed && performance.now() - lastFrameMs > 250) addTrail(p);
       },
     };
 
@@ -469,6 +542,7 @@ window.OxiViewport = (function () {
       const now = performance.now();
       const dt = Math.min(0.1, (now - lastFrameMs) / 1000);
       lastFrameMs = now;
+      stepPose(dt);
       if (anim) {
         anim.t = Math.min(1, (now - anim.t0) / anim.dur);
         // Smooth start and end; the peak speed of this curve is 1.5 times
