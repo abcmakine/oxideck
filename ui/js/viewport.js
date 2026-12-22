@@ -18,7 +18,8 @@
 window.OxiViewport = (function () {
   const T = window.THREE;
   const MODEL_SCALE = 4; // visual enlargement so a 450 mm frame is visible at 5 m
-  const TRAIL_MAX = 4000;
+  const TRAIL_MAX = 20000; // points; at 0.1 m apart and 5 m/s, about 7 minutes
+  const TRAIL_STEP_M = 0.1;
   const RADIUS_MAX = 3000;
   const CHASE_PHI = 1.13; // camera 25 degrees above the horizon
   // Camera turns: at most 60 deg/s (MIL-STD-1472H 5.2.1.1.3), at least
@@ -348,15 +349,15 @@ window.OxiViewport = (function () {
     // drawn pose approaches that with time constant POSE_TAU_S (slerp for
     // the attitude), carried one time constant further so a steady motion
     // is drawn without lag. A jump over POSE_SNAP_M (a reset, GNSS coming back) and
-    // browsing the past are drawn as they are. The trail and the numbers
-    // keep the samples themselves.
+    // browsing the past are drawn as they are. The trail is laid behind
+    // the drawn model; the numbers keep the samples themselves.
     const POSE_TAU_S = 0.08;
     const POSE_AHEAD_S = 0.3;
     const POSE_SNAP_M = 20;
     const POSE_RATE_MAX = 4 * Math.PI; // rad/s; a faster turn between samples is not carried
     const poseSample = {
       p: new T.Vector3(), v: new T.Vector3(), q: new T.Quaternion(),
-      axis: new T.Vector3(), rate: 0, atMs: 0, timeUs: null, live: false,
+      axis: new T.Vector3(), rate: 0, atMs: 0, timeUs: null, live: false, armed: false,
     };
     const posePrevQ = new T.Quaternion();
     const poseTurn = new T.Quaternion();
@@ -384,6 +385,17 @@ window.OxiViewport = (function () {
       poseDrawn.p.lerp(poseAhead, k);
       poseDrawn.q.slerp(poseTarget, k);
       placeModel(poseDrawn.p, poseDrawn.q);
+      if (poseSample.armed) addTrail(poseDrawn.p);
+    }
+    // The trail follows the drawn pose, so it is as smooth as the model.
+    function addTrail(p) {
+      if (trailLast && trailLast.distanceToSquared(p) < TRAIL_STEP_M * TRAIL_STEP_M) return;
+      if (trailN >= TRAIL_MAX) { trailPos.copyWithin(0, 3); trailN--; }
+      trailPos[trailN * 3] = p.x; trailPos[trailN * 3 + 1] = p.y; trailPos[trailN * 3 + 2] = p.z;
+      trailN++;
+      trailGeo.setDrawRange(0, trailN);
+      trailGeo.attributes.position.needsUpdate = true;
+      trailLast = trailLast ? trailLast.copy(p) : p.clone();
     }
     const api = {
       follow: true,
@@ -494,16 +506,10 @@ window.OxiViewport = (function () {
         }
         spin += f.armed ? 0.6 : 0;
         for (const d of quad.userData.rotors) d.material.opacity = f.armed ? 0.16 + 0.04 * Math.sin(spin) : 0.06;
-        if (live && f.armed) {
-          if (!trailLast || trailLast.distanceToSquared(p) > 0.0004) {
-            if (trailN >= TRAIL_MAX) { trailPos.copyWithin(0, 3); trailN--; }
-            trailPos[trailN * 3] = p.x; trailPos[trailN * 3 + 1] = p.y; trailPos[trailN * 3 + 2] = p.z;
-            trailN++;
-            trailGeo.setDrawRange(0, trailN);
-            trailGeo.attributes.position.needsUpdate = true;
-            trailLast = p;
-          }
-        }
+        poseSample.armed = f.armed;
+        // While the view does not draw (a minimized window), the samples
+        // themselves keep the trail going.
+        if (live && f.armed && performance.now() - lastFrameMs > 250) addTrail(p);
       },
     };
 
