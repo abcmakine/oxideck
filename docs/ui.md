@@ -42,7 +42,7 @@ the bridge; it forwards them:
 
 | API | Called by `app.js` | When |
 |---|---|---|
-| `view.update(frame, live)`, `clearTrail()`, `setCamera(m)`, `zoom(f)`, `fit()`, `home()`, `show(opts)`, `setMission(points)`, `setAccent(hex)`, `follow`, `onFollowChange`, `onCameraChange` | redraw, buttons, keys | |
+| `view.update(frame, live)`, `clearTrail()`, `setCamera(m)`, `zoom(f)`, `fit()`, `home()`, `show(opts)`, `setMission(points)`, `setAccent(hex)`, `follow`, `onFollowChange`, `onCameraChange` | redraw, buttons, keys | Live, the model is drawn smoothly between telemetry samples: the last sample carried forward (at most 0.3 s), the position along its velocity and the attitude along the turn rate between the last two samples, and approached with an 80 ms time constant (slerp for the attitude); a jump over 20 m and browsing the past are drawn as they are; the trail and the numbers keep the samples |
 | `mapView.update(frame, live)`, `show(on)`, `setMission(points)`, `layers({trail, mission})`, `clearTrail()`, `setFollow(on)`, `zoom(f)`, `fit()`, `home()`, `loadProviders()`, `setProvider(id)`, `offlinePanel()`, `follow`, `visible`, `onFollowChange` | redraw (draws only while shown; the track grows from live frames), the navbar Map button and key 4, Follow / Clear trail, Layers | |
 | `mapSettings.refresh()` | entering SETTINGS | |
 | `traffic.update(snapshot)`, `redraw()`, `shown`, `setShown(on)` | every `traffic` event (`OxiBridge.onTraffic`), Map shown, the Layers checkbox | |
